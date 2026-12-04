@@ -1,0 +1,69 @@
+/*
+ * NEXUS Touchpad on a nice!nano v2. Phase 1: touch only.
+ *
+ * Pin map (wired once for every phase; only touch is used now):
+ *   TP_SDA  P0.06   TP_SCL  P0.08   TP_INT  P1.15   TP_RST  P1.13
+ *   SCLK    P0.17   MOSI    P0.20   MISO    P0.22   LCD_CS  P0.24
+ *   LCD_DC  P0.31   LCD_RST P0.29   LCD_BL  P0.02   SD_CS   P1.11
+ *   VCC  -> nice!nano VCC (switched 3.3 V, on before the touch driver starts)
+ *
+ * i2c0 is moved off its board default (P0.17/P0.20) to the touch pins. The
+ * display gets spi1 later: on the nRF52840, i2c0/spi0 and i2c1/spi1 share a
+ * peripheral, so i2c0 + spi1 is a pair that can both be on.
+ */
+
+#include <zephyr/dt-bindings/i2c/i2c.h>
+
+/ {
+    chosen {
+        zmk,kscan = &mock_kscan;
+    };
+
+    /* No keys on the module. ZMK still wants a kscan. */
+    mock_kscan: mock_kscan {
+        compatible = "zmk,kscan-mock";
+        columns = <1>;
+        rows = <0>;
+        events = <>;
+    };
+};
+
+&i2c0_default {
+    group1 {
+        psels = <NRF_PSEL(TWIM_SDA, 0, 6)>,
+                <NRF_PSEL(TWIM_SCL, 0, 8)>;
+        bias-pull-up;
+    };
+};
+
+&i2c0_sleep {
+    group1 {
+        psels = <NRF_PSEL(TWIM_SDA, 0, 6)>,
+                <NRF_PSEL(TWIM_SCL, 0, 8)>;
+        low-power-enable;
+    };
+};
+
+&i2c0 {
+    status = "okay";
+    clock-frequency = <I2C_BITRATE_FAST>;
+
+    /* FT6336U. Zephyr's ft5336 driver covers the FT6x36 family. */
+    touch: touch@38 {
+        compatible = "focaltech,ft5336";
+        reg = <0x38>;
+        int-gpios = <&gpio1 15 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>;
+        reset-gpios = <&gpio1 13 GPIO_ACTIVE_LOW>;
+        screen-width = <320>;
+        screen-height = <480>;
+    };
+};
+
+/* Backlight held off until the display phase: it is the battery killer. */
+&gpio0 {
+    lcd_bl_off {
+        gpio-hog;
+        gpios = <2 GPIO_ACTIVE_HIGH>;
+        output-low;
+    };
+};

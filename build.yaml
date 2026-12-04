@@ -1,0 +1,8 @@
+---
+include:
+  # Phase 1 bench probe: stock FT5336 driver, every touch event logged over
+  # USB. Nothing moves on the computer yet - ZMK ignores absolute positions.
+  - board: nice_nano@2.0.0//zmk
+    shield: nexus_touchpad
+    snippet: zmk-usb-logging
+    artifact-name: nexus_touchpad_probe

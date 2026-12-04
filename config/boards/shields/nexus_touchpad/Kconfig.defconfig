@@ -1,0 +1,6 @@
+if SHIELD_NEXUS_TOUCHPAD
+
+config ZMK_KEYBOARD_NAME
+    default "NEXUS Touchpad"
+
+endif
