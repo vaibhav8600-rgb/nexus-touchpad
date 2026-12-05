@@ -20,22 +20,30 @@ the NEXUS dongle as a third peripheral once touch feels right.
 
 ## Wiring
 
+![Wiring](hardware/wiring.png)
+
 Match the display wires by the labels printed on its cable/board, not by
-connector position.
+connector position. Board label `006` is P0.06 in ZMK, `115` is P1.15.
 
 | Display | nice!nano | | Display | nice!nano |
 | --- | --- | --- | --- | --- |
 | VCC | VCC (3.3 V) | | GND | GND |
-| TP_SDA | P0.06 | | TP_SCL | P0.08 |
-| TP_INT | P1.15 | | TP_RST | P1.13 |
-| SCLK | P0.17 | | MOSI | P0.20 |
-| MISO | P0.22 | | LCD_CS | P0.24 |
-| LCD_DC | P0.31 | | LCD_RST | P0.29 |
-| LCD_BL | P0.02 | | SD_CS | P1.11 |
+| TP_SDA | P0.20 | | TP_SCL | P0.17 |
+| TP_INT | P0.08 | | TP_RST | P0.06 |
+| SCLK | P0.02 | | MOSI | P0.29 |
+| MISO | P0.31 | | LCD_CS | P1.13 |
+| LCD_DC | P1.11 | | LCD_RST | P0.24 |
+| LCD_BL | P0.22 | | SD_CS | P1.15 |
 
-Power: battery + → slide switch → B+, battery − → GND. Reset button between
-RST and GND. Phase 1 only uses the six touch wires plus VCC/GND; the
-firmware holds LCD_BL low so the backlight stays off.
+Power: battery + → slide switch → B+, battery − → B−. Reset button between
+RST and GND. Leave RAW and the display's 3V3 unconnected. Phase 1 only uses
+the six touch wires plus VCC/GND; the firmware holds LCD_BL low so the
+backlight stays off.
+
+SCLK, MOSI and MISO sit on pins Nordic marks "low frequency I/O only" (up to
+10 kHz, to keep noise off the radio). Touch doesn't care. Decide before the
+display phase whether to move SCLK and MOSI to the free fast pins P0.11 and
+P1.00.
 
 ## Phase 1: bench probe
 

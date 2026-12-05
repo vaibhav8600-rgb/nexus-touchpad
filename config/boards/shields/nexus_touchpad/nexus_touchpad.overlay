@@ -1,15 +1,15 @@
 /*
  * NEXUS Touchpad on a nice!nano v2. Phase 1: touch only.
  *
- * Pin map (wired once for every phase; only touch is used now):
- *   TP_SDA  P0.06   TP_SCL  P0.08   TP_INT  P1.15   TP_RST  P1.13
- *   SCLK    P0.17   MOSI    P0.20   MISO    P0.22   LCD_CS  P0.24
- *   LCD_DC  P0.31   LCD_RST P0.29   LCD_BL  P0.02   SD_CS   P1.11
+ * Pin map, as in hardware/wiring.png (only touch is used now):
+ *   TP_SDA  P0.20   TP_SCL  P0.17   TP_INT  P0.08   TP_RST  P0.06
+ *   SCLK    P0.02   MOSI    P0.29   MISO    P0.31   LCD_CS  P1.13
+ *   LCD_DC  P1.11   LCD_RST P0.24   LCD_BL  P0.22   SD_CS   P1.15
  *   VCC  -> nice!nano VCC (switched 3.3 V, on before the touch driver starts)
  *
- * i2c0 is moved off its board default (P0.17/P0.20) to the touch pins. The
- * display gets spi1 later: on the nRF52840, i2c0/spi0 and i2c1/spi1 share a
- * peripheral, so i2c0 + spi1 is a pair that can both be on.
+ * i2c0 keeps its board pins but with SDA and SCL swapped (the board default
+ * is SDA P0.17, SCL P0.20). The display gets spi1 later: on the nRF52840,
+ * i2c0/spi0 and i2c1/spi1 share a peripheral, so i2c0 + spi1 can both be on.
  */
 
 #include <zephyr/dt-bindings/i2c/i2c.h>
@@ -30,16 +30,16 @@
 
 &i2c0_default {
     group1 {
-        psels = <NRF_PSEL(TWIM_SDA, 0, 6)>,
-                <NRF_PSEL(TWIM_SCL, 0, 8)>;
+        psels = <NRF_PSEL(TWIM_SDA, 0, 20)>,
+                <NRF_PSEL(TWIM_SCL, 0, 17)>;
         bias-pull-up;
     };
 };
 
 &i2c0_sleep {
     group1 {
-        psels = <NRF_PSEL(TWIM_SDA, 0, 6)>,
-                <NRF_PSEL(TWIM_SCL, 0, 8)>;
+        psels = <NRF_PSEL(TWIM_SDA, 0, 20)>,
+                <NRF_PSEL(TWIM_SCL, 0, 17)>;
         low-power-enable;
     };
 };
@@ -52,8 +52,8 @@
     touch: touch@38 {
         compatible = "focaltech,ft5336";
         reg = <0x38>;
-        int-gpios = <&gpio1 15 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>;
-        reset-gpios = <&gpio1 13 GPIO_ACTIVE_LOW>;
+        int-gpios = <&gpio0 8 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>;
+        reset-gpios = <&gpio0 6 GPIO_ACTIVE_LOW>;
         screen-width = <320>;
         screen-height = <480>;
     };
@@ -63,7 +63,7 @@
 &gpio0 {
     lcd_bl_off {
         gpio-hog;
-        gpios = <2 GPIO_ACTIVE_HIGH>;
+        gpios = <22 GPIO_ACTIVE_HIGH>;
         output-low;
     };
 };
