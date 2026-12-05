@@ -36,9 +36,9 @@ connector position. Board label `006` is P0.06 in ZMK, `115` is P1.15.
 | LCD_BL | P0.22 | | SD_CS | P1.15 |
 
 Power: battery + → slide switch → B+, battery − → B−. Reset button between
-RST and GND. Leave RAW and the display's 3V3 unconnected. Phase 1 only uses
-the six touch wires plus VCC/GND; the firmware holds LCD_BL low so the
-backlight stays off.
+RST and GND. Leave RAW unused, and tape off the display's 3V3 wire (#2).
+Phase 1 only uses the six touch wires plus VCC/GND; the firmware holds
+LCD_BL low so the backlight stays off.
 
 SCLK, MOSI and MISO sit on pins Nordic marks "low frequency I/O only" (up to
 10 kHz, to keep noise off the radio). Touch doesn't care. Decide before the
