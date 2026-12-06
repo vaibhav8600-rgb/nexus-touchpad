@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "gestures.h"
+#include "layout.h"
 
 struct totals {
     int dx, dy, sx, sy;
@@ -122,6 +123,19 @@ int main(void) {
     frame(0, 0, 0, 0, 0, 260);
     CHECK("double tap", sum.click == GESTURE_BTN_LEFT && sum.press == 0);
 
-    puts("gestures: all passed");
+    /* Zones: corners and edges of each area. */
+    CHECK("zone pad", ui_zone_at(0, 0) == ZONE_PAD && ui_zone_at(UI_STRIP_X - 1, UI_BTN_Y - 1) ==
+                                                          ZONE_PAD);
+    CHECK("zone strip", ui_zone_at(UI_STRIP_X, 0) == ZONE_STRIP &&
+                            ui_zone_at(UI_W - 1, UI_BTN_Y - 1) == ZONE_STRIP);
+    CHECK("zone buttons", ui_zone_at(0, UI_BTN_Y) == ZONE_LEFT &&
+                              ui_zone_at(UI_W / 2, UI_H - 1) == ZONE_MIDDLE &&
+                              ui_zone_at(UI_W - 1, UI_BTN_Y) == ZONE_RIGHT);
+    CHECK("zone masks", ui_zone_button(ZONE_LEFT) == GESTURE_BTN_LEFT &&
+                            ui_zone_button(ZONE_RIGHT) == GESTURE_BTN_RIGHT &&
+                            ui_zone_button(ZONE_MIDDLE) == GESTURE_BTN_MIDDLE &&
+                            ui_zone_button(ZONE_PAD) == 0 && ui_zone_button(ZONE_STRIP) == 0);
+
+    puts("gestures and zones: all passed");
     return 0;
 }

@@ -1,5 +1,5 @@
-if(CONFIG_NEXUS_TRACKPAD OR CONFIG_NEXUS_TOUCHPAD_DISPLAY_TEST)
+if(CONFIG_NEXUS_TRACKPAD)
   zephyr_library()
-  zephyr_library_sources_ifdef(CONFIG_NEXUS_TRACKPAD src/trackpad.c src/gestures.c)
-  zephyr_library_sources_ifdef(CONFIG_NEXUS_TOUCHPAD_DISPLAY_TEST src/display_test.c)
+  zephyr_library_sources(src/trackpad.c src/gestures.c)
+  zephyr_library_sources_ifdef(CONFIG_NEXUS_TOUCHPAD_UI src/ui.c)
 endif()

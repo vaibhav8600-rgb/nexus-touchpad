@@ -1,8 +1,11 @@
 /*
  * FT6336U as a relative trackpad. An interrupt starts a 10 ms poll that
- * runs while any finger is down; each frame goes through the gesture
- * engine and out as REL_X/Y, wheel and button events for ZMK's input
- * listener.
+ * runs while any finger is down; each frame goes out as REL_X/Y, wheel and
+ * button events for ZMK's input listener.
+ *
+ * With the UI on, each finger keeps the zone it landed in (layout.h):
+ * touch area -> gesture engine, strip -> scroll, soft button -> held
+ * button. So a thumb on the left button plus a finger in the area drags.
  */
 #define DT_DRV_COMPAT focaltech_ft6336_trackpad
 
@@ -15,12 +18,22 @@
 #include <zephyr/logging/log.h>
 
 #include "gestures.h"
+#include "layout.h"
+#include "ui.h"
 
 LOG_MODULE_REGISTER(trackpad, LOG_LEVEL_INF);
 
 #define REG_TD_STATUS 0x02 /* then P1 XH XL YH YL W M, P2 XH XL YH YL */
 #define FRAME_LEN 11
 #define EVENT_LIFT_UP 1
+#define MAX_ID 16 /* touch ID is 4 bits */
+
+struct tp_point {
+    int16_t x, y;
+    uint8_t id;
+};
+
+static const char *const zone_name[] = {"area", "strip", "left", "middle", "right"};
 
 struct tp_config {
     struct i2c_dt_spec bus;
@@ -38,8 +51,19 @@ struct tp_data {
     int32_t rem_x, rem_y;   /* pointer remainders, 1/100 count */
     int32_t acc_sx, acc_sy; /* scroll travel not yet a wheel tick, px */
     int8_t chip; /* -1 not read yet, 0 not answering, 1 answering: logged on change */
-    uint8_t last_n;
+    uint16_t present;            /* touch IDs down last frame */
+    uint8_t zone[MAX_ID];        /* zone each finger landed in */
+    int16_t strip_y[MAX_ID];     /* last y of a finger on the strip */
+    uint8_t soft;                /* soft buttons held */
 };
+
+static enum ui_zone zone_at(int16_t x, int16_t y) {
+#ifdef CONFIG_NEXUS_TOUCHPAD_UI
+    return ui_zone_at(x, y);
+#else
+    return ZONE_PAD; /* no drawing, no zones: the whole glass is the area */
+#endif
+}
 
 /* ponytail: linear speed + per-frame accel; tune on the real glass. */
 static int16_t pointer(int16_t d, int32_t *rem) {
@@ -67,7 +91,7 @@ static void buttons(const struct device *dev, uint8_t mask, int value) {
     }
 }
 
-static uint8_t read_frame(const struct device *dev, struct gesture_point *pts) {
+static uint8_t read_frame(const struct device *dev, struct tp_point *pts) {
     const struct tp_config *cfg = dev->config;
     struct tp_data *data = dev->data;
     uint8_t buf[FRAME_LEN];
@@ -108,7 +132,7 @@ static uint8_t read_frame(const struct device *dev, struct gesture_point *pts) {
             x = y;
             y = t;
         }
-        pts[n++] = (struct gesture_point){x, y};
+        pts[n++] = (struct tp_point){x, y, p[2] >> 4};
     }
     return n;
 }
@@ -117,18 +141,44 @@ static void tp_work(struct k_work *work) {
     struct k_work_delayable *dwork = k_work_delayable_from_work(work);
     struct tp_data *data = CONTAINER_OF(dwork, struct tp_data, work);
     const struct device *dev = data->dev;
-    struct gesture_point pts[2] = {0};
+    struct tp_point raw[2];
+    struct gesture_point area[2];
     struct gesture_out out;
-    uint8_t n = read_frame(dev, pts);
+    uint8_t n = read_frame(dev, raw);
+    uint8_t n_area = 0, soft = 0;
+    uint16_t present = 0;
+    int16_t strip_dy = 0;
 
-    if (n && !data->last_n) {
-        LOG_INF("down: %u finger(s), x=%d y=%d", n, pts[0].x, pts[0].y);
+    for (int i = 0; i < n; i++) {
+        const struct tp_point *p = &raw[i];
+
+        present |= BIT(p->id);
+        if (!(data->present & BIT(p->id))) {
+            data->zone[p->id] = zone_at(p->x, p->y);
+            data->strip_y[p->id] = p->y;
+            LOG_INF("down: x=%d y=%d, %s", p->x, p->y, zone_name[data->zone[p->id]]);
+        }
+        switch (data->zone[p->id]) {
+        case ZONE_PAD:
+            area[n_area++] = (struct gesture_point){p->x, p->y};
+            break;
+        case ZONE_STRIP:
+            strip_dy += p->y - data->strip_y[p->id];
+            data->strip_y[p->id] = p->y;
+            break;
+        default:
+            soft |= ui_zone_button(data->zone[p->id]);
+        }
     }
-    data->last_n = n;
+    data->present = present;
 
-    gestures_update(&data->g, n, pts, k_uptime_get_32(), &out);
+    if (n) {
+        ui_activity();
+    }
 
-    buttons(dev, out.press, 1);
+    gestures_update(&data->g, n_area, area, k_uptime_get_32(), &out);
+
+    buttons(dev, out.press | (soft & ~data->soft), 1);
 
     int16_t mx = pointer(out.dx, &data->rem_x);
     int16_t my = pointer(out.dy, &data->rem_y);
@@ -141,7 +191,7 @@ static void tp_work(struct k_work *work) {
     /* HID wheel up is positive. Natural scrolling moves the content with the
      * finger, so a finger going up scrolls the view down (as the phone app). */
     int sign = IS_ENABLED(CONFIG_NEXUS_TRACKPAD_NATURAL_SCROLL) ? 1 : -1;
-    int16_t wy = wheel(sign * out.sy, &data->acc_sy);
+    int16_t wy = wheel(sign * (out.sy + strip_dy), &data->acc_sy);
     int16_t wx = wheel(-sign * out.sx, &data->acc_sx);
 
     if (wy) {
@@ -152,7 +202,12 @@ static void tp_work(struct k_work *work) {
     }
 
     buttons(dev, out.click, 1);
-    buttons(dev, out.click | out.release, 0);
+    buttons(dev, out.click | out.release | (data->soft & ~soft), 0);
+
+    if (soft != data->soft) {
+        data->soft = soft;
+        ui_buttons(soft);
+    }
 
     if (n) {
         k_work_reschedule(dwork, K_MSEC(CONFIG_NEXUS_TRACKPAD_POLL_MS));

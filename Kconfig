@@ -1,10 +1,3 @@
-config NEXUS_TOUCHPAD_DISPLAY_TEST
-    bool "Paint colour bars on the display at boot"
-    depends on DISPLAY
-    help
-      Bench test for the display wiring: five horizontal bands, top to
-      bottom red, green, blue, white, black.
-
 config NEXUS_TRACKPAD
     bool "FT6336U relative trackpad driver"
     default y
@@ -44,5 +37,30 @@ config NEXUS_TRACKPAD_LONG_PRESS_RIGHT
 config NEXUS_TRACKPAD_POLL_MS
     int "Read interval while a finger is down, ms"
     default 10
+
+config NEXUS_TOUCHPAD_UI
+    bool "Screen: touch area, scroll strip, soft buttons, backlight timeout"
+    depends on DISPLAY
+    select PWM
+
+if NEXUS_TOUCHPAD_UI
+
+config NEXUS_TOUCHPAD_BL_FULL
+    int "Backlight while in use, percent"
+    default 70
+
+config NEXUS_TOUCHPAD_BL_DIM
+    int "Backlight when dimmed, percent"
+    default 10
+
+config NEXUS_TOUCHPAD_DIM_AFTER_S
+    int "Dim after this long without a touch, seconds"
+    default 15
+
+config NEXUS_TOUCHPAD_OFF_AFTER_S
+    int "Backlight off after this long without a touch, seconds"
+    default 45
+
+endif
 
 endif

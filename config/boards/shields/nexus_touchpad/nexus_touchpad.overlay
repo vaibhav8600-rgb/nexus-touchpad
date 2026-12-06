@@ -1,18 +1,20 @@
 /*
- * NEXUS Touchpad on a nice!nano v2. Phase 1: touch only.
+ * NEXUS Touchpad on a nice!nano v2: FT6336U trackpad, ST7796S screen UI,
+ * PWM backlight.
  *
- * Pin map, as in hardware/wiring.png (only touch is used now):
+ * Pin map, as in hardware/wiring.png (SD_CS not used yet):
  *   TP_SDA  P0.20   TP_SCL  P0.17   TP_INT  P0.08   TP_RST  P0.06
  *   SCLK    P0.02   MOSI    P0.29   MISO    P0.31   LCD_CS  P1.13
  *   LCD_DC  P1.11   LCD_RST P0.24   LCD_BL  P0.22   SD_CS   P1.15
  *   VCC  -> nice!nano VCC (switched 3.3 V, on before the touch driver starts)
  *
  * i2c0 keeps its board pins but with SDA and SCL swapped (the board default
- * is SDA P0.17, SCL P0.20). The display gets spi1 later: on the nRF52840,
+ * is SDA P0.17, SCL P0.20). The display is on spi1: on the nRF52840,
  * i2c0/spi0 and i2c1/spi1 share a peripheral, so i2c0 + spi1 can both be on.
  */
 
 #include <zephyr/dt-bindings/i2c/i2c.h>
+#include <zephyr/dt-bindings/pwm/pwm.h>
 
 / {
     chosen {
@@ -38,9 +40,12 @@
             mipi-mode = "MIPI_DBI_MODE_SPI_4WIRE";
             width = <320>;
             height = <480>;
-            /* BGR panel, portrait. IPS panels want inversion on. Gamma
-             * from Zephyr's lcd_par_s035, a real 3.5" ST7796S panel. */
-            madctl = <0x08>;
+            /* BGR panel (0x08), turned 180 degrees (MY|MX, 0xC0) so row 0
+             * is at the cable end, matching touch: colour bars showed the
+             * unturned panel drawing from the far end. Both checked
+             * 2026-12-06. IPS panels want inversion on. Gamma from
+             * Zephyr's lcd_par_s035, a real 3.5" ST7796S panel. */
+            madctl = <0xC8>;
             color-invert;
             pgc = [F0 06 0B 07 06 05 2E 33 47 3A 17 16 2E 31];
             ngc = [F0 09 0D 09 08 23 2E 33 46 38 13 13 2C 32];
@@ -50,6 +55,15 @@
     trackpad_listener {
         compatible = "zmk,input-listener";
         device = <&touch>;
+    };
+
+    /* LCD_BL on PWM so the UI can dim it. 10 kHz: no visible flicker. */
+    backlight_leds {
+        compatible = "pwm-leds";
+
+        backlight: backlight {
+            pwms = <&pwm0 0 PWM_USEC(100) PWM_POLARITY_NORMAL>;
+        };
     };
 
     /* No keys on the module. ZMK still wants a kscan. */
@@ -117,14 +131,24 @@
     cs-gpios = <&gpio1 13 GPIO_ACTIVE_LOW>;
 };
 
-/*
- * Backlight on for the bench test: proves the panel has power. Set it back
- * to output-low (or let the display driver own it) before running on battery.
- */
-&gpio0 {
-    lcd_bl {
-        gpio-hog;
-        gpios = <22 GPIO_ACTIVE_HIGH>;
-        output-high;
+&pinctrl {
+    pwm0_default: pwm0_default {
+        group1 {
+            psels = <NRF_PSEL(PWM_OUT0, 0, 22)>;
+        };
     };
+
+    pwm0_sleep: pwm0_sleep {
+        group1 {
+            psels = <NRF_PSEL(PWM_OUT0, 0, 22)>;
+            low-power-enable;
+        };
+    };
+};
+
+&pwm0 {
+    status = "okay";
+    pinctrl-0 = <&pwm0_default>;
+    pinctrl-1 = <&pwm0_sleep>;
+    pinctrl-names = "default", "sleep";
 };

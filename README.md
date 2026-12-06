@@ -11,10 +11,10 @@ the NEXUS dongle as a third peripheral once touch feels right.
 
 | Phase | What | State |
 | --- | --- | --- |
-| 1 | Bench probe: touch logged over USB, display colour bars | display confirmed |
-| 2 | Own driver: 1 finger moves, 2 fingers scroll, tap clicks, hold right-clicks, tap-drag | **this build** |
+| 1 | Bench probe: touch logged over USB, display colour bars | done |
+| 2 | Own driver: 1 finger moves, 2 fingers scroll, tap clicks, hold right-clicks, tap-drag | pointer confirmed |
 | 3 | Pinch → Ctrl + wheel | |
-| 4 | Screen UI: scroll strip, soft L/M/R buttons, backlight dims and sleeps | |
+| 4 | Screen UI: scroll strip, soft L/M/R buttons, backlight dims and sleeps | **this build** |
 | 5 | BLE, battery, idle current | |
 | 6 | NEXUS third peripheral (`zmk,input-split`) | |
 
@@ -37,14 +37,10 @@ connector position. Board label `006` is P0.06 in ZMK, `115` is P1.15.
 
 Power: battery + → slide switch → B+, battery − → B−. Reset button between
 RST and GND. Leave RAW unused, and tape off the display's 3V3 wire (#2).
-Phase 1 only uses the six touch wires plus VCC/GND, and LCD_BL. The bench
-build drives LCD_BL high, so the backlight glowing proves the panel has
-power; the screen shows no image yet.
-
 SCLK, MOSI and MISO sit on pins Nordic marks "low frequency I/O only" (up to
-10 kHz, to keep noise off the radio). Touch doesn't care. Decide before the
-display phase whether to move SCLK and MOSI to the free fast pins P0.11 and
-P1.00.
+10 kHz, to keep noise off the radio). The display runs fine there; if
+Bluetooth range ever suffers while the screen redraws, move SCLK and MOSI to
+the free fast pins P0.11 and P1.00.
 
 ## Bench test
 
@@ -55,13 +51,12 @@ P1.00.
 3. Optional, to see what the chip reports: open the nice!nano's COM port in
    a serial terminal (PuTTY, Arduino Serial Monitor). Lines to expect:
    - `touch chip answering` (or `not answering`, with the error).
-   - `down: 1 finger(s), x=... y=...` each time a finger lands, after the
-     axis flips in the overlay.
+   - `down: x=... y=..., area` each time a finger lands, naming the zone
+     it landed in (`area`, `strip`, `left`, `middle`, `right`).
 
-The screen shows five bands at boot, top to bottom red, green, blue, white,
-black (`src/display_test.c`). Red and blue swapped means flip the BGR bit in
-`madctl`; cyan/magenta/yellow means drop `color-invert`; noise or black with
-the backlight on means check SCLK, MOSI, LCD_CS, LCD_DC and LCD_RST.
+Screen colours wrong: red and blue swapped means flip the BGR bit (0x08) in
+`madctl`; cyan/magenta/yellow means drop `color-invert`. Noise or black
+with the backlight on means check SCLK, MOSI, LCD_CS, LCD_DC and LCD_RST.
 
 **Pointer doesn't move?** Look for `touch chip not answering` in the log:
 check SDA (`020`) and SCL (`017`) aren't swapped. Chip answering but no
@@ -86,6 +81,37 @@ Pointer going the wrong way: add (or remove) `inverted-x` / `inverted-y`
 on the trackpad node in the overlay. With the cable at the top, neither is
 needed.
 
+## Screen
+
+```
++------------------------+-----+
+|                        |  ^  |
+|      touch area        |     |
+|      (pointer)         |strip|
+|                        |     |
+|                        |  v  |
++--------+-------+-------+-----+
+|  left  |  mid  |    right    |
++--------+-------+-------------+
+```
+
+Held cable at the top. Drawn once at boot in the NEXUS colours; a soft
+button turns magenta while held.
+
+- **Touch area**: all the gestures above.
+- **Strip** (right edge, ~8.5 mm): one finger dragged up or down scrolls,
+  like a scroll wheel you drag.
+- **Soft buttons** (bottom, ~11 mm): pressed while your finger is on them.
+  Thumb on the left button plus a finger in the touch area drags.
+
+A finger belongs to the zone it lands in, so sliding off the strip into the
+area keeps scrolling. The zones and the drawing share one layout,
+`src/layout.h`.
+
+Backlight: 70% while in use, dims to 10% after 15 s without a touch, off
+after 45 s. Any touch brings it back. All four numbers are Kconfig settings
+(`CONFIG_NEXUS_TOUCHPAD_BL_*`, `_DIM_AFTER_S`, `_OFF_AFTER_S`).
+
 ## Firmware layout
 
 ```
@@ -94,7 +120,7 @@ build.yaml                           what CI builds
 config/boards/shields/nexus_touchpad shield: pins, touch and display nodes
 src/trackpad.c                       FT6336U -> mouse events for ZMK
 src/gestures.c                       gesture rules (tests/gestures_test.c)
-src/display_test.c                   colour bars at boot
+src/ui.c, src/layout.h               screen, zones, backlight timeout
 dts/bindings, Kconfig, zephyr/       this repo as a Zephyr module
 ```
 
