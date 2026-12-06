@@ -109,6 +109,26 @@ int main(void) {
     CHECK("finger lost mid-scroll", sum.sy == -25 && sum.dx == 0 && sum.dy == 0 &&
                                         sum.click == 0);
 
+    /* Pointer lock at scroll start: the first finger moves 20 px before the
+     * second one lands 50 ms in. The pointer never moves; the touch scrolls. */
+    reset(true, true);
+    for (int i = 0; i <= 4; i++) {
+        frame(1, 100 + 5 * i, 300, 0, 0, i * 10);
+    }
+    for (int i = 0; i <= 5; i++) {
+        frame(2, 120, 300 - 5 * i, 180, 300 - 5 * i, 50 + i * 10);
+    }
+    frame(0, 0, 0, 0, 0, 120);
+    CHECK("pointer locked at scroll start", sum.dx == 0 && sum.dy == 0 && sum.sy < 0);
+
+    /* A one-finger flick shorter than the settle time still moves. */
+    reset(true, true);
+    frame(1, 100, 100, 0, 0, 0);
+    frame(1, 120, 100, 0, 0, 20);
+    frame(1, 140, 100, 0, 0, 40);
+    frame(0, 0, 0, 0, 0, 50);
+    CHECK("quick flick", sum.dx == 40 && sum.click == 0);
+
     /* Second finger lands late: the centroid jump is not a movement. */
     reset(true, true);
     frame(1, 100, 300, 0, 0, 0);
@@ -135,7 +155,7 @@ int main(void) {
     tap(100, 100, 0);
     frame(1, 105, 100, 0, 0, 200);
     for (int i = 1; i <= 4; i++) {
-        frame(1, 105 + 10 * i, 100, 0, 0, 200 + i * 10);
+        frame(1, 105 + 10 * i, 100, 0, 0, 200 + i * 20);
     }
     CHECK("drag held", sum.press == GESTURE_BTN_LEFT && sum.release == 0 && sum.dx == 40);
     frame(0, 0, 0, 0, 0, 300);

@@ -74,6 +74,10 @@ check SDA (`020`) and SCL (`017`) aren't swapped. Chip answering but no
 | Drag two fingers | Scroll: content follows the fingers (natural, like the phone app) |
 | Tap two fingers | Right click |
 
+The pointer is locked while scrolling, including the start: the first 60 ms
+of pointer movement in a touch is held back and dropped if a second finger
+lands, so beginning a scroll never nudges the pointer.
+
 Two-finger scroll works best with the fingers ~1.5 cm apart: the FT6336U
 struggles to tell two close fingers apart. When it loses one for a moment,
 the scroll carries on: a touch that has had two fingers stays a scroll until

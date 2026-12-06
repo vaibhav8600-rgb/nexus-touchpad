@@ -14,6 +14,9 @@
  *
  * Once a touch has had two fingers it scrolls until every finger lifts:
  * the FT6336U often loses one of two close fingers for a frame or two.
+ * The pointer is locked for all of it, including the first GESTURE_SETTLE_MS
+ * of every touch: movement then is held back, and thrown away if a second
+ * finger lands, so starting a scroll never nudges the pointer.
  */
 #pragma once
 
@@ -31,6 +34,7 @@
                                 * long a tap's click is held before it lets go. */
 #define GESTURE_DOUBLE_PX 64   /* ~10 mm: how near the second touch must land */
 #define GESTURE_LONG_MS 550
+#define GESTURE_SETTLE_MS 60   /* second finger of a scroll lands within this */
 
 struct gesture_point {
     int16_t x, y;
@@ -62,6 +66,7 @@ struct gestures {
     uint8_t prev_n;
     uint32_t start_t, tap_deadline;
     struct gesture_point start, ref, last_tap;
+    int16_t pend_dx, pend_dy; /* pointer movement held back while settling */
 };
 
 /*

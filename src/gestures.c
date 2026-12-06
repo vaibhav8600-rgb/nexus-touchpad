@@ -44,6 +44,7 @@ static void touch_down(struct gestures *g, uint8_t n, struct gesture_point c, ui
     g->fingers = n;
     g->prev_n = n;
     g->start = g->ref = c;
+    g->pend_dx = g->pend_dy = 0;
     g->drag_armed = g->tap_held && n == 1 && !reached(t, g->tap_deadline) &&
                     !further_than(c, g->last_tap, GESTURE_DOUBLE_PX);
     if (!g->drag_armed) {
@@ -55,6 +56,13 @@ static void touch_up(struct gestures *g, uint32_t t, struct gesture_out *out) {
     uint32_t held = t - g->start_t;
 
     g->touching = false;
+
+    /* A one-finger flick shorter than the settle time: send what was held. */
+    if (g->fingers == 1) {
+        out->dx = g->pend_dx;
+        out->dy = g->pend_dy;
+    }
+    g->pend_dx = g->pend_dy = 0;
 
     if (g->dragging) {
         g->dragging = false;
@@ -117,6 +125,7 @@ void gestures_update(struct gestures *g, uint8_t n, const struct gesture_point *
         g->fingers = n;
         let_go(g, out); /* a second finger: scrolling, not dragging */
         g->drag_armed = g->dragging = false;
+        g->pend_dx = g->pend_dy = 0; /* the first finger's start was a scroll */
     }
     /* A finger landing or lifting moves the centroid: restart from here, or
      * the pointer would jump. */
@@ -142,8 +151,15 @@ void gestures_update(struct gestures *g, uint8_t n, const struct gesture_point *
         if (g->drag_armed) {
             g->dragging = true;
         }
-        out->dx = dx;
-        out->dy = dy;
+        /* Hold back the first moments: a second finger may still land. */
+        if (t - g->start_t < GESTURE_SETTLE_MS) {
+            g->pend_dx += dx;
+            g->pend_dy += dy;
+            return;
+        }
+        out->dx = dx + g->pend_dx;
+        out->dy = dy + g->pend_dy;
+        g->pend_dx = g->pend_dy = 0;
     } else {
         /* Two fingers at any point this touch: scroll, even through frames
          * where the chip reports only one. */
