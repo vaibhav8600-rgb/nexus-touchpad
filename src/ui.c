@@ -23,6 +23,11 @@ LOG_MODULE_REGISTER(nexus_ui, LOG_LEVEL_INF);
 #define GAP 4
 #define ROWS 8 /* rows per display write */
 
+BUILD_ASSERT(CONFIG_NEXUS_TOUCHPAD_OFF_AFTER_S > CONFIG_NEXUS_TOUCHPAD_DIM_AFTER_S,
+             "the backlight must dim before it turns off");
+BUILD_ASSERT(CONFIG_NEXUS_TOUCHPAD_BL_FULL <= 100 && CONFIG_NEXUS_TOUCHPAD_BL_DIM <= 100,
+             "backlight levels are percent");
+
 static const struct device *const disp = DEVICE_DT_GET(DT_CHOSEN(zephyr_display));
 static const struct pwm_dt_spec bl = PWM_DT_SPEC_GET(DT_NODELABEL(backlight));
 
@@ -80,11 +85,15 @@ static void idle_work_fn(struct k_work *work) {
     } else if (bl_state == BL_DIM) {
         bl_state = BL_OFF;
         backlight(0);
+        display_blanking_on(disp); /* panel off too; it keeps the picture */
     }
 }
 
 void ui_activity(void) {
     if (ready && bl_state != BL_FULL) {
+        if (bl_state == BL_OFF) {
+            display_blanking_off(disp);
+        }
         bl_state = BL_FULL;
         backlight(CONFIG_NEXUS_TOUCHPAD_BL_FULL);
     }

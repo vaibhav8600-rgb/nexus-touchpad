@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "ft6336_frame.h"
 #include "gestures.h"
 #include "layout.h"
 
@@ -211,6 +212,31 @@ int main(void) {
     gesture_scroll_dir(-10, 0, false, &pan, &whl);
     CHECK("wheel-style left", pan == -10);
 
-    puts("gestures and zones: all passed");
+    /* FT6336U frames: count, then P1 XH XL YH YL W M, then P2 XH XL YH YL.
+     * XH: event << 6 | x high nibble. YH: id << 4 | y high nibble. */
+    struct ft_point fp[2], fq[2];
+    uint8_t one[FT6336_FRAME_LEN] = {1, 0x81, 0x2C, 0x01, 0xE0, 0, 0};          /* contact, id 0, (300, 480) */
+    uint8_t two[FT6336_FRAME_LEN] = {2, 0x80, 0x10, 0x00, 0x20, 0, 0, 0x80, 0x40, 0x10, 0x50};
+    uint8_t lifted[FT6336_FRAME_LEN] = {1, 0x40, 0x10, 0x00, 0x20, 0, 0};       /* event 1: lift */
+    uint8_t bad_id[FT6336_FRAME_LEN] = {1, 0x80, 0x10, 0xF0, 0x20, 0, 0};       /* id 15 */
+    uint8_t garbage[FT6336_FRAME_LEN] = {0x0F, 0x80, 0x10, 0x00, 0x20, 0, 0};   /* 15 points */
+
+    CHECK("frame one", ft6336_parse(one, fp) == 1 && fp[0].x == 300 && fp[0].y == 480 &&
+                           fp[0].id == 0);
+    CHECK("frame two", ft6336_parse(two, fp) == 2 && fp[0].x == 16 && fp[0].y == 32 &&
+                           fp[1].x == 64 && fp[1].y == 80 && fp[1].id == 1);
+    CHECK("frame lifted", ft6336_parse(lifted, fp) == 0);
+    CHECK("frame bad id", ft6336_parse(bad_id, fp) == 0);
+    CHECK("frame garbage count", ft6336_parse(garbage, fp) == 0);
+
+    /* Repeat detection: same fingers in the same places only. */
+    uint8_t n1 = ft6336_parse(two, fp), n2 = ft6336_parse(two, fq);
+
+    CHECK("same frame", ft6336_same(n1, fp, n2, fq));
+    fq[1].y++;
+    CHECK("moved frame", !ft6336_same(n1, fp, n2, fq));
+    CHECK("fewer fingers", !ft6336_same(1, fp, 2, fp));
+
+    puts("gestures, zones and frames: all passed");
     return 0;
 }

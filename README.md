@@ -44,12 +44,16 @@ the free fast pins P0.11 and P1.00.
 
 ## Bench test
 
-1. Download `nexus_touchpad_probe` from the latest Actions run and flash it
-   (double-tap reset, copy the `.uf2` to the drive). USB power only, no
-   battery yet.
+1. Download the `firmware` artifact from the latest Actions run. It holds
+   two builds of the same firmware:
+   - `nexus_touchpad.uf2`: everyday, no USB logging (use this on battery).
+   - `nexus_touchpad_probe.uf2`: logs every touch over USB, for tuning.
+
+   Flash one: double-tap reset, copy the `.uf2` to the drive.
 2. Drag a finger on the glass: the pointer moves on the computer.
-3. Optional, to see what the chip reports: open the nice!nano's COM port in
-   a serial terminal (PuTTY, Arduino Serial Monitor). Lines to expect:
+3. With the probe build, to see what the chip reports: open the nice!nano's
+   COM port in a serial terminal (PuTTY, Arduino Serial Monitor). Lines to
+   expect:
    - `touch chip answering` (or `not answering`, with the error).
    - `down: x=... y=..., area` each time a finger lands, naming the zone
      it landed in (`area` or `strip`).
@@ -95,6 +99,16 @@ on the trackpad node in the overlay, and turn the screen to match with
 Wheel-style scrolling instead of natural: set
 `CONFIG_NEXUS_TRACKPAD_NATURAL_SCROLL=n`.
 
+### What the driver does about a noisy chip
+
+- **Repeated reports are skipped.** The 10 ms poll and the interrupt can both
+  read before the chip has a new report. A repeat would be a zero step and
+  then a double one, and acceleration would make the pointer lurch.
+- **Garbage frames are dropped:** a point count over two, touch ID 15, or a
+  lifted point never reaches the gestures.
+- **A failed read is not a lift.** The driver retries; only five failures in
+  a row count as nothing down. A fake lift would click or drop a drag.
+
 ## Screen
 
 ```
@@ -123,7 +137,8 @@ if one landed on the strip. The zones and the drawing share one layout,
 `src/layout.h`.
 
 Backlight: 70% while in use, dims to 10% after 15 s without a touch, off
-after 45 s. Any touch brings it back. All four numbers are Kconfig settings
+after 45 s, and the panel switches off with it (it keeps the picture). Any
+touch brings both back. All four numbers are Kconfig settings
 (`CONFIG_NEXUS_TOUCHPAD_BL_*`, `_DIM_AFTER_S`, `_OFF_AFTER_S`).
 
 ## Firmware layout
@@ -134,6 +149,7 @@ build.yaml                           what CI builds
 config/boards/shields/nexus_touchpad shield: pins, touch and display nodes
 src/trackpad.c                       FT6336U -> mouse events for ZMK
 src/gestures.c                       gesture rules (tests/gestures_test.c)
+src/ft6336_frame.h                   touch frame parsing (tested too)
 src/ui.c, src/layout.h               screen, zones, backlight timeout
 dts/bindings, Kconfig, zephyr/       this repo as a Zephyr module
 ```

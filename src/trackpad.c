@@ -10,6 +10,7 @@
 #define DT_DRV_COMPAT focaltech_ft6336_trackpad
 
 #include <stdlib.h>
+#include <string.h>
 #include <zephyr/device.h>
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/drivers/i2c.h>
@@ -17,21 +18,16 @@
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 
+#include "ft6336_frame.h"
 #include "gestures.h"
 #include "layout.h"
 #include "ui.h"
 
 LOG_MODULE_REGISTER(trackpad, LOG_LEVEL_INF);
 
-#define REG_TD_STATUS 0x02 /* then P1 XH XL YH YL W M, P2 XH XL YH YL */
-#define FRAME_LEN 11
-#define EVENT_LIFT_UP 1
-#define MAX_ID 16 /* touch ID is 4 bits */
-
-struct tp_point {
-    int16_t x, y;
-    uint8_t id;
-};
+#define REG_TD_STATUS 0x02
+#define MAX_ID 16      /* touch ID is 4 bits */
+#define MAX_ERRORS 5   /* failed reads in a row before a down finger counts as lifted */
 
 static const char *const zone_name[] = {"area", "strip"};
 
@@ -58,6 +54,9 @@ struct tp_data {
     uint8_t touch_max;     /* most fingers at once */
     uint8_t last_n;
     uint16_t flips;        /* finger count changes */
+    struct ft_point prev[2]; /* last frame used, to skip repeats */
+    uint8_t prev_n;
+    uint8_t errors;        /* failed reads in a row */
 };
 
 static enum ui_zone zone_at(int16_t x) {
@@ -94,11 +93,12 @@ static void buttons(const struct device *dev, uint8_t mask, int value) {
     }
 }
 
-static uint8_t read_frame(const struct device *dev, struct tp_point *pts) {
+/* Fingers down (0-2) into pts, turned to match how the module is held; or
+ * a negative error if the chip didn't answer. */
+static int read_frame(const struct device *dev, struct ft_point *pts) {
     const struct tp_config *cfg = dev->config;
     struct tp_data *data = dev->data;
-    uint8_t buf[FRAME_LEN];
-    uint8_t n = 0;
+    uint8_t buf[FT6336_FRAME_LEN];
     int err = i2c_burst_read_dt(&cfg->bus, REG_TD_STATUS, buf, sizeof(buf));
 
     if (err) {
@@ -106,36 +106,30 @@ static uint8_t read_frame(const struct device *dev, struct tp_point *pts) {
             LOG_ERR("touch chip not answering (%d): check SDA/SCL and its power", err);
         }
         data->chip = 0;
-        return 0;
+        return err;
     }
     if (data->chip != 1) {
         LOG_INF("touch chip answering");
     }
     data->chip = 1;
 
-    uint8_t points = buf[0] & 0x0F;
+    uint8_t n = ft6336_parse(buf, pts);
 
-    for (int i = 0; i < points && i < 2; i++) {
-        const uint8_t *p = &buf[1 + 6 * i];
-        int16_t x = ((p[0] & 0x0F) << 8) | p[1];
-        int16_t y = ((p[2] & 0x0F) << 8) | p[3];
+    for (int i = 0; i < n; i++) {
+        struct ft_point *p = &pts[i];
 
-        if ((p[0] >> 6) == EVENT_LIFT_UP) {
-            continue;
-        }
         if (cfg->inverted_x) {
-            x = cfg->width - 1 - x;
+            p->x = cfg->width - 1 - p->x;
         }
         if (cfg->inverted_y) {
-            y = cfg->height - 1 - y;
+            p->y = cfg->height - 1 - p->y;
         }
         if (cfg->swapped) {
-            int16_t t = x;
+            int16_t t = p->x;
 
-            x = y;
-            y = t;
+            p->x = p->y;
+            p->y = t;
         }
-        pts[n++] = (struct tp_point){x, y, p[2] >> 4};
     }
     return n;
 }
@@ -144,13 +138,39 @@ static void tp_work(struct k_work *work) {
     struct k_work_delayable *dwork = k_work_delayable_from_work(work);
     struct tp_data *data = CONTAINER_OF(dwork, struct tp_data, work);
     const struct device *dev = data->dev;
-    struct tp_point raw[2];
+    struct ft_point raw[2] = {0};
     struct gesture_point area[2];
     struct gesture_out out;
-    uint8_t n = read_frame(dev, raw);
+    int r = read_frame(dev, raw);
+    uint8_t n;
     uint8_t n_area = 0;
     uint16_t present = 0;
     int16_t strip_dy = 0;
+
+    if (r < 0) {
+        /* One failed read is not a lift: a fake lift would click or drop a
+         * drag. Retry; only a chip that stays silent counts as nothing down
+         * (which also lets go of a held tap). */
+        if (data->last_n && ++data->errors < MAX_ERRORS) {
+            k_work_reschedule(dwork, K_MSEC(CONFIG_NEXUS_TRACKPAD_POLL_MS));
+            return;
+        }
+        n = 0;
+    } else {
+        data->errors = 0;
+        n = r;
+    }
+
+    /* The poll and the interrupt can both read before the chip has a new
+     * report. Feeding that repeat in would be a zero step followed by a
+     * double one, and acceleration would make the pointer lurch. */
+    if (n && ft6336_same(n, raw, data->prev_n, data->prev)) {
+        ui_activity();
+        k_work_reschedule(dwork, K_MSEC(CONFIG_NEXUS_TRACKPAD_POLL_MS));
+        return;
+    }
+    memcpy(data->prev, raw, sizeof(raw));
+    data->prev_n = n;
 
     if (n != data->last_n) {
         if (n && data->last_n) {
@@ -168,7 +188,7 @@ static void tp_work(struct k_work *work) {
     data->touch_max = MAX(data->touch_max, n);
 
     for (int i = 0; i < n; i++) {
-        const struct tp_point *p = &raw[i];
+        const struct ft_point *p = &raw[i];
 
         present |= BIT(p->id);
         if (!(data->present & BIT(p->id))) {

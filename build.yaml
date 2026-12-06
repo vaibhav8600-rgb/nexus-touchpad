@@ -1,7 +1,12 @@
 ---
 include:
-  # Phase 1 bench probe: stock FT5336 driver, every touch event logged over
-  # USB. Nothing moves on the computer yet - ZMK ignores absolute positions.
+  # Everyday firmware: no USB logging, so it costs nothing on battery.
+  - board: nice_nano@2.0.0//zmk
+    shield: nexus_touchpad
+    artifact-name: nexus_touchpad
+
+  # Same firmware with every touch logged over USB, for tuning and fault
+  # finding (open the nice!nano's COM port in a serial terminal).
   - board: nice_nano@2.0.0//zmk
     shield: nexus_touchpad
     snippet: zmk-usb-logging
