@@ -78,9 +78,15 @@ check SDA (`020`) and SCL (`017`) aren't swapped. Chip answering but no
 | Drag two fingers | Scroll: content follows the fingers (natural, like the phone app) |
 | Tap two fingers | Right click |
 
-The pointer is locked while scrolling, including the start: the first 60 ms
-of pointer movement in a touch is held back and dropped if a second finger
-lands, so beginning a scroll never nudges the pointer.
+**The first finger owns the pointer.** It is followed by its touch ID until
+it lifts; a second finger placed beside it and left resting changes
+nothing. When the first finger lifts, the one still down takes over from
+where it is, with no jump. Two fingers scroll only when they move together.
+
+The pointer is locked while scrolling, including the start: pointer
+movement is held back for the first 60 ms of a touch, and while a second
+finger hasn't yet shown whether it's resting or scrolling, then dropped if
+it turns into a scroll.
 
 Two-finger scroll works best with the fingers ~1.5 cm apart: the FT6336U
 struggles to tell two close fingers apart. When it loses one for a moment,
@@ -106,6 +112,11 @@ Wheel-style scrolling instead of natural: set
   then a double one, and acceleration would make the pointer lurch.
 - **Garbage frames are dropped:** a point count over two, touch ID 15, or a
   lifted point never reaches the gestures.
+- **Leaps are ignored.** With two fingers close together the chip can
+  report one point that jumps to the other finger, or halfway. A step over
+  ~6 mm in one report, far beyond the step before it, is not a finger: the
+  pointer stays put. Frames reporting only the other finger are waited out
+  the same way.
 - **A failed read is not a lift.** The driver retries; only five failures in
   a row count as nothing down. A fake lift would click or drop a drag.
 

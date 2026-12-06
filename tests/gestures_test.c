@@ -22,8 +22,7 @@ static void reset(bool tap, bool long_press) {
     memset(&sum, 0, sizeof(sum));
 }
 
-static void frame(uint8_t n, int x1, int y1, int x2, int y2, uint32_t t) {
-    struct gesture_point pts[2] = {{x1, y1}, {x2, y2}};
+static void apply(uint8_t n, const struct gesture_point *pts, uint32_t t) {
     struct gesture_out out;
 
     gestures_update(&g, n, pts, t, &out);
@@ -35,6 +34,20 @@ static void frame(uint8_t n, int x1, int y1, int x2, int y2, uint32_t t) {
     sum.release |= out.release;
     sum.click |= out.click;
     sum.wake = out.wake_ms;
+}
+
+/* Finger 0 at (x1, y1) and, if n is 2, finger 1 at (x2, y2). */
+static void frame(uint8_t n, int x1, int y1, int x2, int y2, uint32_t t) {
+    struct gesture_point pts[2] = {{x1, y1, 0}, {x2, y2, 1}};
+
+    apply(n, pts, t);
+}
+
+/* Only one finger reported, with touch ID id. */
+static void one(uint8_t id, int x, int y, uint32_t t) {
+    struct gesture_point p = {x, y, id};
+
+    apply(1, &p, t);
 }
 
 /* A quick tap at (x, y): down at t, up at t + 80. */
@@ -88,18 +101,20 @@ int main(void) {
     frame(0, 0, 0, 0, 0, 600);
     CHECK("long press off", sum.click == 0 && sum.press == 0);
 
-    /* Two fingers drag up 40 px: scroll only. */
+    /* Two fingers drag up 40 px together: scroll only. It starts once both
+     * have moved past the slop (frame 2, 10 px); frames 3-8 scroll. */
     reset(true, true);
     for (int i = 0; i <= 8; i++) {
         frame(2, 100, 300 - 5 * i, 160, 300 - 5 * i, i * 10);
     }
     frame(0, 0, 0, 0, 0, 100);
-    CHECK("scroll", sum.sy == -35 && sum.sx == 0 && sum.dx == 0 && sum.dy == 0 &&
+    CHECK("scroll", sum.sy == -30 && sum.sx == 0 && sum.dx == 0 && sum.dy == 0 &&
                         sum.click == 0);
 
     /* The chip loses one of the two fingers for three frames mid-scroll:
-     * scrolling carries on from the one it still reports. Moving frames:
-     * 2, 3 (two fingers), 5, 6 (one), 8 (two); 4 and 7 only re-anchor. */
+     * scrolling carries on from the one it still reports. Scroll starts at
+     * frame 2; moving frames 3 (two fingers), 5, 6 (one), 8 (two); 4 and 7
+     * only re-anchor. */
     reset(true, true);
     for (int i = 0; i <= 8; i++) {
         uint8_t n = (i >= 4 && i <= 6) ? 1 : 2;
@@ -107,7 +122,7 @@ int main(void) {
         frame(n, 100, 300 - 5 * i, 160, 300 - 5 * i, i * 10);
     }
     frame(0, 0, 0, 0, 0, 100);
-    CHECK("finger lost mid-scroll", sum.sy == -25 && sum.dx == 0 && sum.dy == 0 &&
+    CHECK("finger lost mid-scroll", sum.sy == -20 && sum.dx == 0 && sum.dy == 0 &&
                                         sum.click == 0);
 
     /* Pointer lock at scroll start: the first finger moves 20 px before the
@@ -148,6 +163,60 @@ int main(void) {
     }
     frame(0, 0, 0, 0, 0, 120);
     CHECK("leftover finger", sum.dx == 0 && sum.dy == 0 && sum.sx == 40);
+
+    /* The reported case: one finger moving, a second finger placed beside it
+     * and left resting. The pointer keeps following the first finger, all
+     * 100 px of it, and nothing scrolls. */
+    reset(true, true);
+    for (int i = 0; i <= 5; i++) {
+        frame(1, 100 + 10 * i, 100, 0, 0, i * 10);
+    }
+    for (int i = 6; i <= 10; i++) {
+        frame(2, 100 + 10 * i, 100, 250, 400, i * 10);
+    }
+    frame(0, 0, 0, 0, 0, 110);
+    CHECK("resting second finger", sum.dx == 100 && sum.dy == 0 && sum.sx == 0 &&
+                                       sum.sy == 0 && sum.click == 0);
+
+    /* The chip reports only the other finger for two frames, then the first
+     * again: the pointer neither jumps there nor back. 100 -> 180 = 80 px. */
+    reset(true, true);
+    for (int i = 0; i <= 6; i++) {
+        frame(1, 100 + 10 * i, 100, 0, 0, i * 10);
+    }
+    one(1, 250, 400, 70);
+    one(1, 250, 400, 80);
+    one(0, 170, 100, 90);
+    one(0, 180, 100, 100);
+    frame(0, 0, 0, 0, 0, 110);
+    CHECK("other finger reported alone", sum.dx == 80 && sum.dy == 0 && sum.sx == 0);
+
+    /* First finger lifts while a second is down: after a few frames the
+     * second takes over from where it is, with no jump. It then moves 30. */
+    reset(true, true);
+    frame(1, 100, 100, 0, 0, 0);
+    frame(2, 100, 100, 200, 200, 10);
+    one(1, 200, 200, 20);
+    one(1, 200, 200, 30);
+    one(1, 200, 200, 40);
+    one(1, 210, 200, 50);
+    one(1, 220, 200, 60);
+    one(1, 230, 200, 70);
+    frame(0, 0, 0, 0, 0, 80);
+    CHECK("second finger takes over", sum.dx == 30 && sum.dy == 0 && sum.sx == 0 &&
+                                          sum.click == 0);
+
+    /* One report leaps 60 px and the next leaps back (two fingers merged):
+     * both ignored. The real steps of 2 px still count. */
+    reset(true, true);
+    for (int i = 0; i <= 6; i++) {
+        frame(1, 100 + 2 * i, 100, 0, 0, i * 10);
+    }
+    frame(1, 172, 100, 0, 0, 70);
+    frame(1, 114, 100, 0, 0, 80);
+    frame(1, 116, 100, 0, 0, 90);
+    frame(0, 0, 0, 0, 0, 100);
+    CHECK("jump ignored", sum.dx == 6);
 
     /* Tap, then touch again and drag: one press from the tap, held through
      * the drag, let go on lift. No click, so the host never sees a

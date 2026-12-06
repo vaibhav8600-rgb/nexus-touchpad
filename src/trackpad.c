@@ -4,8 +4,9 @@
  * button events for ZMK's input listener.
  *
  * With the UI on, a lone finger keeps the zone it landed in (layout.h):
- * touch area -> gesture engine, strip -> scroll. Two fingers down are
- * always a two-finger gesture, wherever they landed.
+ * touch area -> gesture engine, strip -> scroll. Once a second finger
+ * lands, every finger goes to the gesture engine, wherever it landed; the
+ * engine decides between pointing (first finger) and scrolling.
  */
 #define DT_DRV_COMPAT focaltech_ft6336_trackpad
 
@@ -202,7 +203,7 @@ static void tp_work(struct k_work *work) {
         if (data->zone[p->id] == ZONE_STRIP && data->touch_max == 1) {
             strip_dy += p->y - data->last_y[p->id];
         } else {
-            area[n_area++] = (struct gesture_point){p->x, p->y};
+            area[n_area++] = (struct gesture_point){p->x, p->y, p->id};
         }
         /* Every frame, so a strip finger left alone again resumes without
          * a jump. */
