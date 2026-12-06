@@ -11,8 +11,8 @@ the NEXUS dongle as a third peripheral once touch feels right.
 
 | Phase | What | State |
 | --- | --- | --- |
-| 1 | Bench probe: stock `focaltech,ft5336` driver, every touch logged over USB | **this build** |
-| 2 | Own driver module: 1 finger moves, 2 fingers scroll, tap clicks | next |
+| 1 | Bench probe: touch logged over USB, display colour bars | display confirmed |
+| 2 | Own driver: 1 finger moves, 2 fingers scroll, tap clicks, hold right-clicks, tap-drag | **this build** |
 | 3 | Pinch → Ctrl + wheel | |
 | 4 | Screen UI: scroll strip, soft L/M/R buttons, backlight dims and sleeps | |
 | 5 | BLE, battery, idle current | |
@@ -46,40 +46,55 @@ SCLK, MOSI and MISO sit on pins Nordic marks "low frequency I/O only" (up to
 display phase whether to move SCLK and MOSI to the free fast pins P0.11 and
 P1.00.
 
-## Phase 1: bench probe
+## Bench test
 
 1. Download `nexus_touchpad_probe` from the latest Actions run and flash it
    (double-tap reset, copy the `.uf2` to the drive). USB power only, no
    battery yet.
-2. Open the nice!nano's COM port in any serial terminal (PuTTY, Arduino
-   Serial Monitor).
-3. Touch the glass. You should see:
-   - `input event: dev=touch@38 ... type= 3 code=  0 value=...` (X) and
-     `code=  1` (Y), then `type= 1 code=330 value=1` (finger down) and
-     `value=0` when it lifts.
-   - `ft5336: points: 1, ...` with one finger, `points: 2` with two. That
-     second number is what two-finger scroll and pinch are built on.
-4. Check: X and Y run 0-319 and 0-479 across the glass, and which corner is
-   (0, 0). The driver phase uses this.
+2. Drag a finger on the glass: the pointer moves on the computer.
+3. Optional, to see what the chip reports: open the nice!nano's COM port in
+   a serial terminal (PuTTY, Arduino Serial Monitor). Lines to expect:
+   - `touch chip answering` (or `not answering`, with the error).
+   - `down: 1 finger(s), x=... y=...` each time a finger lands, after the
+     axis flips in the overlay.
 
 The screen shows five bands at boot, top to bottom red, green, blue, white,
 black (`src/display_test.c`). Red and blue swapped means flip the BGR bit in
 `madctl`; cyan/magenta/yellow means drop `color-invert`; noise or black with
 the backlight on means check SCLK, MOSI, LCD_CS, LCD_DC and LCD_RST.
 
-Nothing moves on the computer in this phase. ZMK ignores absolute positions;
-phase 2 turns them into mouse movement.
+**Pointer doesn't move?** Look for `touch chip not answering` in the log:
+check SDA (`020`) and SCL (`017`) aren't swapped. Chip answering but no
+`down:` lines when you touch: check TP_INT (`008`) and TP_RST (`006`).
 
-**No log lines at all?** Check SDA/SCL aren't swapped and that the module
-gets 3.3 V. A log line saying the I2C device isn't ready, or a NACK, means
-the chip isn't answering at 0x38.
+## Gestures
+
+| Do | Get |
+| --- | --- |
+| Drag one finger | Pointer moves |
+| Tap | Left click |
+| Hold still ≥ 0.55 s, lift | Right click |
+| Tap, then touch again and drag | Drag (left held) |
+| Drag two fingers | Scroll (natural, like the phone app) |
+| Tap two fingers | Right click |
+
+Same rules and timings as the NEXUS Remote phone app. The engine is
+`src/gestures.c`, plain C with a host test in `tests/` that CI runs.
+Speed, acceleration and scroll distance are Kconfig settings in `Kconfig`
+(`CONFIG_NEXUS_TRACKPAD_*`); set them in the shield's `.conf` to tune.
+Pointer going the wrong way: remove `inverted-x` or `inverted-y` in the
+overlay.
 
 ## Firmware layout
 
 ```
 config/west.yml                      ZMK pinned to one commit
 build.yaml                           what CI builds
-config/boards/shields/nexus_touchpad shield: pins, touch node, probe config
+config/boards/shields/nexus_touchpad shield: pins, touch and display nodes
+src/trackpad.c                       FT6336U -> mouse events for ZMK
+src/gestures.c                       gesture rules (tests/gestures_test.c)
+src/display_test.c                   colour bars at boot
+dts/bindings, Kconfig, zephyr/       this repo as a Zephyr module
 ```
 
 ZMK is pinned in `config/west.yml` and `.github/workflows/build.yml`. Bump

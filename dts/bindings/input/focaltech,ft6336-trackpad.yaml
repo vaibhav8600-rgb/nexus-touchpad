@@ -1,0 +1,19 @@
+description: |
+  FT6336U touch panel used as a relative trackpad (NEXUS Touchpad).
+  Reports mouse movement, two-finger scroll and clicks instead of absolute
+  positions. screen-width/height are the touch coordinate ranges; inverted-x,
+  inverted-y and swapped-x-y turn the panel to match how it is held
+  (inverting is done before swapping).
+
+compatible: "focaltech,ft6336-trackpad"
+
+include: [i2c-device.yaml, touchscreen-common.yaml]
+
+properties:
+  int-gpios:
+    type: phandle-array
+    required: true
+    description: Touch interrupt, active low.
+  reset-gpios:
+    type: phandle-array
+    description: Touch reset, active low.

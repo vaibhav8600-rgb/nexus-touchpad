@@ -1,0 +1,55 @@
+/*
+ * Trackpad gesture engine. Pure C, no Zephyr: touch frames in, mouse intents
+ * out, so tests/gestures_test.c can drive it on any host.
+ *
+ * Same rules and timings as the NEXUS Remote phone app (gestures.ts):
+ *   1 finger moves the pointer, 2 fingers scroll,
+ *   tap = left click, hold still >= 550 ms = right click,
+ *   2-finger tap = right click, tap then touch-and-drag = drag.
+ */
+#pragma once
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#define GESTURE_BTN_LEFT 0x1
+#define GESTURE_BTN_RIGHT 0x2
+#define GESTURE_BTN_MIDDLE 0x4
+
+#define GESTURE_SLOP_PX 8      /* a tap may wander this far */
+#define GESTURE_TAP_MS 250
+#define GESTURE_MULTI_TAP_MS 400 /* two fingers land and lift less crisply */
+#define GESTURE_DOUBLE_MS 300  /* tap, then touch again within this: drag */
+#define GESTURE_DOUBLE_PX 40
+#define GESTURE_LONG_MS 550
+
+struct gesture_point {
+    int16_t x, y;
+};
+
+struct gesture_cfg {
+    bool tap_to_click;
+    bool long_press_right;
+};
+
+/* One frame's output. Buttons are GESTURE_BTN_* masks; click = press then release. */
+struct gesture_out {
+    int16_t dx, dy; /* pointer, touch px */
+    int16_t sx, sy; /* two-finger scroll, touch px */
+    uint8_t press, release, click;
+};
+
+struct gestures {
+    struct gesture_cfg cfg;
+    bool touching, moved, drag_armed, dragging, has_last_tap;
+    uint8_t fingers; /* most fingers down at once this touch */
+    uint8_t prev_n;
+    uint32_t start_t, last_tap_t;
+    struct gesture_point start, ref, last_tap;
+};
+
+void gestures_init(struct gestures *g, const struct gesture_cfg *cfg);
+
+/* n fingers (0-2) at pts, time t in ms. out is overwritten. */
+void gestures_update(struct gestures *g, uint8_t n, const struct gesture_point *pts, uint32_t t,
+                     struct gesture_out *out);

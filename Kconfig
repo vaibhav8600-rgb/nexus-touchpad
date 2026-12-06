@@ -4,3 +4,45 @@ config NEXUS_TOUCHPAD_DISPLAY_TEST
     help
       Bench test for the display wiring: five horizontal bands, top to
       bottom red, green, blue, white, black.
+
+config NEXUS_TRACKPAD
+    bool "FT6336U relative trackpad driver"
+    default y
+    depends on DT_HAS_FOCALTECH_FT6336_TRACKPAD_ENABLED
+    select I2C
+    select GPIO
+    select INPUT
+
+if NEXUS_TRACKPAD
+
+# The calibration knobs: tune these on the real glass.
+
+config NEXUS_TRACKPAD_SPEED
+    int "Pointer counts per 100 px of finger travel, slow finger"
+    default 200
+
+config NEXUS_TRACKPAD_ACCEL
+    int "Extra percent per px moved in one 10 ms frame"
+    default 25
+
+config NEXUS_TRACKPAD_SCROLL_PX
+    int "Two-finger travel per wheel notch, touch px"
+    default 12
+
+config NEXUS_TRACKPAD_NATURAL_SCROLL
+    bool "Natural scrolling: content follows the fingers"
+    default y
+
+config NEXUS_TRACKPAD_TAP_TO_CLICK
+    bool "Tap to left click"
+    default y
+
+config NEXUS_TRACKPAD_LONG_PRESS_RIGHT
+    bool "Hold still 550 ms to right click"
+    default y
+
+config NEXUS_TRACKPAD_POLL_MS
+    int "Read interval while a finger is down, ms"
+    default 10
+
+endif

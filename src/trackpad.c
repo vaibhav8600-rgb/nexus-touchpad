@@ -1,0 +1,229 @@
+/*
+ * FT6336U as a relative trackpad. An interrupt starts a 10 ms poll that
+ * runs while any finger is down; each frame goes through the gesture
+ * engine and out as REL_X/Y, wheel and button events for ZMK's input
+ * listener.
+ */
+#define DT_DRV_COMPAT focaltech_ft6336_trackpad
+
+#include <stdlib.h>
+#include <zephyr/device.h>
+#include <zephyr/drivers/gpio.h>
+#include <zephyr/drivers/i2c.h>
+#include <zephyr/input/input.h>
+#include <zephyr/kernel.h>
+#include <zephyr/logging/log.h>
+
+#include "gestures.h"
+
+LOG_MODULE_REGISTER(trackpad, LOG_LEVEL_INF);
+
+#define REG_TD_STATUS 0x02 /* then P1 XH XL YH YL W M, P2 XH XL YH YL */
+#define FRAME_LEN 11
+#define EVENT_LIFT_UP 1
+
+struct tp_config {
+    struct i2c_dt_spec bus;
+    struct gpio_dt_spec int_gpio;
+    struct gpio_dt_spec reset_gpio;
+    uint16_t width, height;
+    bool inverted_x, inverted_y, swapped;
+};
+
+struct tp_data {
+    const struct device *dev;
+    struct gpio_callback int_cb;
+    struct k_work_delayable work;
+    struct gestures g;
+    int32_t rem_x, rem_y;   /* pointer remainders, 1/100 count */
+    int32_t acc_sx, acc_sy; /* scroll travel not yet a wheel tick, px */
+    int8_t chip; /* -1 not read yet, 0 not answering, 1 answering: logged on change */
+    uint8_t last_n;
+};
+
+/* ponytail: linear speed + per-frame accel; tune on the real glass. */
+static int16_t pointer(int16_t d, int32_t *rem) {
+    int32_t v = d * (CONFIG_NEXUS_TRACKPAD_SPEED + CONFIG_NEXUS_TRACKPAD_ACCEL * abs(d)) + *rem;
+    int32_t out = v / 100;
+
+    *rem = v - out * 100;
+    return out;
+}
+
+static int16_t wheel(int16_t d, int32_t *acc) {
+    int32_t ticks;
+
+    *acc += d;
+    ticks = *acc / CONFIG_NEXUS_TRACKPAD_SCROLL_PX;
+    *acc -= ticks * CONFIG_NEXUS_TRACKPAD_SCROLL_PX;
+    return ticks;
+}
+
+static void buttons(const struct device *dev, uint8_t mask, int value) {
+    for (int b = 0; b < 3; b++) {
+        if (mask & BIT(b)) {
+            input_report_key(dev, INPUT_BTN_0 + b, value, true, K_FOREVER);
+        }
+    }
+}
+
+static uint8_t read_frame(const struct device *dev, struct gesture_point *pts) {
+    const struct tp_config *cfg = dev->config;
+    struct tp_data *data = dev->data;
+    uint8_t buf[FRAME_LEN];
+    uint8_t n = 0;
+    int err = i2c_burst_read_dt(&cfg->bus, REG_TD_STATUS, buf, sizeof(buf));
+
+    if (err) {
+        if (data->chip != 0) {
+            LOG_ERR("touch chip not answering (%d): check SDA/SCL and its power", err);
+        }
+        data->chip = 0;
+        return 0;
+    }
+    if (data->chip != 1) {
+        LOG_INF("touch chip answering");
+    }
+    data->chip = 1;
+
+    uint8_t points = buf[0] & 0x0F;
+
+    for (int i = 0; i < points && i < 2; i++) {
+        const uint8_t *p = &buf[1 + 6 * i];
+        int16_t x = ((p[0] & 0x0F) << 8) | p[1];
+        int16_t y = ((p[2] & 0x0F) << 8) | p[3];
+
+        if ((p[0] >> 6) == EVENT_LIFT_UP) {
+            continue;
+        }
+        if (cfg->inverted_x) {
+            x = cfg->width - 1 - x;
+        }
+        if (cfg->inverted_y) {
+            y = cfg->height - 1 - y;
+        }
+        if (cfg->swapped) {
+            int16_t t = x;
+
+            x = y;
+            y = t;
+        }
+        pts[n++] = (struct gesture_point){x, y};
+    }
+    return n;
+}
+
+static void tp_work(struct k_work *work) {
+    struct k_work_delayable *dwork = k_work_delayable_from_work(work);
+    struct tp_data *data = CONTAINER_OF(dwork, struct tp_data, work);
+    const struct device *dev = data->dev;
+    struct gesture_point pts[2] = {0};
+    struct gesture_out out;
+    uint8_t n = read_frame(dev, pts);
+
+    if (n && !data->last_n) {
+        LOG_INF("down: %u finger(s), x=%d y=%d", n, pts[0].x, pts[0].y);
+    }
+    data->last_n = n;
+
+    gestures_update(&data->g, n, pts, k_uptime_get_32(), &out);
+
+    buttons(dev, out.press, 1);
+
+    int16_t mx = pointer(out.dx, &data->rem_x);
+    int16_t my = pointer(out.dy, &data->rem_y);
+
+    if (mx || my) {
+        input_report_rel(dev, INPUT_REL_X, mx, false, K_FOREVER);
+        input_report_rel(dev, INPUT_REL_Y, my, true, K_FOREVER);
+    }
+
+    /* HID wheel up is positive. Natural scrolling moves the content with the
+     * finger, so a finger going up scrolls the view down (as the phone app). */
+    int sign = IS_ENABLED(CONFIG_NEXUS_TRACKPAD_NATURAL_SCROLL) ? 1 : -1;
+    int16_t wy = wheel(sign * out.sy, &data->acc_sy);
+    int16_t wx = wheel(-sign * out.sx, &data->acc_sx);
+
+    if (wy) {
+        input_report_rel(dev, INPUT_REL_WHEEL, wy, true, K_FOREVER);
+    }
+    if (wx) {
+        input_report_rel(dev, INPUT_REL_HWHEEL, wx, true, K_FOREVER);
+    }
+
+    buttons(dev, out.click, 1);
+    buttons(dev, out.click | out.release, 0);
+
+    if (n) {
+        k_work_reschedule(dwork, K_MSEC(CONFIG_NEXUS_TRACKPAD_POLL_MS));
+    } else {
+        data->rem_x = data->rem_y = data->acc_sx = data->acc_sy = 0;
+    }
+}
+
+static void tp_isr(const struct device *port, struct gpio_callback *cb, uint32_t pins) {
+    struct tp_data *data = CONTAINER_OF(cb, struct tp_data, int_cb);
+
+    k_work_reschedule(&data->work, K_NO_WAIT);
+}
+
+static int tp_init(const struct device *dev) {
+    const struct tp_config *cfg = dev->config;
+    struct tp_data *data = dev->data;
+    const struct gesture_cfg gcfg = {
+        .tap_to_click = IS_ENABLED(CONFIG_NEXUS_TRACKPAD_TAP_TO_CLICK),
+        .long_press_right = IS_ENABLED(CONFIG_NEXUS_TRACKPAD_LONG_PRESS_RIGHT),
+    };
+    int err;
+
+    if (!i2c_is_ready_dt(&cfg->bus) || !gpio_is_ready_dt(&cfg->int_gpio)) {
+        LOG_ERR("I2C or GPIO not ready");
+        return -ENODEV;
+    }
+
+    data->dev = dev;
+    data->chip = -1;
+    gestures_init(&data->g, &gcfg);
+    k_work_init_delayable(&data->work, tp_work);
+
+    if (cfg->reset_gpio.port) {
+        err = gpio_pin_configure_dt(&cfg->reset_gpio, GPIO_OUTPUT_ACTIVE);
+        if (err) {
+            return err;
+        }
+        k_msleep(5);
+        gpio_pin_set_dt(&cfg->reset_gpio, 0);
+    }
+
+    err = gpio_pin_configure_dt(&cfg->int_gpio, GPIO_INPUT);
+    if (!err) {
+        err = gpio_pin_interrupt_configure_dt(&cfg->int_gpio, GPIO_INT_EDGE_TO_ACTIVE);
+    }
+    if (err) {
+        LOG_ERR("INT pin setup failed (%d)", err);
+        return err;
+    }
+    gpio_init_callback(&data->int_cb, tp_isr, BIT(cfg->int_gpio.pin));
+    gpio_add_callback(cfg->int_gpio.port, &data->int_cb);
+
+    /* First read once the chip is out of reset (~300 ms): logs whether it answers. */
+    k_work_schedule(&data->work, K_MSEC(300));
+    return 0;
+}
+
+#define TP_INST(n)                                                                                 \
+    static struct tp_data tp_data_##n;                                                             \
+    static const struct tp_config tp_config_##n = {                                                \
+        .bus = I2C_DT_SPEC_INST_GET(n),                                                            \
+        .int_gpio = GPIO_DT_SPEC_INST_GET(n, int_gpios),                                           \
+        .reset_gpio = GPIO_DT_SPEC_INST_GET_OR(n, reset_gpios, {0}),                               \
+        .width = DT_INST_PROP(n, screen_width),                                                    \
+        .height = DT_INST_PROP(n, screen_height),                                                  \
+        .inverted_x = DT_INST_PROP(n, inverted_x),                                                 \
+        .inverted_y = DT_INST_PROP(n, inverted_y),                                                 \
+        .swapped = DT_INST_PROP(n, swapped_x_y),                                                   \
+    };                                                                                             \
+    DEVICE_DT_INST_DEFINE(n, tp_init, NULL, &tp_data_##n, &tp_config_##n, POST_KERNEL,             \
+                          CONFIG_INPUT_INIT_PRIORITY, NULL);
+
+DT_INST_FOREACH_STATUS_OKAY(TP_INST)

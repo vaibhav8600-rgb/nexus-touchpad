@@ -47,6 +47,11 @@
         };
     };
 
+    trackpad_listener {
+        compatible = "zmk,input-listener";
+        device = <&touch>;
+    };
+
     /* No keys on the module. ZMK still wants a kscan. */
     mock_kscan: mock_kscan {
         compatible = "zmk,kscan-mock";
@@ -76,14 +81,19 @@
     status = "okay";
     clock-frequency = <I2C_BITRATE_FAST>;
 
-    /* FT6336U. Zephyr's ft5336 driver covers the FT6x36 family. */
-    touch: touch@38 {
-        compatible = "focaltech,ft5336";
+    /* FT6336U as a relative trackpad (src/trackpad.c). */
+    touch: trackpad@38 {
+        compatible = "focaltech,ft6336-trackpad";
         reg = <0x38>;
         int-gpios = <&gpio0 8 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>;
         reset-gpios = <&gpio0 6 GPIO_ACTIVE_LOW>;
         screen-width = <320>;
         screen-height = <480>;
+        /* Held with the cable at the top, as on the bench: the panel's
+         * origin is at the far end, so both axes flip. Pointer going the
+         * wrong way? Remove one of these. */
+        inverted-x;
+        inverted-y;
     };
 };
 
