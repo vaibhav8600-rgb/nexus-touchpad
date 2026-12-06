@@ -1,8 +1,7 @@
 /*
- * The screen: touch area, scroll strip and three soft buttons (layout.h),
- * drawn once at boot; a button lights up while held. Backlight on PWM:
- * full while in use, dims after a while idle, then turns off. A touch
- * brings it back. Colours are the NEXUS palette.
+ * The screen: touch area and scroll strip (layout.h), drawn once at boot.
+ * Backlight on PWM: full while in use, dims after a while idle, then turns
+ * off. A touch brings it back. Colours are the NEXUS palette.
  */
 #include <zephyr/device.h>
 #include <zephyr/drivers/display.h>
@@ -20,7 +19,6 @@ LOG_MODULE_REGISTER(nexus_ui, LOG_LEVEL_INF);
 #define C_PAD 0x0843    /* #0B0B1E indigo night */
 #define C_PANEL 0x10A7  /* #16163A */
 #define C_ACCENT 0x071F /* #00E0FF cyan */
-#define C_PRESS 0xD19F  /* #D633FF magenta */
 
 #define GAP 4
 #define ROWS 8 /* rows per display write */
@@ -30,7 +28,6 @@ static const struct pwm_dt_spec bl = PWM_DT_SPEC_GET(DT_NODELABEL(backlight));
 
 static uint8_t buf[UI_W * ROWS * 2];
 static bool ready;
-static uint8_t shown; /* buttons currently drawn pressed */
 
 static void fill(int x, int y, int w, int h, uint16_t c) {
     int rows = MIN(h, ROWS);
@@ -57,33 +54,6 @@ static void chevron(int cx, int tip_y, int size, bool up, uint16_t c) {
     for (int i = 0; i < size; i++) {
         fill(cx - i, up ? tip_y + i : tip_y - i, 2 * i + 1, 1, c);
     }
-}
-
-static void button(int i, bool pressed) {
-    int w3 = UI_W / 3;
-    int x = i * w3 + GAP / 2;
-    int w = (i == 2 ? UI_W - 2 * w3 : w3) - GAP;
-    int y = UI_BTN_Y + GAP;
-    int h = UI_BTN_H - 2 * GAP;
-
-    fill(x, y, w, h, pressed ? C_PRESS : C_PANEL);
-    if (!pressed) {
-        fill(x + w / 2 - 12, y + h / 2 - 2, 24, 4, C_ACCENT);
-    }
-}
-
-static const uint8_t button_mask[3] = {GESTURE_BTN_LEFT, GESTURE_BTN_MIDDLE, GESTURE_BTN_RIGHT};
-
-void ui_buttons(uint8_t mask) {
-    if (!ready) {
-        return;
-    }
-    for (int i = 0; i < 3; i++) {
-        if ((mask ^ shown) & button_mask[i]) {
-            button(i, mask & button_mask[i]);
-        }
-    }
-    shown = mask;
 }
 
 /* Backlight: full -> dim -> off. */
@@ -129,19 +99,17 @@ static int ui_init(void) {
 
     fill(0, 0, UI_W, UI_H, C_PAD);
 
-    /* Scroll strip with a chevron at each end and a grip in the middle. */
-    int sx = UI_STRIP_X + GAP / 2, sw = UI_STRIP_W - GAP, sh = UI_BTN_Y - GAP;
-    int cx = sx + sw / 2;
+    /* Scroll strip, full height, with a chevron at each end and a grip in
+     * the middle. */
+    int sx = UI_STRIP_X + GAP / 2, sw = UI_STRIP_W - GAP;
+    int top = GAP, bottom = UI_H - GAP;
+    int cx = sx + sw / 2, cy = UI_H / 2;
 
-    fill(sx, GAP, sw, sh - GAP, C_PANEL);
-    chevron(cx, GAP + 14, 10, true, C_ACCENT);
-    chevron(cx, sh - 14, 10, false, C_ACCENT);
+    fill(sx, top, sw, bottom - top, C_PANEL);
+    chevron(cx, top + 14, 10, true, C_ACCENT);
+    chevron(cx, bottom - 14, 10, false, C_ACCENT);
     for (int i = -1; i <= 1; i++) {
-        fill(cx - 10, sh / 2 + i * 8, 20, 2, C_ACCENT);
-    }
-
-    for (int i = 0; i < 3; i++) {
-        button(i, false);
+        fill(cx - 10, cy + i * 8, 20, 2, C_ACCENT);
     }
 
     display_blanking_off(disp);

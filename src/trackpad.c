@@ -3,9 +3,9 @@
  * runs while any finger is down; each frame goes out as REL_X/Y, wheel and
  * button events for ZMK's input listener.
  *
- * With the UI on, each finger keeps the zone it landed in (layout.h):
- * touch area -> gesture engine, strip -> scroll, soft button -> held
- * button. So a thumb on the left button plus a finger in the area drags.
+ * With the UI on, a lone finger keeps the zone it landed in (layout.h):
+ * touch area -> gesture engine, strip -> scroll. Two fingers down are
+ * always a two-finger gesture, wherever they landed.
  */
 #define DT_DRV_COMPAT focaltech_ft6336_trackpad
 
@@ -33,7 +33,7 @@ struct tp_point {
     uint8_t id;
 };
 
-static const char *const zone_name[] = {"area", "strip", "left", "middle", "right"};
+static const char *const zone_name[] = {"area", "strip"};
 
 struct tp_config {
     struct i2c_dt_spec bus;
@@ -51,15 +51,14 @@ struct tp_data {
     int32_t rem_x, rem_y;   /* pointer remainders, 1/100 count */
     int32_t acc_sx, acc_sy; /* scroll travel not yet a wheel tick, px */
     int8_t chip; /* -1 not read yet, 0 not answering, 1 answering: logged on change */
-    uint16_t present;            /* touch IDs down last frame */
-    uint8_t zone[MAX_ID];        /* zone each finger landed in */
-    int16_t strip_y[MAX_ID];     /* last y of a finger on the strip */
-    uint8_t soft;                /* soft buttons held */
+    uint16_t present;      /* touch IDs down last frame */
+    uint8_t zone[MAX_ID];  /* zone each finger landed in */
+    int16_t last_y[MAX_ID]; /* each finger's y last frame, for strip scroll */
 };
 
-static enum ui_zone zone_at(int16_t x, int16_t y) {
+static enum ui_zone zone_at(int16_t x) {
 #ifdef CONFIG_NEXUS_TOUCHPAD_UI
-    return ui_zone_at(x, y);
+    return ui_zone_at(x);
 #else
     return ZONE_PAD; /* no drawing, no zones: the whole glass is the area */
 #endif
@@ -145,7 +144,7 @@ static void tp_work(struct k_work *work) {
     struct gesture_point area[2];
     struct gesture_out out;
     uint8_t n = read_frame(dev, raw);
-    uint8_t n_area = 0, soft = 0;
+    uint8_t n_area = 0;
     uint16_t present = 0;
     int16_t strip_dy = 0;
 
@@ -154,21 +153,20 @@ static void tp_work(struct k_work *work) {
 
         present |= BIT(p->id);
         if (!(data->present & BIT(p->id))) {
-            data->zone[p->id] = zone_at(p->x, p->y);
-            data->strip_y[p->id] = p->y;
+            data->zone[p->id] = zone_at(p->x);
+            data->last_y[p->id] = p->y;
             LOG_INF("down: x=%d y=%d, %s", p->x, p->y, zone_name[data->zone[p->id]]);
         }
-        switch (data->zone[p->id]) {
-        case ZONE_PAD:
+        /* The strip takes a lone finger only: a second finger landing
+         * turns both into a two-finger gesture, wherever they landed. */
+        if (data->zone[p->id] == ZONE_STRIP && n == 1) {
+            strip_dy += p->y - data->last_y[p->id];
+        } else {
             area[n_area++] = (struct gesture_point){p->x, p->y};
-            break;
-        case ZONE_STRIP:
-            strip_dy += p->y - data->strip_y[p->id];
-            data->strip_y[p->id] = p->y;
-            break;
-        default:
-            soft |= ui_zone_button(data->zone[p->id]);
         }
+        /* Every frame, so a strip finger left alone again resumes without
+         * a jump. */
+        data->last_y[p->id] = p->y;
     }
     data->present = present;
 
@@ -178,7 +176,7 @@ static void tp_work(struct k_work *work) {
 
     gestures_update(&data->g, n_area, area, k_uptime_get_32(), &out);
 
-    buttons(dev, out.press | (soft & ~data->soft), 1);
+    buttons(dev, out.press, 1);
 
     int16_t mx = pointer(out.dx, &data->rem_x);
     int16_t my = pointer(out.dy, &data->rem_y);
@@ -188,11 +186,15 @@ static void tp_work(struct k_work *work) {
         input_report_rel(dev, INPUT_REL_Y, my, true, K_FOREVER);
     }
 
-    /* HID wheel up is positive. Natural scrolling moves the content with the
-     * finger, so a finger going up scrolls the view down (as the phone app). */
-    int sign = IS_ENABLED(CONFIG_NEXUS_TRACKPAD_NATURAL_SCROLL) ? 1 : -1;
-    int16_t wy = wheel(sign * (out.sy + strip_dy), &data->acc_sy);
-    int16_t wx = wheel(-sign * out.sx, &data->acc_sx);
+    /* Two-finger scroll and the strip, same direction rule (as the phone
+     * app): see gesture_scroll_dir. */
+    int16_t pan, whl;
+
+    gesture_scroll_dir(out.sx, out.sy + strip_dy,
+                       IS_ENABLED(CONFIG_NEXUS_TRACKPAD_NATURAL_SCROLL), &pan, &whl);
+
+    int16_t wy = wheel(whl, &data->acc_sy);
+    int16_t wx = wheel(pan, &data->acc_sx);
 
     if (wy) {
         input_report_rel(dev, INPUT_REL_WHEEL, wy, true, K_FOREVER);
@@ -202,12 +204,7 @@ static void tp_work(struct k_work *work) {
     }
 
     buttons(dev, out.click, 1);
-    buttons(dev, out.click | out.release | (data->soft & ~soft), 0);
-
-    if (soft != data->soft) {
-        data->soft = soft;
-        ui_buttons(soft);
-    }
+    buttons(dev, out.click | out.release, 0);
 
     if (n) {
         k_work_reschedule(dwork, K_MSEC(CONFIG_NEXUS_TRACKPAD_POLL_MS));

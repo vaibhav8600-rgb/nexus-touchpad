@@ -123,18 +123,24 @@ int main(void) {
     frame(0, 0, 0, 0, 0, 260);
     CHECK("double tap", sum.click == GESTURE_BTN_LEFT && sum.press == 0);
 
-    /* Zones: corners and edges of each area. */
-    CHECK("zone pad", ui_zone_at(0, 0) == ZONE_PAD && ui_zone_at(UI_STRIP_X - 1, UI_BTN_Y - 1) ==
-                                                          ZONE_PAD);
-    CHECK("zone strip", ui_zone_at(UI_STRIP_X, 0) == ZONE_STRIP &&
-                            ui_zone_at(UI_W - 1, UI_BTN_Y - 1) == ZONE_STRIP);
-    CHECK("zone buttons", ui_zone_at(0, UI_BTN_Y) == ZONE_LEFT &&
-                              ui_zone_at(UI_W / 2, UI_H - 1) == ZONE_MIDDLE &&
-                              ui_zone_at(UI_W - 1, UI_BTN_Y) == ZONE_RIGHT);
-    CHECK("zone masks", ui_zone_button(ZONE_LEFT) == GESTURE_BTN_LEFT &&
-                            ui_zone_button(ZONE_RIGHT) == GESTURE_BTN_RIGHT &&
-                            ui_zone_button(ZONE_MIDDLE) == GESTURE_BTN_MIDDLE &&
-                            ui_zone_button(ZONE_PAD) == 0 && ui_zone_button(ZONE_STRIP) == 0);
+    /* Zones: the strip is the right edge, full height. */
+    CHECK("zone area", ui_zone_at(0) == ZONE_PAD && ui_zone_at(UI_STRIP_X - 1) == ZONE_PAD);
+    CHECK("zone strip", ui_zone_at(UI_STRIP_X) == ZONE_STRIP && ui_zone_at(UI_W - 1) == ZONE_STRIP);
+
+    /* Scroll direction. Natural: fingers up (sy < 0) -> wheel down (< 0),
+     * fingers down -> wheel up, fingers left (sx < 0) -> pan right (> 0). */
+    int16_t pan, whl;
+
+    gesture_scroll_dir(0, -10, true, &pan, &whl);
+    CHECK("natural up", whl == -10 && pan == 0);
+    gesture_scroll_dir(0, 10, true, &pan, &whl);
+    CHECK("natural down", whl == 10);
+    gesture_scroll_dir(-10, 0, true, &pan, &whl);
+    CHECK("natural left", pan == 10 && whl == 0);
+    gesture_scroll_dir(0, -10, false, &pan, &whl);
+    CHECK("wheel-style up", whl == 10);
+    gesture_scroll_dir(-10, 0, false, &pan, &whl);
+    CHECK("wheel-style left", pan == -10);
 
     puts("gestures and zones: all passed");
     return 0;

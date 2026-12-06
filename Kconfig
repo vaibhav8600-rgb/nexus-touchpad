@@ -39,7 +39,7 @@ config NEXUS_TRACKPAD_POLL_MS
     default 10
 
 config NEXUS_TOUCHPAD_UI
-    bool "Screen: touch area, scroll strip, soft buttons, backlight timeout"
+    bool "Screen: touch area, scroll strip, backlight timeout"
     depends on DISPLAY
     select PWM
 

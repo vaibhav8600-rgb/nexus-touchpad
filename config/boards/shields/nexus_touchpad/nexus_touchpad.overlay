@@ -40,12 +40,13 @@
             mipi-mode = "MIPI_DBI_MODE_SPI_4WIRE";
             width = <320>;
             height = <480>;
-            /* BGR panel (0x08), turned 180 degrees (MY|MX, 0xC0) so row 0
-             * is at the cable end, matching touch: colour bars showed the
-             * unturned panel drawing from the far end. Both checked
-             * 2026-12-06. IPS panels want inversion on. Gamma from
-             * Zephyr's lcd_par_s035, a real 3.5" ST7796S panel. */
-            madctl = <0xC8>;
+            /* BGR panel (0x08) with columns mirrored (MX, 0x40), so the
+             * drawing matches touch with the cable at the bottom: row 0 at
+             * the far end, column 0 on the left. Checked on the glass
+             * 2026-12-06 (0xC8 drew upside down). IPS panels want
+             * inversion on. Gamma from Zephyr's lcd_par_s035, a real 3.5"
+             * ST7796S panel. */
+            madctl = <0x48>;
             color-invert;
             pgc = [F0 06 0B 07 06 05 2E 33 47 3A 17 16 2E 31];
             ngc = [F0 09 0D 09 08 23 2E 33 46 38 13 13 2C 32];
@@ -103,9 +104,10 @@
         reset-gpios = <&gpio0 6 GPIO_ACTIVE_LOW>;
         screen-width = <320>;
         screen-height = <480>;
-        /* Held with the cable at the top, the raw axes already match the
-         * pointer (checked on the bench 2026-12-06). If the module is ever
-         * held the other way up, add inverted-x and inverted-y. */
+        /* Held with the cable at the bottom, the raw axes already match
+         * the pointer (checked on the bench 2026-12-06). If the module is
+         * ever held the other way up, add inverted-x and inverted-y, and
+         * change madctl to match. */
     };
 };
 

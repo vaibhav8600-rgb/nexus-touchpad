@@ -14,7 +14,7 @@ the NEXUS dongle as a third peripheral once touch feels right.
 | 1 | Bench probe: touch logged over USB, display colour bars | done |
 | 2 | Own driver: 1 finger moves, 2 fingers scroll, tap clicks, hold right-clicks, tap-drag | pointer confirmed |
 | 3 | Pinch → Ctrl + wheel | |
-| 4 | Screen UI: scroll strip, soft L/M/R buttons, backlight dims and sleeps | **this build** |
+| 4 | Screen UI: scroll strip, backlight dims and sleeps | **this build** |
 | 5 | BLE, battery, idle current | |
 | 6 | NEXUS third peripheral (`zmk,input-split`) | |
 
@@ -52,7 +52,7 @@ the free fast pins P0.11 and P1.00.
    a serial terminal (PuTTY, Arduino Serial Monitor). Lines to expect:
    - `touch chip answering` (or `not answering`, with the error).
    - `down: x=... y=..., area` each time a finger lands, naming the zone
-     it landed in (`area`, `strip`, `left`, `middle`, `right`).
+     it landed in (`area` or `strip`).
 
 Screen colours wrong: red and blue swapped means flip the BGR bit (0x08) in
 `madctl`; cyan/magenta/yellow means drop `color-invert`. Noise or black
@@ -70,7 +70,7 @@ check SDA (`020`) and SCL (`017`) aren't swapped. Chip answering but no
 | Tap | Left click |
 | Hold still ≥ 0.55 s, lift | Right click |
 | Tap, then touch again and drag | Drag (left held) |
-| Drag two fingers | Scroll (natural, like the phone app) |
+| Drag two fingers | Scroll: content follows the fingers (natural, like the phone app) |
 | Tap two fingers | Right click |
 
 Same rules and timings as the NEXUS Remote phone app. The engine is
@@ -78,34 +78,34 @@ Same rules and timings as the NEXUS Remote phone app. The engine is
 Speed, acceleration and scroll distance are Kconfig settings in `Kconfig`
 (`CONFIG_NEXUS_TRACKPAD_*`); set them in the shield's `.conf` to tune.
 Pointer going the wrong way: add (or remove) `inverted-x` / `inverted-y`
-on the trackpad node in the overlay. With the cable at the top, neither is
-needed.
+on the trackpad node in the overlay, and turn the screen to match with
+`madctl`. Held with the cable at the bottom, neither flip is needed.
+Wheel-style scrolling instead of natural: set
+`CONFIG_NEXUS_TRACKPAD_NATURAL_SCROLL=n`.
 
 ## Screen
 
 ```
 +------------------------+-----+
 |                        |  ^  |
-|      touch area        |     |
-|      (pointer)         |strip|
+|                        |     |
+|      touch area        |strip|
+|      (pointer)         |     |
 |                        |     |
 |                        |  v  |
-+--------+-------+-------+-----+
-|  left  |  mid  |    right    |
-+--------+-------+-------------+
++------------------------+-----+
+            cable
 ```
 
-Held cable at the top. Drawn once at boot in the NEXUS colours; a soft
-button turns magenta while held.
+Held with the cable at the bottom. Drawn once at boot in the NEXUS colours.
 
 - **Touch area**: all the gestures above.
-- **Strip** (right edge, ~8.5 mm): one finger dragged up or down scrolls,
-  like a scroll wheel you drag.
-- **Soft buttons** (bottom, ~11 mm): pressed while your finger is on them.
-  Thumb on the left button plus a finger in the touch area drags.
+- **Strip** (right edge, full height, ~8.5 mm): one finger dragged up or
+  down scrolls, in the same direction as two-finger scroll.
 
-A finger belongs to the zone it lands in, so sliding off the strip into the
-area keeps scrolling. The zones and the drawing share one layout,
+A lone finger belongs to the zone it lands in, so sliding off the strip into
+the area keeps scrolling. Two fingers are always a two-finger gesture, even
+if one landed on the strip. The zones and the drawing share one layout,
 `src/layout.h`.
 
 Backlight: 70% while in use, dims to 10% after 15 s without a touch, off

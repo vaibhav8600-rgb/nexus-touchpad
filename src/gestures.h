@@ -48,6 +48,20 @@ struct gestures {
     struct gesture_point start, ref, last_tap;
 };
 
+/*
+ * Scroll movement in touch px (y grows downward) to HID wheel (+ = up) and
+ * pan (+ = right). Natural: the content follows the fingers, so fingers up
+ * scroll the view down and fingers left pan it right. Not natural: the
+ * opposite, like a mouse wheel.
+ */
+static inline void gesture_scroll_dir(int16_t sx, int16_t sy, bool natural, int16_t *pan,
+                                      int16_t *wheel) {
+    int s = natural ? 1 : -1;
+
+    *wheel = s * sy;
+    *pan = -s * sx;
+}
+
 void gestures_init(struct gestures *g, const struct gesture_cfg *cfg);
 
 /* n fingers (0-2) at pts, time t in ms. out is overwritten. */
