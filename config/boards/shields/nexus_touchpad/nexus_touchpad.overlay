@@ -59,11 +59,14 @@
     };
 };
 
-/* Backlight held off until the display phase: it is the battery killer. */
+/*
+ * Backlight on for the bench test: proves the panel has power. Set it back
+ * to output-low (or let the display driver own it) before running on battery.
+ */
 &gpio0 {
-    lcd_bl_off {
+    lcd_bl {
         gpio-hog;
         gpios = <22 GPIO_ACTIVE_HIGH>;
-        output-low;
+        output-high;
     };
 };
