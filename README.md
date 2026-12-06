@@ -94,22 +94,24 @@ Wheel-style scrolling instead of natural: set
 ## Screen
 
 ```
-+------------------------+-----+
-|                        |  ^  |
-|                        |     |
-|      touch area        |strip|
-|      (pointer)         |     |
-|                        |     |
-|                        |  v  |
-+------------------------+-----+
-            cable
++---+----------------------------+
+| ^ |                            |
+|   |                            |
+| s |        touch area          |
+| t |        (pointer)           |
+| r |                            |
+|   |                            |
+| v |                            |
++---+----------------------------+
+             cable
 ```
 
 Held with the cable at the bottom. Drawn once at boot in the NEXUS colours.
 
 - **Touch area**: all the gestures above.
-- **Strip** (right edge, full height, ~8.5 mm): one finger dragged up or
-  down scrolls, in the same direction as two-finger scroll.
+- **Strip** (left edge, full height, 40 px ~ 6 mm): one finger dragged up
+  or down scrolls, in the same direction as two-finger scroll. Width and
+  side are `UI_STRIP_W` / `UI_STRIP_X` in `src/layout.h`.
 
 A lone finger belongs to the zone it lands in, so sliding off the strip into
 the area keeps scrolling. Two fingers are always a two-finger gesture, even

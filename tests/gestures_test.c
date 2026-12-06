@@ -172,9 +172,9 @@ int main(void) {
     frame(2, 100, 100, 160, 100, 150);
     CHECK("two fingers let go", sum.release == GESTURE_BTN_LEFT);
 
-    /* Zones: the strip is the right edge, full height. */
-    CHECK("zone area", ui_zone_at(0) == ZONE_PAD && ui_zone_at(UI_STRIP_X - 1) == ZONE_PAD);
-    CHECK("zone strip", ui_zone_at(UI_STRIP_X) == ZONE_STRIP && ui_zone_at(UI_W - 1) == ZONE_STRIP);
+    /* Zones: the strip is the left edge, 40 px, full height. */
+    CHECK("zone strip", ui_zone_at(0) == ZONE_STRIP && ui_zone_at(UI_STRIP_W - 1) == ZONE_STRIP);
+    CHECK("zone area", ui_zone_at(UI_STRIP_W) == ZONE_PAD && ui_zone_at(UI_W - 1) == ZONE_PAD);
 
     /* Scroll direction. Natural: fingers up (sy < 0) -> wheel down (< 0),
      * fingers down -> wheel up, fingers left (sx < 0) -> pan right (> 0). */

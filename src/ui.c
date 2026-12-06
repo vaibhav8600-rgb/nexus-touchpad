@@ -106,10 +106,10 @@ static int ui_init(void) {
     int cx = sx + sw / 2, cy = UI_H / 2;
 
     fill(sx, top, sw, bottom - top, C_PANEL);
-    chevron(cx, top + 14, 10, true, C_ACCENT);
-    chevron(cx, bottom - 14, 10, false, C_ACCENT);
+    chevron(cx, top + 12, 8, true, C_ACCENT);
+    chevron(cx, bottom - 12, 8, false, C_ACCENT);
     for (int i = -1; i <= 1; i++) {
-        fill(cx - 10, cy + i * 8, 20, 2, C_ACCENT);
+        fill(cx - 8, cy + i * 8, 16, 2, C_ACCENT);
     }
 
     display_blanking_off(disp);
