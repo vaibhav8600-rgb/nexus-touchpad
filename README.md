@@ -82,8 +82,9 @@ Same rules and timings as the NEXUS Remote phone app. The engine is
 `src/gestures.c`, plain C with a host test in `tests/` that CI runs.
 Speed, acceleration and scroll distance are Kconfig settings in `Kconfig`
 (`CONFIG_NEXUS_TRACKPAD_*`); set them in the shield's `.conf` to tune.
-Pointer going the wrong way: remove `inverted-x` or `inverted-y` in the
-overlay.
+Pointer going the wrong way: add (or remove) `inverted-x` / `inverted-y`
+on the trackpad node in the overlay. With the cable at the top, neither is
+needed.
 
 ## Firmware layout
 

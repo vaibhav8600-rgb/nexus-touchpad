@@ -89,11 +89,9 @@
         reset-gpios = <&gpio0 6 GPIO_ACTIVE_LOW>;
         screen-width = <320>;
         screen-height = <480>;
-        /* Held with the cable at the top, as on the bench: the panel's
-         * origin is at the far end, so both axes flip. Pointer going the
-         * wrong way? Remove one of these. */
-        inverted-x;
-        inverted-y;
+        /* Held with the cable at the top, the raw axes already match the
+         * pointer (checked on the bench 2026-12-06). If the module is ever
+         * held the other way up, add inverted-x and inverted-y. */
     };
 };
 
