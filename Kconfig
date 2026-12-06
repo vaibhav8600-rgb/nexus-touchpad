@@ -1,0 +1,6 @@
+config NEXUS_TOUCHPAD_DISPLAY_TEST
+    bool "Paint colour bars on the display at boot"
+    depends on DISPLAY
+    help
+      Bench test for the display wiring: five horizontal bands, top to
+      bottom red, green, blue, white, black.

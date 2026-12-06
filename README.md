@@ -62,6 +62,11 @@ P1.00.
 4. Check: X and Y run 0-319 and 0-479 across the glass, and which corner is
    (0, 0). The driver phase uses this.
 
+The screen shows five bands at boot, top to bottom red, green, blue, white,
+black (`src/display_test.c`). Red and blue swapped means flip the BGR bit in
+`madctl`; cyan/magenta/yellow means drop `color-invert`; noise or black with
+the backlight on means check SCLK, MOSI, LCD_CS, LCD_DC and LCD_RST.
+
 Nothing moves on the computer in this phase. ZMK ignores absolute positions;
 phase 2 turns them into mouse movement.
 

@@ -17,6 +17,34 @@
 / {
     chosen {
         zmk,kscan = &mock_kscan;
+        zephyr,display = &lcd;
+    };
+
+    /* ST7796S on spi1, 4-wire SPI with DC. Write-only: MISO is for the SD card. */
+    mipi_dbi {
+        compatible = "zephyr,mipi-dbi-spi";
+        spi-dev = <&spi1>;
+        dc-gpios = <&gpio1 11 GPIO_ACTIVE_HIGH>;
+        reset-gpios = <&gpio0 24 GPIO_ACTIVE_LOW>;
+        write-only;
+        #address-cells = <1>;
+        #size-cells = <0>;
+
+        lcd: st7796s@0 {
+            compatible = "sitronix,st7796s";
+            reg = <0>;
+            /* SPIM1 tops out at 8 MHz. */
+            mipi-max-frequency = <8000000>;
+            mipi-mode = "MIPI_DBI_MODE_SPI_4WIRE";
+            width = <320>;
+            height = <480>;
+            /* BGR panel, portrait. IPS panels want inversion on. Gamma
+             * from Zephyr's lcd_par_s035, a real 3.5" ST7796S panel. */
+            madctl = <0x08>;
+            color-invert;
+            pgc = [F0 06 0B 07 06 05 2E 33 47 3A 17 16 2E 31];
+            ngc = [F0 09 0D 09 08 23 2E 33 46 38 13 13 2C 32];
+        };
     };
 
     /* No keys on the module. ZMK still wants a kscan. */
@@ -57,6 +85,28 @@
         screen-width = <320>;
         screen-height = <480>;
     };
+};
+
+&spi1_default {
+    group1 {
+        psels = <NRF_PSEL(SPIM_SCK, 0, 2)>,
+                <NRF_PSEL(SPIM_MOSI, 0, 29)>,
+                <NRF_PSEL(SPIM_MISO, 0, 31)>;
+    };
+};
+
+&spi1_sleep {
+    group1 {
+        psels = <NRF_PSEL(SPIM_SCK, 0, 2)>,
+                <NRF_PSEL(SPIM_MOSI, 0, 29)>,
+                <NRF_PSEL(SPIM_MISO, 0, 31)>;
+        low-power-enable;
+    };
+};
+
+&spi1 {
+    status = "okay";
+    cs-gpios = <&gpio1 13 GPIO_ACTIVE_LOW>;
 };
 
 /*

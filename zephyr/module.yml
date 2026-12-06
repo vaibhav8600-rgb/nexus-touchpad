@@ -1,0 +1,4 @@
+name: nexus-touchpad
+build:
+  cmake: .
+  kconfig: Kconfig
