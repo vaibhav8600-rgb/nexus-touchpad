@@ -1,5 +1,4 @@
 /* Host test for src/gestures.c. CI: gcc -Wall -Werror -Isrc tests/gestures_test.c src/gestures.c */
-#include <assert.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -9,6 +8,7 @@
 struct totals {
     int dx, dy, sx, sy;
     uint8_t press, release, click;
+    uint16_t wake; /* last frame's wake_ms */
 };
 
 static struct gestures g;
@@ -33,6 +33,13 @@ static void frame(uint8_t n, int x1, int y1, int x2, int y2, uint32_t t) {
     sum.press |= out.press;
     sum.release |= out.release;
     sum.click |= out.click;
+    sum.wake = out.wake_ms;
+}
+
+/* A quick tap at (x, y): down at t, up at t + 80. */
+static void tap(int x, int y, uint32_t t) {
+    frame(1, x, y, 0, 0, t);
+    frame(0, 0, 0, 0, 0, t + 80);
 }
 
 #define CHECK(name, cond)                                                                          \
@@ -44,12 +51,18 @@ static void frame(uint8_t n, int x1, int y1, int x2, int y2, uint32_t t) {
     } while (0)
 
 int main(void) {
-    /* Tap: left click, no movement. */
+    /* Tap: left goes down at once and is held for the double-tap window,
+     * then let go. */
     reset(true, true);
     frame(1, 100, 100, 0, 0, 0);
     frame(1, 101, 100, 0, 0, 50);
     frame(0, 0, 0, 0, 0, 100);
-    CHECK("tap", sum.click == GESTURE_BTN_LEFT && sum.dx == 0 && sum.dy == 0);
+    CHECK("tap press", sum.press == GESTURE_BTN_LEFT && sum.release == 0 && sum.click == 0 &&
+                           sum.wake == GESTURE_DOUBLE_MS && sum.dx == 0);
+    frame(0, 0, 0, 0, 0, 200);
+    CHECK("tap still held", sum.release == 0 && sum.wake == 150);
+    frame(0, 0, 0, 0, 0, 100 + GESTURE_DOUBLE_MS);
+    CHECK("tap let go", sum.release == GESTURE_BTN_LEFT && sum.wake == 0);
 
     /* Drag one finger 30 px right: pointer moves once past the slop, no click. */
     reset(true, true);
@@ -59,20 +72,20 @@ int main(void) {
     frame(0, 0, 0, 0, 0, 80);
     /* Steps of 5: the second one (10 px from start) crosses the slop, and
      * counts; the first does not. 5 steps x 5 px. */
-    CHECK("move", sum.dx == 25 && sum.dy == 0 && sum.click == 0);
+    CHECK("move", sum.dx == 25 && sum.dy == 0 && sum.click == 0 && sum.press == 0);
 
     /* Hold still 600 ms: right click. */
     reset(true, true);
     frame(1, 50, 50, 0, 0, 0);
     frame(1, 52, 51, 0, 0, 300);
     frame(0, 0, 0, 0, 0, 600);
-    CHECK("long press", sum.click == GESTURE_BTN_RIGHT);
+    CHECK("long press", sum.click == GESTURE_BTN_RIGHT && sum.press == 0);
 
     /* Same hold with long-press off: nothing. */
     reset(true, false);
     frame(1, 50, 50, 0, 0, 0);
     frame(0, 0, 0, 0, 0, 600);
-    CHECK("long press off", sum.click == 0);
+    CHECK("long press off", sum.click == 0 && sum.press == 0);
 
     /* Two fingers drag up 40 px: scroll only. */
     reset(true, true);
@@ -83,6 +96,19 @@ int main(void) {
     CHECK("scroll", sum.sy == -35 && sum.sx == 0 && sum.dx == 0 && sum.dy == 0 &&
                         sum.click == 0);
 
+    /* The chip loses one of the two fingers for three frames mid-scroll:
+     * scrolling carries on from the one it still reports. Moving frames:
+     * 2, 3 (two fingers), 5, 6 (one), 8 (two); 4 and 7 only re-anchor. */
+    reset(true, true);
+    for (int i = 0; i <= 8; i++) {
+        uint8_t n = (i >= 4 && i <= 6) ? 1 : 2;
+
+        frame(n, 100, 300 - 5 * i, 160, 300 - 5 * i, i * 10);
+    }
+    frame(0, 0, 0, 0, 0, 100);
+    CHECK("finger lost mid-scroll", sum.sy == -25 && sum.dx == 0 && sum.dy == 0 &&
+                                        sum.click == 0);
+
     /* Second finger lands late: the centroid jump is not a movement. */
     reset(true, true);
     frame(1, 100, 300, 0, 0, 0);
@@ -91,7 +117,7 @@ int main(void) {
     frame(0, 0, 0, 0, 0, 60);
     CHECK("finger lands", sum.sx == 0 && sum.dx == 0 && sum.click == GESTURE_BTN_RIGHT);
 
-    /* Finger left behind after a scroll does not move the pointer. */
+    /* Finger left behind after a scroll keeps scrolling, never moves the pointer. */
     reset(true, true);
     for (int i = 0; i <= 4; i++) {
         frame(2, 100, 300 - 5 * i, 160, 300 - 5 * i, i * 10);
@@ -100,28 +126,51 @@ int main(void) {
         frame(1, 100 + 10 * i, 280, 0, 0, 50 + i * 10);
     }
     frame(0, 0, 0, 0, 0, 120);
-    CHECK("leftover finger", sum.dx == 0 && sum.dy == 0);
+    CHECK("leftover finger", sum.dx == 0 && sum.dy == 0 && sum.sx == 40);
 
-    /* Tap, then touch again and drag: left held through the drag. */
+    /* Tap, then touch again and drag: one press from the tap, held through
+     * the drag, let go on lift. No click, so the host never sees a
+     * double-click. */
     reset(true, true);
-    frame(1, 100, 100, 0, 0, 0);
-    frame(0, 0, 0, 0, 0, 80);
-    sum.click = 0;
+    tap(100, 100, 0);
     frame(1, 105, 100, 0, 0, 200);
     for (int i = 1; i <= 4; i++) {
         frame(1, 105 + 10 * i, 100, 0, 0, 200 + i * 10);
     }
-    CHECK("drag press", sum.press == GESTURE_BTN_LEFT && sum.release == 0 && sum.dx > 0);
+    CHECK("drag held", sum.press == GESTURE_BTN_LEFT && sum.release == 0 && sum.dx == 40);
     frame(0, 0, 0, 0, 0, 300);
-    CHECK("drag release", sum.release == GESTURE_BTN_LEFT && sum.click == 0);
+    CHECK("drag let go", sum.release == GESTURE_BTN_LEFT && sum.click == 0 && sum.wake == 0);
 
-    /* Tap, then tap again: a double click, not a drag. */
+    /* Tap, then tap again: the held first click lets go, then a second click. */
     reset(true, true);
-    frame(1, 100, 100, 0, 0, 0);
-    frame(0, 0, 0, 0, 0, 80);
-    frame(1, 102, 100, 0, 0, 200);
-    frame(0, 0, 0, 0, 0, 260);
-    CHECK("double tap", sum.click == GESTURE_BTN_LEFT && sum.press == 0);
+    tap(100, 100, 0);
+    tap(102, 100, 200);
+    CHECK("double tap", sum.press == GESTURE_BTN_LEFT && sum.release == GESTURE_BTN_LEFT &&
+                            sum.click == GESTURE_BTN_LEFT && sum.wake == 0);
+
+    /* Touch again after the window, with no wake-up in between: the tap
+     * lets go at touch-down, and the move is a plain pointer move. */
+    reset(true, true);
+    tap(100, 100, 0);
+    frame(1, 100, 100, 0, 0, 80 + GESTURE_DOUBLE_MS + 50);
+    CHECK("late touch lets go", sum.release == GESTURE_BTN_LEFT);
+    for (int i = 1; i <= 3; i++) {
+        frame(1, 100 + 10 * i, 100, 0, 0, 400 + i * 10);
+    }
+    frame(0, 0, 0, 0, 0, 450);
+    CHECK("late touch moves", sum.dx == 30 && sum.click == 0);
+
+    /* Touch again in time but far away: no drag. */
+    reset(true, true);
+    tap(100, 100, 0);
+    frame(1, 100 + GESTURE_DOUBLE_PX + 10, 100, 0, 0, 150);
+    CHECK("far touch lets go", sum.release == GESTURE_BTN_LEFT);
+
+    /* Two fingers land during the window: scrolling, not dragging. */
+    reset(true, true);
+    tap(100, 100, 0);
+    frame(2, 100, 100, 160, 100, 150);
+    CHECK("two fingers let go", sum.release == GESTURE_BTN_LEFT);
 
     /* Zones: the strip is the right edge, full height. */
     CHECK("zone area", ui_zone_at(0) == ZONE_PAD && ui_zone_at(UI_STRIP_X - 1) == ZONE_PAD);

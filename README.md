@@ -67,11 +67,19 @@ check SDA (`020`) and SCL (`017`) aren't swapped. Chip answering but no
 | Do | Get |
 | --- | --- |
 | Drag one finger | Pointer moves |
-| Tap | Left click |
+| Tap | Left click (the button lets go 0.25 s later, in case you touch again) |
+| Tap two times | Double click |
 | Hold still ≥ 0.55 s, lift | Right click |
-| Tap, then touch again and drag | Drag (left held) |
+| Tap, then within 0.25 s touch again nearby and drag | Drag: one press, held until you lift |
 | Drag two fingers | Scroll: content follows the fingers (natural, like the phone app) |
 | Tap two fingers | Right click |
+
+Two-finger scroll works best with the fingers ~1.5 cm apart: the FT6336U
+struggles to tell two close fingers apart. When it loses one for a moment,
+the scroll carries on: a touch that has had two fingers stays a scroll until
+every finger lifts. The serial log prints `up: 2 finger(s) at most, count
+changed N time(s)` after each touch; a big N means the chip kept losing a
+finger.
 
 Same rules and timings as the NEXUS Remote phone app. The engine is
 `src/gestures.c`, plain C with a host test in `tests/` that CI runs.

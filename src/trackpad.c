@@ -54,6 +54,10 @@ struct tp_data {
     uint16_t present;      /* touch IDs down last frame */
     uint8_t zone[MAX_ID];  /* zone each finger landed in */
     int16_t last_y[MAX_ID]; /* each finger's y last frame, for strip scroll */
+    /* This touch, for the strip rule and the log line when it ends. */
+    uint8_t touch_max;     /* most fingers at once */
+    uint8_t last_n;
+    uint16_t flips;        /* finger count changes */
 };
 
 static enum ui_zone zone_at(int16_t x) {
@@ -148,6 +152,21 @@ static void tp_work(struct k_work *work) {
     uint16_t present = 0;
     int16_t strip_dy = 0;
 
+    if (n != data->last_n) {
+        if (n && data->last_n) {
+            data->flips++;
+        }
+        if (!n && data->last_n) {
+            /* Many flips on a two-finger touch = the chip losing a finger. */
+            LOG_INF("up: %u finger(s) at most, count changed %u time(s)", data->touch_max,
+                    data->flips);
+            data->touch_max = 0;
+            data->flips = 0;
+        }
+        data->last_n = n;
+    }
+    data->touch_max = MAX(data->touch_max, n);
+
     for (int i = 0; i < n; i++) {
         const struct tp_point *p = &raw[i];
 
@@ -157,9 +176,10 @@ static void tp_work(struct k_work *work) {
             data->last_y[p->id] = p->y;
             LOG_INF("down: x=%d y=%d, %s", p->x, p->y, zone_name[data->zone[p->id]]);
         }
-        /* The strip takes a lone finger only: a second finger landing
-         * turns both into a two-finger gesture, wherever they landed. */
-        if (data->zone[p->id] == ZONE_STRIP && n == 1) {
+        /* The strip takes a finger only while it has been alone all touch:
+         * once a second finger lands, it's a two-finger gesture until
+         * every finger lifts, wherever they landed. */
+        if (data->zone[p->id] == ZONE_STRIP && data->touch_max == 1) {
             strip_dy += p->y - data->last_y[p->id];
         } else {
             area[n_area++] = (struct gesture_point){p->x, p->y};
@@ -176,6 +196,9 @@ static void tp_work(struct k_work *work) {
 
     gestures_update(&data->g, n_area, area, k_uptime_get_32(), &out);
 
+    /* Release before press: a double tap releases the held first click and
+     * clicks again in the same frame. */
+    buttons(dev, out.release, 0);
     buttons(dev, out.press, 1);
 
     int16_t mx = pointer(out.dx, &data->rem_x);
@@ -204,12 +227,17 @@ static void tp_work(struct k_work *work) {
     }
 
     buttons(dev, out.click, 1);
-    buttons(dev, out.click | out.release, 0);
+    buttons(dev, out.click, 0);
 
     if (n) {
         k_work_reschedule(dwork, K_MSEC(CONFIG_NEXUS_TRACKPAD_POLL_MS));
     } else {
         data->rem_x = data->rem_y = data->acc_sx = data->acc_sy = 0;
+        if (out.wake_ms) {
+            /* A tap's click is held: come back to let go of it. A new
+             * touch's interrupt reschedules sooner. */
+            k_work_reschedule(dwork, K_MSEC(out.wake_ms));
+        }
     }
 }
 

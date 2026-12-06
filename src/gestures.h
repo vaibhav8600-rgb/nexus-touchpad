@@ -2,10 +2,18 @@
  * Trackpad gesture engine. Pure C, no Zephyr: touch frames in, mouse intents
  * out, so tests/gestures_test.c can drive it on any host.
  *
- * Same rules and timings as the NEXUS Remote phone app (gestures.ts):
+ * Rules (timings as the NEXUS Remote phone app, gestures.ts):
  *   1 finger moves the pointer, 2 fingers scroll,
  *   tap = left click, hold still >= 550 ms = right click,
  *   2-finger tap = right click, tap then touch-and-drag = drag.
+ *
+ * A tap presses left at once but holds it for GESTURE_DOUBLE_MS: touch
+ * again nearby in that time and the drag continues the same press, as on a
+ * laptop. Sending a whole click first would make the host see a
+ * double-click (a window title bar maximises instead of moving).
+ *
+ * Once a touch has had two fingers it scrolls until every finger lifts:
+ * the FT6336U often loses one of two close fingers for a frame or two.
  */
 #pragma once
 
@@ -19,8 +27,9 @@
 #define GESTURE_SLOP_PX 8      /* a tap may wander this far */
 #define GESTURE_TAP_MS 250
 #define GESTURE_MULTI_TAP_MS 400 /* two fingers land and lift less crisply */
-#define GESTURE_DOUBLE_MS 300  /* tap, then touch again within this: drag */
-#define GESTURE_DOUBLE_PX 40
+#define GESTURE_DOUBLE_MS 250  /* tap, then touch again within this: drag. Also how
+                                * long a tap's click is held before it lets go. */
+#define GESTURE_DOUBLE_PX 64   /* ~10 mm: how near the second touch must land */
 #define GESTURE_LONG_MS 550
 
 struct gesture_point {
@@ -32,19 +41,26 @@ struct gesture_cfg {
     bool long_press_right;
 };
 
-/* One frame's output. Buttons are GESTURE_BTN_* masks; click = press then release. */
+/*
+ * One frame's output. Buttons are GESTURE_BTN_* masks. Send in this order:
+ * release, press, movement, then click (press and release). wake_ms: with
+ * no finger down, call gestures_update again after this long (a held tap
+ * is waiting to let go); 0 = not needed.
+ */
 struct gesture_out {
     int16_t dx, dy; /* pointer, touch px */
     int16_t sx, sy; /* two-finger scroll, touch px */
     uint8_t press, release, click;
+    uint16_t wake_ms;
 };
 
 struct gestures {
     struct gesture_cfg cfg;
-    bool touching, moved, drag_armed, dragging, has_last_tap;
+    bool touching, moved, drag_armed, dragging;
+    bool tap_held; /* left is down from a tap, waiting for a second touch */
     uint8_t fingers; /* most fingers down at once this touch */
     uint8_t prev_n;
-    uint32_t start_t, last_tap_t;
+    uint32_t start_t, tap_deadline;
     struct gesture_point start, ref, last_tap;
 };
 

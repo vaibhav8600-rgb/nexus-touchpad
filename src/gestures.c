@@ -18,20 +18,37 @@ static bool further_than(struct gesture_point a, struct gesture_point b, int px)
     return dx * dx + dy * dy > px * px;
 }
 
+/* t is at or past the deadline, wrap-safe. */
+static bool reached(uint32_t t, uint32_t deadline) {
+    return (int32_t)(t - deadline) >= 0;
+}
+
+static void let_go(struct gestures *g, struct gesture_out *out) {
+    if (g->tap_held) {
+        g->tap_held = false;
+        out->release |= GESTURE_BTN_LEFT;
+    }
+}
+
 void gestures_init(struct gestures *g, const struct gesture_cfg *cfg) {
     memset(g, 0, sizeof(*g));
     g->cfg = *cfg;
 }
 
-static void touch_down(struct gestures *g, uint8_t n, struct gesture_point c, uint32_t t) {
+static void touch_down(struct gestures *g, uint8_t n, struct gesture_point c, uint32_t t,
+                       struct gesture_out *out) {
     g->touching = true;
     g->moved = false;
+    g->dragging = false;
     g->start_t = t;
     g->fingers = n;
     g->prev_n = n;
     g->start = g->ref = c;
-    g->drag_armed = g->has_last_tap && t - g->last_tap_t < GESTURE_DOUBLE_MS &&
+    g->drag_armed = g->tap_held && n == 1 && !reached(t, g->tap_deadline) &&
                     !further_than(c, g->last_tap, GESTURE_DOUBLE_PX);
+    if (!g->drag_armed) {
+        let_go(g, out); /* too late, too far, or two fingers: the tap was a click */
+    }
 }
 
 static void touch_up(struct gestures *g, uint32_t t, struct gesture_out *out) {
@@ -41,24 +58,34 @@ static void touch_up(struct gestures *g, uint32_t t, struct gesture_out *out) {
 
     if (g->dragging) {
         g->dragging = false;
-        g->has_last_tap = false;
-        out->release |= GESTURE_BTN_LEFT;
+        let_go(g, out);
         return;
     }
     if (g->moved) {
+        let_go(g, out);
         return;
     }
     if (g->fingers == 1) {
         if (g->cfg.long_press_right && held >= GESTURE_LONG_MS) {
+            let_go(g, out);
             out->click |= GESTURE_BTN_RIGHT;
         } else if (g->cfg.tap_to_click && held < GESTURE_TAP_MS) {
-            out->click |= GESTURE_BTN_LEFT;
-            g->has_last_tap = true;
-            g->last_tap_t = t;
-            g->last_tap = g->ref;
+            if (g->tap_held) {
+                /* Second tap: finish the first click, then a second one. */
+                let_go(g, out);
+                out->click |= GESTURE_BTN_LEFT;
+            } else {
+                g->tap_held = true;
+                g->tap_deadline = t + GESTURE_DOUBLE_MS;
+                g->last_tap = g->ref;
+                out->press |= GESTURE_BTN_LEFT;
+            }
+        } else {
+            let_go(g, out);
         }
         return;
     }
+    let_go(g, out);
     if (held < GESTURE_MULTI_TAP_MS) {
         out->click |= g->fingers == 2 ? GESTURE_BTN_RIGHT : GESTURE_BTN_MIDDLE;
     }
@@ -71,6 +98,11 @@ void gestures_update(struct gestures *g, uint8_t n, const struct gesture_point *
     if (n == 0) {
         if (g->touching) {
             touch_up(g, t, out);
+        } else if (g->tap_held && reached(t, g->tap_deadline)) {
+            let_go(g, out);
+        }
+        if (g->tap_held) {
+            out->wake_ms = reached(t, g->tap_deadline) ? 1 : g->tap_deadline - t;
         }
         return;
     }
@@ -78,11 +110,13 @@ void gestures_update(struct gestures *g, uint8_t n, const struct gesture_point *
     struct gesture_point c = centroid(n, pts);
 
     if (!g->touching) {
-        touch_down(g, n, c, t);
+        touch_down(g, n, c, t, out);
         return;
     }
     if (n > g->fingers) {
         g->fingers = n;
+        let_go(g, out); /* a second finger: scrolling, not dragging */
+        g->drag_armed = g->dragging = false;
     }
     /* A finger landing or lifting moves the centroid: restart from here, or
      * the pointer would jump. */
@@ -102,16 +136,17 @@ void gestures_update(struct gestures *g, uint8_t n, const struct gesture_point *
         return;
     }
 
-    /* One finger that has only ever been one finger moves the pointer. A
-     * finger left behind when a scroll ends does nothing. */
-    if (n == 1 && g->fingers == 1) {
-        if (g->drag_armed && !g->dragging) {
+    if (g->fingers == 1) {
+        /* One finger that has only ever been one finger: the pointer. A
+         * held tap becomes a drag, with the button already down. */
+        if (g->drag_armed) {
             g->dragging = true;
-            out->press |= GESTURE_BTN_LEFT;
         }
         out->dx = dx;
         out->dy = dy;
-    } else if (n == 2) {
+    } else {
+        /* Two fingers at any point this touch: scroll, even through frames
+         * where the chip reports only one. */
         out->sx = dx;
         out->sy = dy;
     }
