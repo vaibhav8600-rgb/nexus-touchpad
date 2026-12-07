@@ -752,19 +752,31 @@ static void home_box(int x0, int y0, int w, int h) {
     flush();
 }
 
-/* A pill at the top saying Scroll / Zoom / Drag while that's happening;
+/* The pill at the top says Scroll / Zoom / Drag while that's happening;
  * nothing there otherwise. */
-static void draw_pill(enum gesture_mode mode) {
+static const char *pill_label(enum gesture_mode mode) {
     static const char *const label[] = {
         [MODE_IDLE] = NULL, [MODE_POINT] = NULL, [MODE_DRAG] = "Drag",
         [MODE_SCROLL] = "Scroll", [MODE_ZOOM] = "Zoom",
     };
 
-    home.pill = label[mode];
+    return label[mode];
+}
+
+static void set_pill(enum gesture_mode mode) {
+    home.pill = pill_label(mode);
     if (home.pill) {
         home.pill_x = UI_W / 2 - text_w(&font_s, home.pill, 0) / 2;
     }
-    home_box(PILL_X, PILL_Y, PILL_W, PILL_H);
+}
+
+/* Redrawn only when what it says changes: every touch goes idle -> point
+ * -> idle, and none of those shows a pill. */
+static void draw_pill(enum gesture_mode mode) {
+    if (pill_label(mode) != home.pill) {
+        set_pill(mode);
+        home_box(PILL_X, PILL_Y, PILL_W, PILL_H);
+    }
 }
 
 static void draw_strip(bool active) {
@@ -783,10 +795,7 @@ static void draw_home(void) {
     home.tech_y = text_y(&font_s, TECH_Y);
     home.pill_y = text_y(&font_s, ST_CY);
     home.strip = false;
-    home.pill = NULL;
-    if (shown_mode != MODE_IDLE) {
-        draw_pill(shown_mode); /* sets home.pill; the full paint below draws it */
-    }
+    set_pill(shown_mode);
     home_box(0, 0, UI_W, UI_H);
 }
 
@@ -1033,11 +1042,14 @@ static void ask(int what) {
     k_work_submit_to_queue(&ui_q, &ui_work);
 }
 
-void ui_activity(void) {
+bool ui_activity(void) {
+    bool was_off = ready && bl_state == BL_OFF;
+
     if (bl_state != BL_FULL) {
         ask(DO_WAKE);
     }
     idle_in(K_SECONDS(CONFIG_NEXUS_TOUCHPAD_DIM_AFTER_S));
+    return was_off;
 }
 
 void ui_mode(enum gesture_mode mode) {

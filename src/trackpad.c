@@ -84,6 +84,7 @@ struct tp_data {
     bool configured;       /* report rate and INT mode set */
     uint8_t rate;          /* report rate the chip took, 10 Hz */
     uint32_t last_t;       /* when the last new frame came, ms */
+    bool waking;           /* this touch woke a dark screen: it does nothing else */
 };
 
 static enum ui_zone zone_at(int16_t x, int16_t y) {
@@ -253,7 +254,9 @@ static void tp_work(struct k_work *work) {
      * report. Feeding that repeat in would be a zero step followed by a
      * double one, and acceleration would make the pointer lurch. */
     if (n && ft6336_same(n, raw, data->prev_n, data->prev)) {
-        ui_activity();
+        if (ui_activity() && !data->last_n) {
+            data->waking = true;
+        }
         k_work_reschedule(dwork, K_MSEC(CONFIG_NEXUS_TRACKPAD_POLL_MS));
         return;
     }
@@ -274,6 +277,21 @@ static void tp_work(struct k_work *work) {
         LOG_DBG("n=%u  %u:(%d,%d) w%u a%u  %u:(%d,%d) w%u a%u", n, raw[0].id, raw[0].x, raw[0].y,
                 raw[0].weight, raw[0].area, raw[1].id, raw[1].x, raw[1].y, raw[1].weight,
                 raw[1].area);
+    }
+
+    /* A touch on a dark screen only lights it, as a phone's does: no click,
+     * no pointer movement, until every finger lifts. */
+    if (n && ui_activity() && !data->last_n) {
+        data->waking = true;
+    }
+    if (data->waking) {
+        data->last_n = n;
+        if (n) {
+            k_work_reschedule(dwork, K_MSEC(CONFIG_NEXUS_TRACKPAD_POLL_MS));
+        } else {
+            data->waking = false;
+        }
+        return;
     }
 
     if (n != data->last_n) {
@@ -335,10 +353,6 @@ static void tp_work(struct k_work *work) {
     if (data->panel_id != NO_ID && !(present & BIT(data->panel_id))) {
         ui_panel_touch(UI_UP, 0, 0);
         data->panel_id = NO_ID;
-    }
-
-    if (n) {
-        ui_activity();
     }
 
     gestures_update(&data->g, n_area, area, now, &out);

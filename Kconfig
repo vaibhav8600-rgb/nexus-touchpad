@@ -32,10 +32,11 @@ config NEXUS_TRACKPAD_REPORT_HZ
     default 120
     range 40 140
     help
-      Written to the FT6336U at start (10 Hz steps); the log shows what it
-      took. Each report is read on its INT pulse, so this is also the rate
-      pointer reports go to the host. ZMK sends each one at once over USB
-      and BLE.
+      Written to the FT6336U at start (10 Hz steps); the probe log's
+      "down:" lines show what it took. Each report is read on its INT pulse
+      and goes to the host at once over USB and BLE. Measured on this panel,
+      the chip reports every 13.4 ms (~75 Hz) whatever this says: that is
+      its own scan rate.
 
 config NEXUS_TRACKPAD_SCROLL_PX
     int "Two-finger travel per wheel notch, touch px"

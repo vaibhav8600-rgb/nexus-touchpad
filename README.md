@@ -251,7 +251,8 @@ no finger points. The zones and the drawing share one layout,
 - **Backlight**: at the control center's brightness (70% until set) while
   in use, dims to 10% (never above the brightness) after 15 s without a touch,
   off after 45 s, and the panel switches off with it (it keeps the picture).
-  Any touch brings both back.
+  Any touch brings both back; with the screen dark, that touch only wakes
+  it (no click, no pointer movement), as on a phone.
 - **Deep sleep**, on battery only: after 10 minutes without a touch the
   nRF52840 powers off (System OFF), the display is held in reset (its own
   sleep state), and the touch chip keeps scanning slowly. A touch wakes it:
@@ -259,6 +260,8 @@ no finger points. The zones and the drawing share one layout,
   touch only wakes it. Plugged into USB it never deep-sleeps.
 - **Battery**: shown in the control center, and reported to the host over
   Bluetooth, like any ZMK keyboard.
+- **USB**: its own product ID, 1D50:615F (ZMK's default 615E is the NEXUS
+  dongle's too, and the NEXUS companion would open the touchpad's port).
 - **Bluetooth**: works like any ZMK device: pair it as "NEXUS Touchpad",
   `BT1`-`BT5` profiles, USB preferred when plugged in.
 
