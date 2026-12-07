@@ -221,6 +221,24 @@ close it; it also closes when the screen dims.
 | Brightness | slider, drag up or down | - |
 | Output | USB or Bluetooth | switch between them |
 | Screen off | | backlight and panel off now; a touch wakes it |
+| Settings | | the Settings page |
+
+### Settings
+
+From the control center's Settings button; `< Back` returns, swipe up
+closes. Every change applies at once and is kept in settings, so it
+survives restarts and deep sleep.
+
+| Row | Range |
+|---|---|
+| Pointer speed | 50-400 counts per 100 px (default `CONFIG_NEXUS_TRACKPAD_SPEED`, 200) |
+| Scroll speed | 40-8 px of finger per notch, right is faster (default `CONFIG_NEXUS_TRACKPAD_SCROLL_PX`, 20) |
+| Natural scrolling | on / off |
+| Tap to click | on / off |
+| Dim screen after | 15 s, 30 s, 1 min, 5 min; off 30 s later, deep sleep at 10 min on battery |
+
+The Kconfig values are only the starting point now; acceleration, zoom and
+long-press stay Kconfig settings.
 
 Brightness is kept in settings, so it survives restarts and deep sleep. The
 slider stops at 15%, so it can't black the screen out; even then the control

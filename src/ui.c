@@ -8,8 +8,10 @@
  *   control  pulled down from the top right corner, like an iPhone's: NEXUS,
  *   center   connection and battery along the top, then tiles for Bluetooth
  *            (tap: next device; hold: forget it), battery, a brightness
- *            slider, output (tap: USB or Bluetooth) and screen off. Swipe up
- *            or tap an empty spot to close.
+ *            slider, output (tap: USB or Bluetooth), screen off, and a
+ *            Settings button. Swipe up or tap an empty spot to close.
+ *   settings pointer and scroll speed, natural scrolling, tap to click, and
+ *            how soon the screen dims; kept in settings, applied at once.
  *
  * Every shape is painted a band of rows at a time from a function that
  * gives each pixel's colour, with anti-aliased edges and text
@@ -61,6 +63,7 @@
 
 #include "font_aa.h"
 #include "layout.h"
+#include "prefs.h"
 #include "ui.h"
 
 LOG_MODULE_REGISTER(nexus_ui, LOG_LEVEL_INF);
@@ -118,12 +121,16 @@ LOG_MODULE_REGISTER(nexus_ui, LOG_LEVEL_INF);
 #define TAP_PX 12   /* a tap moves less than this */
 #define FORGET_MS 1000 /* hold the Bluetooth tile this long to forget its device */
 #define SWIPE_PX 24 /* swipe up this far to close */
+#define CC_SET_Y 414 /* the control center's Settings button */
+#define CC_SET_H 34
 
 BUILD_ASSERT(CONFIG_NEXUS_TOUCHPAD_OFF_AFTER_S > CONFIG_NEXUS_TOUCHPAD_DIM_AFTER_S,
              "the backlight must dim before it turns off");
+/* The Settings page can dim after up to 5 min; off follows OFF - DIM later. */
+#define OFF_DELAY_S (CONFIG_NEXUS_TOUCHPAD_OFF_AFTER_S - CONFIG_NEXUS_TOUCHPAD_DIM_AFTER_S)
 BUILD_ASSERT(CONFIG_NEXUS_TOUCHPAD_SLEEP_AFTER_S == 0 ||
-                 CONFIG_NEXUS_TOUCHPAD_SLEEP_AFTER_S > CONFIG_NEXUS_TOUCHPAD_OFF_AFTER_S,
-             "deep sleep comes after the backlight is off");
+                 CONFIG_NEXUS_TOUCHPAD_SLEEP_AFTER_S > 300 + OFF_DELAY_S,
+             "deep sleep comes after the backlight is off, at the longest dim time too");
 BUILD_ASSERT(CONFIG_NEXUS_TOUCHPAD_BL_FULL >= LEVEL_MIN && CONFIG_NEXUS_TOUCHPAD_BL_FULL <= 100 &&
                  CONFIG_NEXUS_TOUCHPAD_BL_DIM <= 100,
              "backlight levels are percent");
@@ -146,6 +153,13 @@ static volatile bool ready;
 static volatile bool panel;  /* the control center is up (or about to be drawn) */
 static uint8_t shown_mode;   /* enum gesture_mode in the pill */
 static uint8_t level = CONFIG_NEXUS_TOUCHPAD_BL_FULL; /* brightness, percent */
+enum page { PAGE_CC, PAGE_SETTINGS };
+static uint8_t page;       /* which page of the panel is up */
+
+/* How soon the screen dims, the Settings page's choices. */
+static const uint16_t dim_choices[] = {15, 30, 60, 300};
+static const char *const dim_names[] = {"15 s", "30 s", "1 min", "5 min"};
+static uint16_t dim_s = CONFIG_NEXUS_TOUCHPAD_DIM_AFTER_S;
 
 /* --- painting ------------------------------------------------------------- */
 
@@ -879,11 +893,150 @@ static void draw_panel(void) {
     paint(CC_X2 + CC_IN, CC_Y3 + 12, 36, 36, moon_px, NULL);
     labels(CC_X2, CC_Y3 + 64, "Screen off", "Touch to wake");
 
-    text(0, text_y(&font_s, 424), UI_W, AL_CENTER, &font_s, "Hold Bluetooth to forget its device",
-         0, C_GRAY3, C_BLACK);
-    text(0, text_y(&font_s, 442), UI_W, AL_CENTER, &font_s, "Swipe up to close", 0, C_GRAY3,
+    /* Settings: a row like iOS's, to its own page. */
+    rrect(CC_M, CC_SET_Y, UI_W - 2 * CC_M, CC_SET_H, 10 * 16, C_TILE, C_BLACK);
+    text(CC_M + CC_IN, text_y(&font_m, CC_SET_Y + CC_SET_H / 2), 120, AL_LEFT, &font_m,
+         "Settings", 0, C_WHITE, C_TILE);
+    text(UI_W - CC_M - CC_IN - 12, text_y(&font_m, CC_SET_Y + CC_SET_H / 2), 12, AL_RIGHT,
+         &font_m, ">", 0, C_GRAY, C_TILE);
+    rrect(UI_W / 2 - 60, 458, 120, 5, 40, C_GRAY, C_BLACK); /* home indicator */
+    page = PAGE_CC;
+}
+
+/* --- settings page --------------------------------------------------------- */
+
+/* Grouped rows, as in iOS Settings: two sliders, two switches, a choice. */
+#define SP_X 20
+#define SP_W (UI_W - 2 * SP_X)
+#define SP_IN 16
+#define SP_R16 (12 * 16)
+#define SROW_H 64                     /* a slider row */
+#define G1_Y 56
+#define G1_H (2 * SROW_H)
+#define SWROW_H 48                    /* a switch row */
+#define G2_Y (G1_Y + G1_H + 14)
+#define G2_H (2 * SWROW_H)
+#define G3_Y (G2_Y + G2_H + 14)
+#define G3_H 80
+#define HS_W (SP_W - 2 * SP_IN)       /* slider track box */
+#define HS_H 26
+#define KNOB 11                       /* slider knob radius */
+#define SW_W 51                       /* switch, iOS size */
+#define SW_H 31
+#define SEG_X (SP_X + SP_IN)
+#define SEG_Y (G3_Y + 40)
+#define SEG_W HS_W
+#define SEG_H 28
+
+/* Slider row r (0 pointer, 1 scroll): its value, 0-1000. */
+static int slider_value(int r) {
+    return r == 0 ? (nexus_prefs.speed - PREF_SPEED_MIN) * 1000 / (PREF_SPEED_MAX - PREF_SPEED_MIN)
+                  : (PREF_SCROLL_MAX - nexus_prefs.scroll_px) * 1000 /
+                        (PREF_SCROLL_MAX - PREF_SCROLL_MIN);
+}
+
+static void set_slider_value(int r, int v) {
+    v = CLAMP(v, 0, 1000);
+    if (r == 0) {
+        nexus_prefs.speed = PREF_SPEED_MIN + v * (PREF_SPEED_MAX - PREF_SPEED_MIN) / 1000;
+    } else {
+        nexus_prefs.scroll_px = PREF_SCROLL_MAX - v * (PREF_SCROLL_MAX - PREF_SCROLL_MIN) / 1000;
+    }
+}
+
+/* A track filled blue up to the knob, the knob white, on a tile. */
+static uint16_t hslider_px(int px, int py, const void *p) {
+    int vx = *(const int *)p, ty = HS_H / 2 - 2;
+    uint16_t c = C_TILE;
+
+    if (px >= KNOB - 2 && px < HS_W - KNOB + 2 && py >= ty && py < ty + 4) {
+        c = mix(px < vx ? C_BLUE : C_FILL, C_TILE,
+                rr_cover(px - (KNOB - 2), py - ty, HS_W - 2 * KNOB + 4, 4, 32));
+    }
+    return mix(C_WHITE, c, disc(px, py, vx * 16 + 8, HS_H * 8, KNOB * 16));
+}
+
+static void draw_hslider(int r) {
+    int vx = KNOB + slider_value(r) * (HS_W - 2 * KNOB) / 1000;
+
+    paint(SP_X + SP_IN, G1_Y + r * SROW_H + 32, HS_W, HS_H, hslider_px, &vx);
+}
+
+/* An iOS switch: green with the knob right when on. */
+static uint16_t switch_px(int px, int py, const void *p) {
+    bool on = *(const bool *)p;
+    uint16_t c = mix(on ? C_GREEN : C_FILL, C_TILE, rr_cover(px, py, SW_W, SW_H, SW_H * 8));
+    int kx16 = on ? (SW_W * 16 - 16 - 216) : (16 + 216);
+
+    return mix(C_WHITE, c, disc(px, py, kx16, SW_H * 8, 216));
+}
+
+static void draw_switch(int r) {
+    bool on = r == 0 ? nexus_prefs.natural : nexus_prefs.tap_to_click;
+
+    paint(SP_X + SP_W - SP_IN - SW_W, G2_Y + r * SWROW_H + (SWROW_H - SW_H) / 2, SW_W, SW_H,
+          switch_px, &on);
+}
+
+static int dim_index(void) {
+    for (int i = 0; i < ARRAY_SIZE(dim_choices); i++) {
+        if (dim_choices[i] == dim_s) {
+            return i;
+        }
+    }
+    return 0;
+}
+
+/* Segmented control: the chosen segment lighter. */
+static void draw_dim_choice(void) {
+    int sel = dim_index(), sw = SEG_W / ARRAY_SIZE(dim_choices);
+
+    rrect(SEG_X, SEG_Y, SEG_W, SEG_H, 8 * 16, C_FILL, C_TILE);
+    rrect(SEG_X + sel * sw + 2, SEG_Y + 2, sw - 4, SEG_H - 4, 7 * 16, C_GRAY3, C_FILL);
+    for (int i = 0; i < ARRAY_SIZE(dim_choices); i++) {
+        int tw = text_w(&font_s, dim_names[i], 0);
+
+        text(SEG_X + i * sw + (sw - tw) / 2, text_y(&font_s, SEG_Y + SEG_H / 2), tw, AL_LEFT,
+             &font_s, dim_names[i], 0, C_WHITE, i == sel ? C_GRAY3 : C_FILL);
+    }
+}
+
+static void row_label(int y, int cy, const char *s) {
+    text(SP_X + SP_IN, text_y(&font_m, y + cy), 180, AL_LEFT, &font_m, s, 0, C_WHITE, C_TILE);
+}
+
+static void draw_settings(void) {
+    fill(0, 0, UI_W, UI_H, C_BLACK);
+    int tw = text_w(&font_m, "Settings", 0);
+
+    text(12, text_y(&font_m, 22), 70, AL_LEFT, &font_m, "< Back", 0, C_BLUE, C_BLACK);
+    text((UI_W - tw) / 2, text_y(&font_m, 22), tw, AL_LEFT, &font_m, "Settings", 0, C_WHITE,
+         C_BLACK);
+
+    rrect(SP_X, G1_Y, SP_W, G1_H, SP_R16, C_TILE, C_BLACK);
+    row_label(G1_Y, 20, "Pointer speed");
+    draw_hslider(0);
+    fill(SP_X + SP_IN, G1_Y + SROW_H, SP_W - SP_IN, 1, C_FILL);
+    row_label(G1_Y + SROW_H, 20, "Scroll speed");
+    draw_hslider(1);
+
+    rrect(SP_X, G2_Y, SP_W, G2_H, SP_R16, C_TILE, C_BLACK);
+    row_label(G2_Y, SWROW_H / 2, "Natural scrolling");
+    draw_switch(0);
+    fill(SP_X + SP_IN, G2_Y + SWROW_H, SP_W - SP_IN, 1, C_FILL);
+    row_label(G2_Y + SWROW_H, SWROW_H / 2, "Tap to click");
+    draw_switch(1);
+
+    rrect(SP_X, G3_Y, SP_W, G3_H, SP_R16, C_TILE, C_BLACK);
+    row_label(G3_Y, 20, "Dim screen after");
+    draw_dim_choice();
+
+    text(0, text_y(&font_s, 412), UI_W, AL_CENTER, &font_s,
+         "Hold the Bluetooth tile to forget its device", 0, C_GRAY3, C_BLACK);
+    text(0, text_y(&font_s, 432), UI_W, AL_CENTER, &font_s, "Swipe up to close", 0, C_GRAY3,
          C_BLACK);
     rrect(UI_W / 2 - 60, 458, 120, 5, 40, C_GRAY, C_BLACK); /* home indicator */
+    page = PAGE_SETTINGS;
 }
 
 /* --- status events -------------------------------------------------------- */
@@ -892,7 +1045,7 @@ static void status_work_fn(struct k_work *work) {
     if (!ready) {
         return;
     }
-    if (panel) {
+    if (panel && page == PAGE_CC) {
         draw_status(C_BLACK);
         draw_tiles();
     }
@@ -970,15 +1123,14 @@ static void idle_work_fn(struct k_work *work) {
         }
         bl_state = BL_DIM;
         backlight(MIN(CONFIG_NEXUS_TOUCHPAD_BL_DIM, level));
-        idle_in(K_SECONDS(CONFIG_NEXUS_TOUCHPAD_OFF_AFTER_S - CONFIG_NEXUS_TOUCHPAD_DIM_AFTER_S));
+        idle_in(K_SECONDS(OFF_DELAY_S));
         break;
     case BL_DIM:
         bl_state = BL_OFF;
         backlight(0);
         display_blanking_on(disp); /* panel off too; it keeps the picture */
         if (CONFIG_NEXUS_TOUCHPAD_SLEEP_AFTER_S) {
-            idle_in(K_SECONDS(CONFIG_NEXUS_TOUCHPAD_SLEEP_AFTER_S -
-                              CONFIG_NEXUS_TOUCHPAD_OFF_AFTER_S));
+            idle_in(K_SECONDS(CONFIG_NEXUS_TOUCHPAD_SLEEP_AFTER_S - dim_s - OFF_DELAY_S));
         }
         break;
     case BL_OFF:
@@ -1008,12 +1160,26 @@ static void wake(void) {
 #if IS_ENABLED(CONFIG_SETTINGS)
 static int ui_settings_set(const char *name, size_t len, settings_read_cb read_cb, void *cb_arg) {
     uint8_t v;
+    uint16_t d;
+    struct nexus_prefs p;
 
     if (settings_name_steq(name, "level", NULL) && len == sizeof(v) &&
         read_cb(cb_arg, &v, sizeof(v)) == sizeof(v) && v >= LEVEL_MIN && v <= 100) {
         level = v;
         if (ready && bl_state == BL_FULL) {
             backlight(level);
+        }
+    } else if (settings_name_steq(name, "prefs", NULL) && len == sizeof(p) &&
+               read_cb(cb_arg, &p, sizeof(p)) == sizeof(p) && p.speed >= PREF_SPEED_MIN &&
+               p.speed <= PREF_SPEED_MAX && p.scroll_px >= PREF_SCROLL_MIN &&
+               p.scroll_px <= PREF_SCROLL_MAX) {
+        nexus_prefs = p;
+    } else if (settings_name_steq(name, "dim", NULL) && len == sizeof(d) &&
+               read_cb(cb_arg, &d, sizeof(d)) == sizeof(d)) {
+        for (int i = 0; i < ARRAY_SIZE(dim_choices); i++) {
+            if (dim_choices[i] == d) {
+                dim_s = d;
+            }
         }
     }
     return 0;
@@ -1051,7 +1217,7 @@ bool ui_activity(void) {
     if (bl_state != BL_FULL) {
         ask(DO_WAKE);
     }
-    idle_in(K_SECONDS(CONFIG_NEXUS_TOUCHPAD_DIM_AFTER_S));
+    idle_in(K_SECONDS(dim_s));
     return was_off;
 }
 
@@ -1089,7 +1255,11 @@ void ui_panel_touch(enum ui_touch phase, int16_t x, int16_t y) {
 }
 
 /* T_DONE: a hold already acted; its lift does nothing. */
-enum target { T_NONE, T_BT, T_BATTERY, T_SLIDER, T_OUTPUT, T_SCREEN, T_DONE };
+enum target {
+    T_NONE, T_BT, T_BATTERY, T_SLIDER, T_OUTPUT, T_SCREEN, T_SETTINGS, T_DONE,
+    /* the Settings page */
+    T_BACK, T_SPEED, T_SCROLL, T_NATURAL, T_TAP, T_DIM, T_PAGE,
+};
 
 /* The finger on the control center. */
 static struct {
@@ -1103,12 +1273,41 @@ static bool inside(int x, int y, int rx, int ry, int rw, int rh) {
 }
 
 static enum target hit(int x, int y) {
-    return inside(x, y, CC_X1, CC_Y1, CC_COL, CC_H1)   ? T_BT
-           : inside(x, y, CC_X2, CC_Y1, CC_COL, CC_H1) ? T_BATTERY
-           : inside(x, y, CC_X1, CC_Y2, CC_COL, CC_H2) ? T_SLIDER
-           : inside(x, y, CC_X2, CC_Y2, CC_COL, CC_HS) ? T_OUTPUT
-           : inside(x, y, CC_X2, CC_Y3, CC_COL, CC_HS) ? T_SCREEN
-                                                       : T_NONE;
+    if (page == PAGE_SETTINGS) {
+        /* T_PAGE: elsewhere on the page; a tap there doesn't close it. */
+        return inside(x, y, 0, 0, 110, 44)                        ? T_BACK
+               : inside(x, y, SP_X, G1_Y, SP_W, SROW_H)           ? T_SPEED
+               : inside(x, y, SP_X, G1_Y + SROW_H, SP_W, SROW_H)  ? T_SCROLL
+               : inside(x, y, SP_X, G2_Y, SP_W, SWROW_H)          ? T_NATURAL
+               : inside(x, y, SP_X, G2_Y + SWROW_H, SP_W, SWROW_H) ? T_TAP
+               : inside(x, y, SEG_X, SEG_Y - 8, SEG_W, SEG_H + 16) ? T_DIM
+                                                                   : T_PAGE;
+    }
+    return inside(x, y, CC_X1, CC_Y1, CC_COL, CC_H1)                  ? T_BT
+           : inside(x, y, CC_X2, CC_Y1, CC_COL, CC_H1)                ? T_BATTERY
+           : inside(x, y, CC_X1, CC_Y2, CC_COL, CC_H2)                ? T_SLIDER
+           : inside(x, y, CC_X2, CC_Y2, CC_COL, CC_HS)                ? T_OUTPUT
+           : inside(x, y, CC_X2, CC_Y3, CC_COL, CC_HS)                ? T_SCREEN
+           : inside(x, y, CC_M, CC_SET_Y, UI_W - 2 * CC_M, CC_SET_H) ? T_SETTINGS
+                                                                      : T_NONE;
+}
+
+static void save_prefs(void) {
+#if IS_ENABLED(CONFIG_SETTINGS)
+    settings_save_one("nexus_ui/prefs", &nexus_prefs, sizeof(nexus_prefs));
+    settings_save_one("nexus_ui/dim", &dim_s, sizeof(dim_s));
+#endif
+}
+
+/* A finger at x on Settings slider row r. */
+static void slide_pref(int r, int x) {
+    int v = (x - (SP_X + SP_IN + KNOB)) * 1000 / (HS_W - 2 * KNOB);
+    int was = slider_value(r);
+
+    set_slider_value(r, v);
+    if (slider_value(r) != was) {
+        draw_hslider(r);
+    }
 }
 
 /* Brightness from a finger at y on the slider; redraws only the rows that
@@ -1144,6 +1343,29 @@ static void tap(enum target t) {
         break;
     case T_NONE:
         panel_close();
+        break;
+    case T_SETTINGS:
+        draw_settings();
+        break;
+    case T_BACK:
+        draw_panel();
+        break;
+    case T_NATURAL:
+        nexus_prefs.natural = !nexus_prefs.natural;
+        draw_switch(0);
+        save_prefs();
+        break;
+    case T_TAP:
+        nexus_prefs.tap_to_click = !nexus_prefs.tap_to_click;
+        draw_switch(1);
+        save_prefs();
+        break;
+    case T_DIM:
+        dim_s = dim_choices[CLAMP((pt.x - SEG_X) * (int)ARRAY_SIZE(dim_choices) / SEG_W, 0,
+                                  (int)ARRAY_SIZE(dim_choices) - 1)];
+        draw_dim_choice();
+        idle_in(K_SECONDS(dim_s));
+        save_prefs();
         break;
     default:
         break;
@@ -1181,6 +1403,9 @@ static void panel_touch(enum ui_touch phase, int16_t x, int16_t y) {
         pt.target = hit(x, y);
         pt.x0 = pt.x = x;
         pt.y0 = pt.y = y;
+        if (pt.target == T_SPEED || pt.target == T_SCROLL) {
+            slide_pref(pt.target == T_SPEED ? 0 : 1, x); /* a tap on the track jumps there */
+        }
         if (pt.target == T_BT) {
             k_work_reschedule_for_queue(&ui_q, &forget_work, K_MSEC(FORGET_MS));
         }
@@ -1196,6 +1421,8 @@ static void panel_touch(enum ui_touch phase, int16_t x, int16_t y) {
         }
         if (pt.target == T_SLIDER) {
             slide(y);
+        } else if (pt.target == T_SPEED || pt.target == T_SCROLL) {
+            slide_pref(pt.target == T_SPEED ? 0 : 1, x);
         } else if (pt.y0 - y >= SWIPE_PX) {
             pt.down = false;
             panel_close();
@@ -1211,6 +1438,8 @@ static void panel_touch(enum ui_touch phase, int16_t x, int16_t y) {
 #if IS_ENABLED(CONFIG_SETTINGS)
             settings_save_one("nexus_ui/level", &level, sizeof(level));
 #endif
+        } else if (pt.target == T_SPEED || pt.target == T_SCROLL) {
+            save_prefs();
         } else if (still()) {
             tap(pt.target);
         }
@@ -1260,7 +1489,7 @@ static void boot_work_fn(struct k_work *work) {
     bl_state = BL_FULL;
     backlight(level);
     ready = true;
-    idle_in(K_SECONDS(CONFIG_NEXUS_TOUCHPAD_DIM_AFTER_S));
+    idle_in(K_SECONDS(dim_s));
     LOG_INF("ui drawn");
 }
 

@@ -36,6 +36,7 @@
 #include "ft6336_frame.h"
 #include "gestures.h"
 #include "layout.h"
+#include "prefs.h"
 #include "ui.h"
 
 LOG_MODULE_REGISTER(trackpad, CONFIG_NEXUS_TRACKPAD_LOG_LEVEL);
@@ -46,6 +47,13 @@ LOG_MODULE_REGISTER(trackpad, CONFIG_NEXUS_TRACKPAD_LOG_LEVEL);
 #define MAX_ID 16      /* touch ID is 4 bits */
 #define MAX_ERRORS 5   /* failed reads in a row before a down finger counts as lifted */
 #define NO_ID 0xFF
+
+struct nexus_prefs nexus_prefs = {
+    .speed = CONFIG_NEXUS_TRACKPAD_SPEED,
+    .scroll_px = CONFIG_NEXUS_TRACKPAD_SCROLL_PX,
+    .natural = IS_ENABLED(CONFIG_NEXUS_TRACKPAD_NATURAL_SCROLL),
+    .tap_to_click = IS_ENABLED(CONFIG_NEXUS_TRACKPAD_TAP_TO_CLICK),
+};
 
 static const char *const zone_name[] = {"area", "strip", "corner", "control center"};
 
@@ -104,7 +112,7 @@ static enum ui_zone zone_at(int16_t x, int16_t y) {
  * rate the chip reports at. */
 static int16_t pointer(int16_t d, uint32_t dt, int32_t *rem) {
     int32_t a = MIN(abs(d) * 10 / (int32_t)dt, ACCEL_CAP_PX);
-    int32_t v = d * (CONFIG_NEXUS_TRACKPAD_SPEED + CONFIG_NEXUS_TRACKPAD_ACCEL * a) + *rem;
+    int32_t v = d * (nexus_prefs.speed + CONFIG_NEXUS_TRACKPAD_ACCEL * a) + *rem;
     int32_t out = v / 100;
 
     *rem = v - out * 100;
@@ -128,13 +136,13 @@ static int units_per_notch(bool horizontal) {
 #endif
 }
 
-/* d px of scroll -> wheel units, a notch per SCROLL_PX, keeping the rest. */
+/* d px of scroll -> wheel units, a notch per scroll_px, keeping the rest. */
 static int16_t wheel(int16_t d, int units, int32_t *acc) {
-    int32_t out;
+    int32_t px = MAX(nexus_prefs.scroll_px, 1), out;
 
     *acc += d * units;
-    out = *acc / CONFIG_NEXUS_TRACKPAD_SCROLL_PX;
-    *acc -= out * CONFIG_NEXUS_TRACKPAD_SCROLL_PX;
+    out = *acc / px;
+    *acc -= out * px;
     return out;
 }
 
@@ -355,6 +363,7 @@ static void tp_work(struct k_work *work) {
         data->panel_id = NO_ID;
     }
 
+    data->g.cfg.tap_to_click = nexus_prefs.tap_to_click; /* the Settings page can change it */
     gestures_update(&data->g, n_area, area, now, &out);
 
     /* Release before press: a double tap releases the held first click and
@@ -375,7 +384,7 @@ static void tp_work(struct k_work *work) {
     int16_t pan, whl;
 
     gesture_scroll_dir(out.sx, out.sy + strip_dy,
-                       IS_ENABLED(CONFIG_NEXUS_TRACKPAD_NATURAL_SCROLL), &pan, &whl);
+                       nexus_prefs.natural, &pan, &whl);
 
     int16_t wy = wheel(whl, units_per_notch(false), &data->acc_sy);
     int16_t wx = wheel(pan, units_per_notch(true), &data->acc_sx);
