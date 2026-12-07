@@ -82,6 +82,7 @@ struct tp_data {
     uint8_t prev_n;
     uint8_t errors;        /* failed reads in a row */
     bool configured;       /* report rate and INT mode set */
+    uint8_t rate;          /* report rate the chip took, 10 Hz */
     uint32_t last_t;       /* when the last new frame came, ms */
 };
 
@@ -162,6 +163,7 @@ static void configure(const struct device *dev) {
     }
     i2c_reg_read_byte_dt(&cfg->bus, REG_PERIOD_ACTIVE, &rate);
     LOG_INF("touch chip reports at %u0 Hz, INT pulsing per report", rate);
+    data->rate = rate;
     data->configured = true;
 }
 
@@ -298,8 +300,10 @@ static void tp_work(struct k_work *work) {
         if (!(data->present & BIT(p->id))) {
             data->zone[p->id] = zone_at(p->x, p->y);
             data->last_y[p->id] = data->start_y[p->id] = p->y;
-            LOG_INF("down: x=%d y=%d w%u a%u, %s", p->x, p->y, p->weight, p->area,
-                    zone_name[data->zone[p->id]]);
+            /* The chip's rate setting rides along: the boot log is gone by
+             * the time a USB log is open. */
+            LOG_INF("down: x=%d y=%d w%u a%u, %s, rate setting %u0 Hz", p->x, p->y, p->weight,
+                    p->area, zone_name[data->zone[p->id]], data->rate);
             if (data->zone[p->id] == ZONE_PANEL && data->panel_id == NO_ID) {
                 data->panel_id = p->id;
                 ui_panel_touch(UI_DOWN, p->x, p->y);

@@ -614,6 +614,7 @@ static struct {
     int pill_x;
     bool strip;        /* a finger is on the strip */
     int wm_x, tech_x;  /* VAIBHAV, TECH */
+    int wm_w, tech_w;
     int wm_y, tech_y, pill_y; /* their line tops */
 } home;
 
@@ -637,9 +638,10 @@ static bool strip_mark(int x, int y) {
     return false;
 }
 
-static uint16_t home_px(int px, int py, const void *p) {
-    const int *o = p;
-    int x = px + o[0], y = py + o[1], a;
+/* Any home pixel, everything on it: the slow path, used only where
+ * something sits on the wallpaper (home_box). */
+static uint16_t home_at(int x, int y) {
+    int a;
     struct rgb c;
 
     wall(x, y, &c);
@@ -677,11 +679,77 @@ static uint16_t home_px(int px, int py, const void *p) {
     return pack(&c, x, y);
 }
 
-/* Redraw a box of the home screen. */
-static void home_box(int x, int y, int w, int h) {
-    const int o[2] = {x, y};
+/* A row of bare wallpaper, x0..x0+w-1, straight into out: per grid cell
+ * the two ends are blended once, then each pixel is one blend between them.
+ * Same numbers as wall() + pack(), several times faster. */
+static void wall_row(int y, int x0, int w, uint8_t *out) {
+    int gy = y / CELL, fy = y % CELL, x = x0, end = x0 + w;
+    const uint8_t *bay = bayer[y & 3];
 
-    paint(x, y, w, h, home_px, o);
+    while (x < end) {
+        int gx = x / CELL, stop = MIN(end, (gx + 1) * CELL);
+        int l[3], r[3];
+
+        for (int i = 0; i < 3; i++) {
+            l[i] = wall_grid[gy][gx][i] * (CELL - fy) + wall_grid[gy + 1][gx][i] * fy;
+            r[i] = wall_grid[gy][gx + 1][i] * (CELL - fy) + wall_grid[gy + 1][gx + 1][i] * fy;
+        }
+        for (; x < stop; x++) {
+            int fx = x % CELL, d = bay[x & 3];
+            int cr = (l[0] * (CELL - fx) + r[0] * fx) / (CELL * CELL);
+            int cg = (l[1] * (CELL - fx) + r[1] * fx) / (CELL * CELL);
+            int cb = (l[2] * (CELL - fx) + r[2] * fx) / (CELL * CELL);
+            uint16_t v = MIN(255, cr + (d >> 1)) >> 3 << 11 | MIN(255, cg + (d >> 2)) >> 2 << 5 |
+                         MIN(255, cb + (d >> 1)) >> 3;
+
+            *out++ = v >> 8;
+            *out++ = v & 0xFF;
+        }
+    }
+}
+
+/* Redraw a box of the home screen: bare wallpaper row by row, then the
+ * pixels under the strip, bar, pill and mark worked out in full. */
+static void home_box(int x0, int y0, int w, int h) {
+    const struct {
+        int x, y, w, h;
+        bool on;
+    } parts[] = {
+        {STRIP_X, STRIP_TOP, STRIP_W, STRIP_BOTTOM - STRIP_TOP, true},
+        {GRAB_X, GRAB_Y, 36, 4, true},
+        {PILL_X, PILL_Y, PILL_W, PILL_H, home.pill != NULL},
+        {home.wm_x - 4, home.wm_y, home.wm_w + 8, font_l.height, true},
+        {home.tech_x - 4, home.tech_y, home.tech_w + 8, font_s.height, true},
+    };
+    if (w <= 0 || h <= 0) {
+        return;
+    }
+    int rows = MIN(h, BUF_SIZE / (w * 2));
+
+    for (int r0 = 0; r0 < h; r0 += rows) {
+        int nr = MIN(rows, h - r0);
+
+        take_buf();
+        for (int ry = 0; ry < nr; ry++) {
+            int y = y0 + r0 + ry;
+            uint8_t *row = buf + ry * w * 2;
+
+            wall_row(y, x0, w, row);
+            for (int i = 0; i < ARRAY_SIZE(parts); i++) {
+                if (!parts[i].on || y < parts[i].y || y >= parts[i].y + parts[i].h) {
+                    continue;
+                }
+                for (int x = MAX(parts[i].x, x0); x < MIN(parts[i].x + parts[i].w, x0 + w); x++) {
+                    uint16_t v = home_at(x, y);
+
+                    row[2 * (x - x0)] = v >> 8;
+                    row[2 * (x - x0) + 1] = v & 0xFF;
+                }
+            }
+        }
+        blit(x0, y0 + r0, w, nr);
+    }
+    flush();
 }
 
 /* A pill at the top saying Scroll / Zoom / Drag while that's happening;
@@ -707,8 +775,10 @@ static void draw_strip(bool active) {
 static void draw_home(void) {
     int cx = (UI_STRIP_X + UI_STRIP_W + UI_W) / 2; /* middle of the touch area */
 
-    home.wm_x = cx - text_w(&font_l, "VAIBHAV", 6) / 2;
-    home.tech_x = cx - text_w(&font_s, "TECH", 9) / 2;
+    home.wm_w = text_w(&font_l, "VAIBHAV", 6);
+    home.tech_w = text_w(&font_s, "TECH", 9);
+    home.wm_x = cx - home.wm_w / 2;
+    home.tech_x = cx - home.tech_w / 2;
     home.wm_y = text_y(&font_l, WM_Y);
     home.tech_y = text_y(&font_s, TECH_Y);
     home.pill_y = text_y(&font_s, ST_CY);
@@ -862,8 +932,11 @@ static void deep_sleep(void) {
 }
 
 static void panel_close(void) {
+    uint32_t t = k_uptime_get_32();
+
     panel = false;
     draw_home();
+    LOG_INF("home drawn in %u ms", k_uptime_get_32() - t);
 }
 
 static void idle_work_fn(struct k_work *work);
@@ -1111,7 +1184,10 @@ static void ui_work_fn(struct k_work *work) {
         wake();
     }
     if (atomic_test_and_clear_bit(&todo, DO_PANEL) && panel) {
+        uint32_t t = k_uptime_get_32();
+
         draw_panel();
+        LOG_INF("control center drawn in %u ms", k_uptime_get_32() - t);
     }
     while (!k_msgq_get(&touch_q, &m, K_NO_WAIT)) {
         /* Only the latest of a run of moves matters. */

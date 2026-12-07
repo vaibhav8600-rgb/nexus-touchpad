@@ -130,13 +130,15 @@ Wheel-style scrolling instead of natural: set
 
 ### What the driver does about a noisy chip
 
-- **One read per report, 120 a second.** At start the driver sets the
-  FT6336U to report at 120 Hz (`CONFIG_NEXUS_TRACKPAD_REPORT_HZ`) and to
-  pulse INT once per report, and reads it on each pulse. Before, a 10 ms
-  poll sampled the chip's default rate and landed near 75 reports a
-  second on both USB and BLE; the poll stays as a backup. Pointer
-  acceleration goes by finger speed per 10 ms, so it feels the same at any
-  rate.
+- **One read per report.** At start the driver asks the FT6336U for 120
+  reports a second (`CONFIG_NEXUS_TRACKPAD_REPORT_HZ`) and an INT pulse per
+  report, and reads on each pulse, so no report is missed or read twice.
+  Measured on this panel (2026-12-07, 1438 reports): one every 13.4 ms, so
+  ~75 Hz, the same as before the setting. That is the chip's own scan rate,
+  and the most real touch data there is; USB and BLE pass it on as is.
+  Pointer acceleration goes by finger speed per 10 ms, so it feels the
+  same at any rate. The probe build's `down:` lines show the rate setting
+  the chip took.
 - **Repeated reports are skipped.** The 10 ms poll and the interrupt can both
   read before the chip has a new report. A repeat would be a zero step and
   then a double one, and acceleration would make the pointer lurch.
@@ -232,7 +234,9 @@ library.
 **Speed.** The screen is on SPI at 8 MHz, so a full screen takes ~0.3 s to
 send; the drawing keeps it at that. The wallpaper is worked out exactly
 only on an 8 px grid at boot and blended between grid points after, and
-each band of rows is worked out while the one before is being sent. All
+each band of rows is worked out while the one before is being sent; rows
+of bare wallpaper take one blend per pixel. The probe log prints how long
+each screen took (`home drawn in N ms`). All
 drawing runs on its own low-priority thread: a redraw (closing the control
 center, say) never delays a touch report.
 
