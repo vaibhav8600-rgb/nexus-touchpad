@@ -15,7 +15,7 @@ the NEXUS dongle as a third peripheral once touch feels right.
 | 2 | Own driver: pointer, taps, drag, two-finger scroll | done on the glass |
 | 2b | Natural scroll: smooth (1/16 notch), axis lock, momentum | **this build** |
 | 3 | Pinch → Ctrl + wheel (zoom) | **this build** |
-| 4 | Screen UI: status bar, strip, backlight dims and sleeps | **this build** |
+| 4 | Screen UI: trackpad, control center, strip, brightness, sleep | **this build** |
 | 5 | Bluetooth, battery level, deep sleep on battery | **this build** |
 | 6 | NEXUS third peripheral (`zmk,input-split`) | not started, on purpose |
 
@@ -91,8 +91,8 @@ check SDA (`020`) and SCL (`017`) aren't swapped. Chip answering but no
 Windows and Linux), so the page moves with the fingers instead of jumping a
 notch at a time. A scroll that starts mostly vertical stays vertical, and
 mostly horizontal stays horizontal; a diagonal start scrolls both ways. One
-notch (3 lines on Windows) per 24 px (~3.7 mm) of finger, about a laptop's
-speed: `CONFIG_NEXUS_TRACKPAD_SCROLL_PX`, lower is faster. On macOS, which
+notch (3 lines on Windows) per 20 px (~3 mm) of finger, a little quicker
+than a laptop: `CONFIG_NEXUS_TRACKPAD_SCROLL_PX`, lower is faster. On macOS, which
 doesn't set the smooth-scroll multiplier, turn
 `CONFIG_ZMK_POINTING_SMOOTH_SCROLLING` off or scrolling is 16x too fast.
 
@@ -170,44 +170,67 @@ Wheel-style scrolling instead of natural: set
 
 ```
 +--------------------------------+
-| NEXUS     SCROLL    BT1 [##] 87%|  status bar
-+---+----------------------------+
-| ^ |  .   .   .   .   .   .   . |
-|   |                            |
-| s |  .   .  touch area   .   . |
-| t |         (pointer)          |
-| r |  .   .   .   .   .   .   . |
-|   |                            |
-| v |  .   .   .   .   .   .   . |
-+---+----------------------------+
+| NEXUS     ( Scroll )  BT1 87% []|  status row
++--+-----------------------------+
+|^ |                             |
+|  |                             |
+|s |          VAIBHAV            |
+|t |            TECH             |
+|r |                             |
+|  |                             |
+|v |                             |
++--+-----------------------------+
              cable
 ```
 
-Held with the cable at the bottom. Drawn once at boot in the NEXUS colours
-(indigo, cyan, magenta, mint); after that only the parts that change are
-redrawn, so touch never waits on the screen.
+Held with the cable at the bottom. Apple's dark palette and type sizes
+(the 3.5" panel has an original iPhone's pixel density), anti-aliased
+text and rounded corners. A screen is drawn whole only when it changes;
+after that only the parts that change are redrawn.
 
-- **Status bar**: the NEXUS wordmark; what the touch is doing (`SCROLL`,
-  `ZOOM`, `DRAG`, in magenta, blank while pointing); the connection, `USB`
-  or `BT1`-`BT5`, mint when connected and grey when not; the battery, an
-  icon (mint, amber under 50%, red under 20%) and its percentage.
-- **Touch area**: all the gestures above, on a faint dot grid.
-- **Strip** (left edge, rounded, 40 px ~ 6 mm): one finger dragged up or
-  down scrolls, in the same direction as two-finger scroll; its arrows and
-  grip turn white while you use it. Width and side are `UI_STRIP_W` /
-  `UI_STRIP_X` in `src/layout.h`.
+- **Status row**, drawn over the touch area (touches there still point):
+  NEXUS on the left; a black pill in the middle that widens to say
+  `Scroll`, `Zoom` or `Drag` while that's happening; the connection (`USB`
+  or `BT1`-`BT5`, white when connected, grey when not), battery percent and
+  an iPhone-style battery icon (green when plugged in, red at 20% or less)
+  in the top right corner.
+- **Touch area**: all the gestures above, with the VAIBHAV TECH mark faint in
+  the middle.
+- **Strip** (left edge, 40 px ~ 6 mm touch zone, drawn as a thin capsule):
+  one finger dragged up or down scrolls, in the same direction as
+  two-finger scroll; its arrows and grip turn white while you use it.
+  Width and side are `UI_STRIP_W` / `UI_STRIP_X` in `src/layout.h`.
 
-Text is a built-in 5x7 font drawn at double size (`src/font5x7.h`): no
-graphics library, so the whole UI costs a few KB.
+### Control center
+
+Pull one finger down from the top right corner (the connection and
+battery readout), as on an iPhone. Swipe up anywhere or tap an empty spot to
+close it; it also closes when the screen dims.
+
+| Tile | Shows | Tap |
+|---|---|---|
+| Bluetooth | profile 1-5, Connected / Not connected / Ready to pair | next profile |
+| Battery | percent, a bar, plugged in or on battery | - |
+| Brightness | slider, drag up or down | - |
+| Output | USB or Bluetooth | switch between them |
+| Screen off | | backlight and panel off now; a touch wakes it |
+
+Brightness is kept in settings, so it survives restarts and deep sleep.
+
+The text is Aileron Regular (public domain), rendered at 13, 17 and 34 px
+into `src/font_aa.h` by `tools/gen_font.py` (needs Pillow); no graphics
+library.
 
 A lone finger belongs to the zone it lands in, so sliding off the strip into
 the area keeps scrolling. Two fingers are always a two-finger gesture, even
-if one landed on the strip. The zones and the drawing share one layout,
+if one landed on the strip or the corner. While the control center is open
+no finger points. The zones and the drawing share one layout,
 `src/layout.h`.
 
 ## Power
 
-- **Backlight**: 70% while in use, dims to 10% after 15 s without a touch,
+- **Backlight**: at the control center's brightness (70% until set) while
+  in use, dims to 10% (never above the brightness) after 15 s without a touch,
   off after 45 s, and the panel switches off with it (it keeps the picture).
   Any touch brings both back.
 - **Deep sleep**, on battery only: after 10 minutes without a touch the
@@ -215,7 +238,7 @@ if one landed on the strip. The zones and the drawing share one layout,
   sleep state), and the touch chip keeps scanning slowly. A touch wakes it:
   the touchpad restarts (about a second, then Bluetooth reconnects) and that
   touch only wakes it. Plugged into USB it never deep-sleeps.
-- **Battery**: shown in the status bar and reported to the host over
+- **Battery**: shown in the corner and the control center, and reported to the host over
   Bluetooth, like any ZMK keyboard.
 - **Bluetooth**: works like any ZMK device: pair it as "NEXUS Touchpad",
   `BT1`-`BT5` profiles, USB preferred when plugged in.
@@ -233,7 +256,7 @@ src/trackpad.c                       FT6336U -> mouse events for ZMK
 src/gestures.c                       gesture rules (tests/gestures_test.c)
 src/ft6336_frame.h                   touch frame parsing (tested too)
 src/ui.c, src/layout.h               screen, zones, backlight, deep sleep
-src/font5x7.h                        the status bar's font
+src/font_aa.h                        fonts, from tools/gen_font.py
 config/.../nexus_touchpad.keymap     pinch -> Ctrl input processor
 dts/bindings, Kconfig, zephyr/       this repo as a Zephyr module
 ```

@@ -1,22 +1,28 @@
 /*
- * The screen (layout.h), in the NEXUS palette:
+ * The screen (layout.h), in Apple's dark palette and type sizes:
  *
- *   status bar   NEXUS wordmark, what the touch is doing (SCROLL / ZOOM /
- *                DRAG), connection (USB or BT1-5, mint when connected) and
- *                battery
- *   touch area   a faint dot grid, so the glass reads as a trackpad
- *   strip        rounded, chevrons and a grip; they light up while a finger
- *                scrolls on it
+ *   home     the glass as a trackpad: a status row (NEXUS; a pill that says
+ *            Scroll / Zoom / Drag while that's happening; connection and
+ *            battery in the top right corner), the VAIBHAV TECH mark in the
+ *            middle, and the scroll strip on the left
+ *   control  pulled down from the top right corner, like an iPhone's: tiles
+ *   center   for Bluetooth (tap: next device), battery, a brightness slider,
+ *            output (tap: USB or Bluetooth) and screen off. Swipe up or tap
+ *            an empty spot to close.
  *
- * Drawn once at boot; afterwards only the small parts that change are
- * redrawn, so the touch path never waits on a big SPI write.
+ * Every shape is painted a band of rows at a time from a function that
+ * gives each pixel's colour, with anti-aliased edges and text
+ * (font_aa.h). A screen takes ~0.3 s over SPI, so it is drawn whole only
+ * when it changes; afterwards only the small parts that change are redrawn.
  *
- * Backlight on PWM: full while in use, dims, then off with the panel. On
- * battery, after longer still, deep sleep (nRF System OFF): the panel is
- * held in reset (its sleep state) and the touch chip's interrupt line is
- * the wake source. A touch restarts the touchpad, about a second.
+ * Backlight on PWM, at the brightness set in the control center (kept in
+ * settings): full while in use, dims, then off with the panel. On battery,
+ * after longer still, deep sleep (nRF System OFF): the panel is held in
+ * reset (its sleep state) and the touch chip's interrupt line is the wake
+ * source. A touch restarts the touchpad, about a second.
  */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <zephyr/device.h>
 #include <zephyr/drivers/display.h>
@@ -25,6 +31,7 @@
 #include <zephyr/init.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
+#include <zephyr/settings/settings.h>
 #include <zephyr/sys/poweroff.h>
 
 #include <zmk/event_manager.h>
@@ -43,52 +50,74 @@
 #include <zmk/events/usb_conn_state_changed.h>
 #endif
 
-#include "font5x7.h"
+#include "font_aa.h"
 #include "layout.h"
 #include "ui.h"
 
 LOG_MODULE_REGISTER(nexus_ui, LOG_LEVEL_INF);
 
-/* RGB565, sent MSB first. */
-#define C_PAD 0x0843    /* #0B0B1E indigo night */
-#define C_PANEL 0x10A7  /* #16163A */
-#define C_GRID 0x18E9   /* #1E1E48 */
-#define C_ACCENT 0x071F /* #00E0FF cyan */
-#define C_MAGENTA 0xD19F /* #D633FF */
-#define C_MINT 0x5FF8   /* #5CFFC0 */
-#define C_AMBER 0xFD84  /* #FFB020 */
-#define C_RED 0xFA0C    /* #FF4060 */
-#define C_DIM 0x8C57    /* #8A8AB8 */
+/* iOS dark mode colours, RGB565 sent MSB first. The greys are nudged so
+ * their 6-bit green is twice their 5-bit red: otherwise they show green. */
+#define RGB(r, g, b) ((((r) >> 3) << 11) | (((g) >> 2) << 5) | ((b) >> 3))
+#define C_BLACK RGB(0, 0, 0)
+#define C_PAD RGB(24, 24, 26)     /* systemGray6: the glass */
+#define C_TILE RGB(40, 40, 42)    /* systemGray5: tiles, strip */
+#define C_FILL RGB(58, 58, 60)    /* systemGray4: tracks, idle icons */
+#define C_MARK RGB(48, 48, 50)    /* the watermark, just off the glass */
+#define C_GRAY3 RGB(99, 99, 102)  /* systemGray2 */
+#define C_GRAY RGB(136, 136, 142) /* secondary label */
+#define C_BLUE RGB(10, 132, 255)
+#define C_GREEN RGB(48, 209, 88)
+#define C_RED RGB(255, 69, 58)
 #define C_WHITE 0xFFFF
 
-#define GAP 4
-#define ROWS 8      /* rows per full-width display write */
-#define SCALE 2     /* status bar text: 10x14 px glyphs */
-#define TEXT_Y ((UI_BAR_H - 7 * SCALE) / 2)
+#define ROWS 8 /* full-width rows per display write */
 
-/* Status bar slots, x and width. */
-#define WORD_X 10
-#define MODE_X 84
-#define MODE_W 72 /* "SCROLL" */
-#define CONN_X 176
-#define CONN_W 34 /* "BT5", "USB" */
-#define BATT_X 222
-#define PCT_X 250
-#define PCT_W 46 /* "100%" */
+/* Status row: caps centred on ST_CY. Right to left from the corner:
+ * battery icon, percent, connection. The pill sits between NEXUS and them. */
+#define ST_CY 20
+#define BATT_X 281
+#define PCT_X 242
+#define PCT_W 35
+#define CONN_X 206
+#define CONN_W 33
+#define PILL_W 88 /* with a label; 64 idle */
+#define PILL_H 24
 
-/* Strip, drawn inside its touch zone. */
-#define STRIP_X (UI_STRIP_X + GAP)
-#define STRIP_W (UI_STRIP_W - 2 * GAP)
-#define STRIP_TOP (UI_BAR_H + 2 * GAP)
-#define STRIP_BOTTOM (UI_H - 2 * GAP)
-#define STRIP_R 10
+/* Strip, a capsule centred in its touch zone. */
+#define STRIP_W 16
+#define STRIP_X (UI_STRIP_X + (UI_STRIP_W - STRIP_W) / 2)
+#define STRIP_TOP 52
+#define STRIP_BOTTOM (UI_H - 12)
+
+/* Control center: two columns of tiles. */
+#define CC_M 20
+#define CC_GAP 12
+#define CC_COL ((UI_W - 2 * CC_M - CC_GAP) / 2) /* 134 */
+#define CC_X1 CC_M
+#define CC_X2 (CC_M + CC_COL + CC_GAP)
+#define CC_Y1 52
+#define CC_H1 134
+#define CC_Y2 (CC_Y1 + CC_H1 + CC_GAP)
+#define CC_H2 210                        /* the slider */
+#define CC_HS ((CC_H2 - CC_GAP) / 2)     /* the small tiles beside it */
+#define CC_Y3 (CC_Y2 + CC_HS + CC_GAP)
+#define CC_R16 (20 * 16)                 /* tile corner radius, 1/16 px */
+#define CC_IN 14                         /* tile padding */
+#define SUN 31                           /* the slider's sun icon box */
+#define SUN_Y (CC_H2 - 46)               /* its top, in the slider */
+
+#define LEVEL_MIN 5 /* brightness floor, percent: the screen must stay visible */
+#define TAP_PX 12   /* a tap moves less than this */
+#define SWIPE_PX 40 /* swipe up this far to close */
 
 BUILD_ASSERT(CONFIG_NEXUS_TOUCHPAD_OFF_AFTER_S > CONFIG_NEXUS_TOUCHPAD_DIM_AFTER_S,
              "the backlight must dim before it turns off");
 BUILD_ASSERT(CONFIG_NEXUS_TOUCHPAD_SLEEP_AFTER_S == 0 ||
                  CONFIG_NEXUS_TOUCHPAD_SLEEP_AFTER_S > CONFIG_NEXUS_TOUCHPAD_OFF_AFTER_S,
              "deep sleep comes after the backlight is off");
-BUILD_ASSERT(CONFIG_NEXUS_TOUCHPAD_BL_FULL <= 100 && CONFIG_NEXUS_TOUCHPAD_BL_DIM <= 100,
+BUILD_ASSERT(CONFIG_NEXUS_TOUCHPAD_BL_FULL >= LEVEL_MIN && CONFIG_NEXUS_TOUCHPAD_BL_FULL <= 100 &&
+                 CONFIG_NEXUS_TOUCHPAD_BL_DIM <= 100,
              "backlight levels are percent");
 
 static const struct device *const disp = DEVICE_DT_GET(DT_CHOSEN(zephyr_display));
@@ -99,8 +128,13 @@ static const struct gpio_dt_spec lcd_reset =
 
 static uint8_t buf[UI_W * ROWS * 2];
 static bool ready;
+static bool panel;           /* the control center is up */
+static uint8_t shown_mode;   /* enum gesture_mode in the pill */
+static uint8_t level = CONFIG_NEXUS_TOUCHPAD_BL_FULL; /* brightness, percent */
 
-/* --- drawing ------------------------------------------------------------ */
+/* --- painting ------------------------------------------------------------- */
+
+typedef uint16_t (*pixel_fn)(int x, int y, const void *ctx);
 
 static void put(int i, uint16_t c) {
     buf[2 * i] = c >> 8;
@@ -119,7 +153,29 @@ static void blit(int x, int y, int w, int h) {
     display_write(disp, x, y, &desc, buf);
 }
 
+/* The w x h box at (x, y), each pixel's colour from fn (box coordinates). */
+static void paint(int x, int y, int w, int h, pixel_fn fn, const void *ctx) {
+    if (w <= 0 || h <= 0) {
+        return;
+    }
+    int rows = MIN(h, (int)sizeof(buf) / (w * 2));
+
+    for (int r0 = 0; r0 < h; r0 += rows) {
+        int nr = MIN(rows, h - r0);
+
+        for (int ry = 0; ry < nr; ry++) {
+            for (int px = 0; px < w; px++) {
+                put(ry * w + px, fn(px, r0 + ry, ctx));
+            }
+        }
+        blit(x, y + r0, w, nr);
+    }
+}
+
 static void fill(int x, int y, int w, int h, uint16_t c) {
+    if (w <= 0 || h <= 0) {
+        return;
+    }
     int rows = MIN(h, (int)sizeof(buf) / (w * 2));
 
     for (int i = 0; i < w * rows; i++) {
@@ -130,111 +186,205 @@ static void fill(int x, int y, int w, int h, uint16_t c) {
     }
 }
 
-static int text_w(const char *s) {
-    int n = strlen(s);
-
-    return n ? n * 6 * SCALE - SCALE : 0;
-}
-
-/* s at SCALE, fg on bg, from (x, y); width w (at least the text's), the
- * rest filled with bg so a shorter string clears a longer one. */
-static void text(int x, int y, int w, const char *s, uint16_t fg, uint16_t bg) {
-    int h = 7 * SCALE;
-    int rows = MIN(h, (int)sizeof(buf) / (w * 2));
-    int n = strlen(s);
-
-    for (int r0 = 0; r0 < h; r0 += rows) {
-        int nr = MIN(rows, h - r0);
-
-        for (int ry = 0; ry < nr; ry++) {
-            int row = (r0 + ry) / SCALE;
-
-            for (int px = 0; px < w; px++) {
-                int ci = px / (6 * SCALE), col = (px % (6 * SCALE)) / SCALE;
-                bool on = ci < n && col < 5 && font5x7_on(s[ci], col, row);
-
-                put(ry * w + px, on ? fg : bg);
-            }
-        }
-        blit(x, y + r0, w, nr);
+/* fg over bg, a of 16. */
+static uint16_t mix(uint16_t fg, uint16_t bg, int a) {
+    if (a >= 16) {
+        return fg;
     }
+    if (a <= 0) {
+        return bg;
+    }
+    uint32_t r = ((fg >> 11) * a + (bg >> 11) * (16 - a)) >> 4;
+    uint32_t g = (((fg >> 5) & 0x3F) * a + ((bg >> 5) & 0x3F) * (16 - a)) >> 4;
+    uint32_t b = ((fg & 0x1F) * a + (bg & 0x1F) * (16 - a)) >> 4;
+
+    return r << 11 | g << 5 | b;
 }
 
-static int isqrt(int v) {
-    int r = 0;
+static uint32_t isqrt(uint32_t v) {
+    uint32_t r = 0, b = 1UL << 30;
 
-    while ((r + 1) * (r + 1) <= v) {
-        r++;
+    while (b > v) {
+        b >>= 2;
+    }
+    while (b) {
+        if (v >= r + b) {
+            v -= r + b;
+            r = (r >> 1) + b;
+        } else {
+            r >>= 1;
+        }
+        b >>= 2;
     }
     return r;
 }
 
-/* Rectangle with rounded ends, r px radius, over bg. */
-static void round_rect(int x, int y, int w, int h, int r, uint16_t c) {
-    for (int i = 0; i < r; i++) {
-        int dy = r - i;
-        int in = r - isqrt(r * r - dy * dy);
+/* How much of pixel (px, py) (of 16) a disc covers: centre and radius in
+ * 1/16 px, measured from pixel edges. */
+static int disc(int px, int py, int cx16, int cy16, int r16) {
+    int dx = px * 16 + 8 - cx16, dy = py * 16 + 8 - cy16;
 
-        fill(x + in, y + i, w - 2 * in, 1, c);
-        fill(x + in, y + h - 1 - i, w - 2 * in, 1, c);
-    }
-    fill(x, y + r, w, h - 2 * r, c);
+    return CLAMP(r16 + 8 - (int)isqrt(dx * dx + dy * dy), 0, 16);
 }
 
-/* Chevron pointing up or down, tip at (cx, tip_y). */
-static void chevron(int cx, int tip_y, int size, bool up, uint16_t c) {
-    for (int i = 0; i < size; i++) {
-        fill(cx - i, up ? tip_y + i : tip_y - i, 2 * i + 1, 1, c);
+/* The same for a w x h rectangle with corners of radius r16 / 16. */
+static int rr_cover(int px, int py, int w, int h, int r16) {
+    int x = px * 16 + 8, y = py * 16 + 8;
+    int dx = x < r16 ? r16 - x : x > w * 16 - r16 ? x - (w * 16 - r16) : 0;
+    int dy = y < r16 ? r16 - y : y > h * 16 - r16 ? y - (h * 16 - r16) : 0;
+
+    if (!dx || !dy) {
+        return 16;
     }
+    return CLAMP(r16 + 8 - (int)isqrt(dx * dx + dy * dy), 0, 16);
 }
 
-/* The strip's marks: chevrons and grip, bright while in use. */
-static void strip_marks(bool active) {
-    uint16_t c = active ? C_WHITE : C_ACCENT;
-    int cx = STRIP_X + STRIP_W / 2, cy = (STRIP_TOP + STRIP_BOTTOM) / 2;
+/* Rounded rectangle over bg, in two colours: on where x < sx and y >= sy
+ * (a bar filled from the left, a slider from the bottom), off elsewhere.
+ * oy: the first row painted, to redraw only a band. */
+struct rr {
+    int w, h, r16, sx, sy, oy;
+    uint16_t on, off, bg;
+};
 
-    chevron(cx, STRIP_TOP + 12, 7, true, c);
-    chevron(cx, STRIP_BOTTOM - 12, 7, false, c);
-    for (int i = -1; i <= 1; i++) {
-        fill(cx - 7, cy + i * 8, 14, 2, c);
-    }
+static uint16_t rr_px(int px, int py, const void *p) {
+    const struct rr *s = p;
+
+    py += s->oy;
+    return mix(px < s->sx && py >= s->sy ? s->on : s->off, s->bg,
+               rr_cover(px, py, s->w, s->h, s->r16));
 }
 
-/* --- status bar ----------------------------------------------------------- */
+static void rrect(int x, int y, int w, int h, int r16, uint16_t c, uint16_t bg) {
+    const struct rr s = {w, h, r16, w, 0, 0, c, c, bg};
 
-static void draw_mode(enum gesture_mode mode) {
-    static const char *const label[] = {
-        [MODE_IDLE] = "", [MODE_POINT] = "", [MODE_DRAG] = "DRAG",
-        [MODE_SCROLL] = "SCROLL", [MODE_ZOOM] = "ZOOM",
-    };
-
-    text(MODE_X, TEXT_Y, MODE_W, label[mode], C_MAGENTA, C_PANEL);
+    paint(x, y, w, h, rr_px, &s);
 }
 
-static void draw_battery(void) {
-#if IS_ENABLED(CONFIG_ZMK_BATTERY_REPORTING)
-    int pct = zmk_battery_state_of_charge();
-    uint16_t c = pct > 50 ? C_MINT : pct > 20 ? C_AMBER : C_RED;
-    int y = (UI_BAR_H - 12) / 2;
-    char s[5];
+/* --- text ----------------------------------------------------------------- */
 
-    /* Outline 20x12, a nub, and a fill for the charge. */
-    fill(BATT_X, y, 20, 1, C_DIM);
-    fill(BATT_X, y + 11, 20, 1, C_DIM);
-    fill(BATT_X, y, 1, 12, C_DIM);
-    fill(BATT_X + 19, y, 1, 12, C_DIM);
-    fill(BATT_X + 20, y + 4, 2, 4, C_DIM);
-    fill(BATT_X + 2, y + 2, 16, 8, C_PANEL);
-    if (pct > 0) {
-        fill(BATT_X + 2, y + 2, MAX(1, pct * 16 / 100), 8, c);
+enum align { AL_LEFT, AL_CENTER, AL_RIGHT };
+
+struct txt {
+    const struct aa_font *f;
+    const char *s;
+    int track, x0;
+    uint16_t fg, bg;
+};
+
+static const struct aa_glyph *glyph_of(const struct aa_font *f, char c) {
+    return &f->glyph[(c >= 32 && c < 127 ? c : ' ') - 32];
+}
+
+static int text_w(const struct aa_font *f, const char *s, int track) {
+    int w = 0;
+
+    for (; *s; s++) {
+        w += glyph_of(f, *s)->adv + (s[1] ? track : 0);
     }
-    snprintf(s, sizeof(s), "%d%%", pct);
-    text(PCT_X, TEXT_Y, PCT_W, s, C_WHITE, C_PANEL);
+    return w;
+}
+
+/* Box top that centres the font's capitals on cy. */
+static int text_y(const struct aa_font *f, int cy) {
+    const struct aa_glyph *g = glyph_of(f, 'H');
+
+    return cy - g->y - g->h / 2;
+}
+
+static uint16_t txt_px(int px, int py, const void *p) {
+    const struct txt *t = p;
+    int pen = t->x0;
+
+    for (const char *s = t->s; *s && pen <= px + 4; s++) {
+        const struct aa_glyph *g = glyph_of(t->f, *s);
+        int gx = px - pen - g->x, gy = py - g->y;
+
+        if (gx >= 0 && gx < g->w && gy >= 0 && gy < g->h) {
+            uint8_t b = t->f->bits[g->off + gy * ((g->w + 1) / 2) + gx / 2];
+            int a = gx & 1 ? b & 0xF : b >> 4;
+
+            if (a) {
+                return mix(t->fg, t->bg, a + (a >> 3));
+            }
+        }
+        pen += g->adv + t->track;
+    }
+    return t->bg;
+}
+
+/* s in a box w wide and a line tall at (x, y), cleared to bg, so a shorter
+ * string replaces a longer one. track: extra px between letters. */
+static void text(int x, int y, int w, enum align al, const struct aa_font *f, const char *s,
+                 int track, uint16_t fg, uint16_t bg) {
+    int tw = text_w(f, s, track);
+    const struct txt t = {f, s, track, al == AL_LEFT ? 0 : al == AL_CENTER ? (w - tw) / 2 : w - tw,
+                          fg, bg};
+
+    paint(x, y, w, f->height, txt_px, &t);
+}
+
+/* --- icons ---------------------------------------------------------------- */
+
+/* A d px circle with s centred in it, on a tile. */
+static void badge(int x, int y, int d, uint16_t c, const struct aa_font *f, const char *s) {
+    int tw = text_w(f, s, 0);
+
+    rrect(x, y, d, d, d * 8, c, C_TILE);
+    text(x + (d - tw) / 2, text_y(f, y + d / 2), tw, AL_LEFT, f, s, 0, C_WHITE, c);
+}
+
+/* Crescent moon in a 36 px circle, on a tile. */
+static uint16_t moon_px(int px, int py, const void *p) {
+    int a = disc(px, py, 18 * 16, 18 * 16, 9 * 16) *
+            (16 - disc(px, py, 23 * 16, 13 * 16, 8 * 16)) / 16;
+
+    return mix(mix(C_WHITE, C_FILL, a), C_TILE, disc(px, py, 18 * 16, 18 * 16, 18 * 16));
+}
+
+/* Sun, over the slider: white below its fill line (split, box rows), track
+ * above. */
+static uint16_t sun_px(int px, int py, const void *p) {
+    int split = *(const int *)p;
+    int dx = px - SUN / 2, dy = py - SUN / 2, d2 = dx * dx + dy * dy;
+    int a = disc(px, py, SUN * 8, SUN * 8, 5 * 16);
+
+    if (d2 >= 56 && d2 <= 132 &&
+        (abs(dx) <= 1 || abs(dy) <= 1 || abs(dx - dy) <= 1 || abs(dx + dy) <= 1)) {
+        a = 16;
+    }
+    return mix(C_GRAY, py >= split ? C_WHITE : C_FILL, a);
+}
+
+static bool plugged(void) {
+#if IS_ENABLED(CONFIG_ZMK_USB)
+    return zmk_usb_is_powered();
+#else
+    return false;
 #endif
 }
 
-static void draw_connection(void) {
-    char s[4] = "--";
+/* 25 x 12, as in the iPhone status bar: outline, charge, nub. */
+static void battery_icon(int x, int y, int pct, uint16_t bg) {
+    uint16_t c = pct <= 20 ? C_RED : plugged() ? C_GREEN : C_WHITE;
+    const struct rr charge = {19, 8, 24, MAX(1, pct * 19 / 100), 0, 0, c, bg, bg};
+
+    rrect(x, y, 23, 12, 56, C_GRAY, bg);
+    rrect(x + 1, y + 1, 21, 10, 40, bg, C_GRAY);
+    paint(x + 2, y + 2, 19, 8, rr_px, &charge);
+    fill(x + 23, y + 4, 2, 4, C_GRAY);
+}
+
+/* --- home ----------------------------------------------------------------- */
+
+static void wordmark(uint16_t bg) {
+    text(16, text_y(&font_m, ST_CY), text_w(&font_m, "NEXUS", 2), AL_LEFT, &font_m, "NEXUS", 2,
+         C_WHITE, bg);
+}
+
+/* Top right: connection (white when connected), battery percent and icon. */
+static void draw_status(uint16_t bg) {
+    char s[6] = "--";
     bool up = false;
     struct zmk_endpoint_instance ep = zmk_endpoint_get_selected();
 
@@ -250,13 +400,170 @@ static void draw_connection(void) {
         up = zmk_ble_active_profile_is_connected();
     }
 #endif
-    text(CONN_X, TEXT_Y, CONN_W, s, up ? C_MINT : C_DIM, C_PANEL);
+    text(CONN_X, text_y(&font_s, ST_CY), CONN_W, AL_RIGHT, &font_s, s, 0, up ? C_WHITE : C_GRAY,
+         bg);
+#if IS_ENABLED(CONFIG_ZMK_BATTERY_REPORTING)
+    int pct = zmk_battery_state_of_charge();
+
+    snprintf(s, sizeof(s), "%d%%", pct);
+    text(PCT_X, text_y(&font_s, ST_CY), PCT_W, AL_RIGHT, &font_s, s, 0, C_WHITE, bg);
+    battery_icon(BATT_X, ST_CY - 6, pct, bg);
+#endif
 }
 
+/* The pill at the top: small and empty at rest, wider with a label. */
+static void draw_pill(enum gesture_mode mode) {
+    static const char *const label[] = {
+        [MODE_IDLE] = NULL, [MODE_POINT] = NULL, [MODE_DRAG] = "Drag",
+        [MODE_SCROLL] = "Scroll", [MODE_ZOOM] = "Zoom",
+    };
+    const char *s = label[mode];
+    int w = s ? PILL_W : 64, x = UI_W / 2 - w / 2, y = ST_CY - PILL_H / 2;
+    int side = (PILL_W - w) / 2;
+
+    fill(UI_W / 2 - PILL_W / 2, y, side, PILL_H, C_PAD);
+    fill(x + w, y, side, PILL_H, C_PAD);
+    rrect(x, y, w, PILL_H, PILL_H * 8, C_BLACK, C_PAD);
+    if (s) {
+        int tw = text_w(&font_s, s, 0);
+
+        text(UI_W / 2 - tw / 2, text_y(&font_s, ST_CY), tw, AL_LEFT, &font_s, s, 0, C_WHITE,
+             C_BLACK);
+    }
+}
+
+/* Chevron pointing up or down, tip at (cx, tip_y). */
+static void chevron(int cx, int tip_y, int size, bool up, uint16_t c) {
+    for (int i = 0; i < size; i++) {
+        fill(cx - i, up ? tip_y + i : tip_y - i, 2 * i + 1, 1, c);
+    }
+}
+
+/* The strip's marks: chevrons and grip, white while in use. */
+static void strip_marks(bool active) {
+    uint16_t c = active ? C_WHITE : C_GRAY3;
+    int cx = STRIP_X + STRIP_W / 2, cy = (STRIP_TOP + STRIP_BOTTOM) / 2;
+
+    chevron(cx, STRIP_TOP + 10, 4, true, c);
+    chevron(cx, STRIP_BOTTOM - 10, 4, false, c);
+    for (int i = -1; i <= 1; i++) {
+        fill(cx - 4, cy + i * 6 - 1, 8, 2, c);
+    }
+}
+
+static void draw_home(void) {
+    int cx = (UI_STRIP_X + UI_STRIP_W + UI_W) / 2; /* middle of the touch area */
+    int w = text_w(&font_l, "VAIBHAV", 6);
+
+    fill(0, 0, UI_W, UI_H, C_PAD);
+    wordmark(C_PAD);
+    draw_status(C_PAD);
+    draw_pill(shown_mode);
+
+    /* Branding, faint, in the middle of the glass. */
+    text(cx - w / 2, text_y(&font_l, UI_H / 2), w, AL_LEFT, &font_l, "VAIBHAV", 6, C_MARK, C_PAD);
+    w = text_w(&font_s, "TECH", 9);
+    text(cx - w / 2, text_y(&font_s, UI_H / 2 + 30), w, AL_LEFT, &font_s, "TECH", 9, C_MARK, C_PAD);
+
+    rrect(STRIP_X, STRIP_TOP, STRIP_W, STRIP_BOTTOM - STRIP_TOP, STRIP_W * 8, C_TILE, C_PAD);
+    strip_marks(false);
+}
+
+/* --- control center ------------------------------------------------------- */
+
+static void tile(int x, int y, int h) {
+    rrect(x, y, CC_COL, h, CC_R16, C_TILE, C_BLACK);
+}
+
+/* A tile's title (capitals centred on cy) and the grey line under it. */
+static void labels(int x, int cy, const char *title, const char *sub) {
+    text(x + CC_IN, text_y(&font_m, cy), CC_COL - 2 * CC_IN, AL_LEFT, &font_m, title, 0, C_WHITE,
+         C_TILE);
+    text(x + CC_IN, text_y(&font_s, cy + 21), CC_COL - 2 * CC_IN, AL_LEFT, &font_s, sub, 0, C_GRAY,
+         C_TILE);
+}
+
+static int split_of(int lv) {
+    return CC_H2 - lv * CC_H2 / 100;
+}
+
+/* Slider rows a..b-1: white from the level down, the sun over them. */
+static void slider_rows(int a, int b) {
+    int split = split_of(level);
+    const struct rr s = {CC_COL, CC_H2, CC_R16, CC_COL, split, a, C_WHITE, C_FILL, C_BLACK};
+    int sun_split = split - SUN_Y;
+
+    paint(CC_X1, CC_Y2 + a, CC_COL, b - a, rr_px, &s);
+    if (a < SUN_Y + SUN && b > SUN_Y) {
+        paint(CC_X1 + (CC_COL - SUN) / 2, CC_Y2 + SUN_Y, SUN, SUN, sun_px, &sun_split);
+    }
+}
+
+/* The tiles that show live state. */
+static void draw_tiles(void) {
+    char s[6];
+    int prof = 0;
+    bool up = false, open = false;
+
+#if IS_ENABLED(CONFIG_ZMK_BLE)
+    prof = zmk_ble_active_profile_index();
+    up = zmk_ble_active_profile_is_connected();
+    open = zmk_ble_active_profile_is_open();
+#endif
+    tile(CC_X1, CC_Y1, CC_H1);
+    snprintf(s, sizeof(s), "%d", prof + 1);
+    badge(CC_X1 + CC_IN, CC_Y1 + CC_IN, 44, up ? C_BLUE : C_FILL, &font_m, s);
+    labels(CC_X1, CC_Y1 + 90,
+           "Bluetooth", up ? "Connected" : open ? "Ready to pair" : "Not connected");
+
+    tile(CC_X2, CC_Y1, CC_H1);
+#if IS_ENABLED(CONFIG_ZMK_BATTERY_REPORTING)
+    int pct = zmk_battery_state_of_charge();
+    int bar_w = CC_COL - 2 * CC_IN;
+    const struct rr bar = {bar_w, 8, 64, pct * bar_w / 100, 0, 0,
+                           pct <= 20 ? C_RED : plugged() ? C_GREEN : C_WHITE, C_FILL, C_TILE};
+
+    snprintf(s, sizeof(s), "%d%%", pct);
+    text(CC_X2 + CC_IN, text_y(&font_l, CC_Y1 + 34), bar_w, AL_LEFT, &font_l, s, 0, C_WHITE,
+         C_TILE);
+    paint(CC_X2 + CC_IN, CC_Y1 + 62, bar_w, 8, rr_px, &bar);
+#endif
+    labels(CC_X2, CC_Y1 + 90, "Battery", plugged() ? "Plugged in" : "On battery");
+
+    bool usb = zmk_endpoint_get_preferred_transport() == ZMK_TRANSPORT_USB;
+
+    tile(CC_X2, CC_Y2, CC_HS);
+    badge(CC_X2 + CC_IN, CC_Y2 + 12, 36, C_BLUE, &font_s, usb ? "USB" : "BT");
+    labels(CC_X2, CC_Y2 + 64, usb ? "USB" : "Bluetooth", "Output");
+}
+
+static void draw_panel(void) {
+    fill(0, 0, UI_W, UI_H, C_BLACK);
+    wordmark(C_BLACK);
+    draw_status(C_BLACK);
+    draw_tiles();
+    slider_rows(0, CC_H2);
+
+    tile(CC_X2, CC_Y3, CC_HS);
+    paint(CC_X2 + CC_IN, CC_Y3 + 12, 36, 36, moon_px, NULL);
+    labels(CC_X2, CC_Y3 + 64, "Screen off", "Touch to wake");
+
+    text(0, text_y(&font_s, 432), UI_W, AL_CENTER, &font_s, "Swipe up to close", 0, C_GRAY3,
+         C_BLACK);
+    rrect(UI_W / 2 - 60, 458, 120, 5, 40, C_GRAY, C_BLACK); /* home indicator */
+}
+
+/* --- status events -------------------------------------------------------- */
+
 static void status_work_fn(struct k_work *work) {
-    if (ready) {
-        draw_connection();
-        draw_battery();
+    if (!ready) {
+        return;
+    }
+    if (panel) {
+        draw_status(C_BLACK);
+        draw_tiles();
+    } else {
+        draw_status(C_PAD);
     }
 }
 
@@ -279,20 +586,6 @@ ZMK_SUBSCRIPTION(nexus_touchpad_ui, zmk_ble_active_profile_changed);
 ZMK_SUBSCRIPTION(nexus_touchpad_ui, zmk_usb_conn_state_changed);
 #endif
 
-/* --- hooks from the trackpad (system work queue) ------------------------- */
-
-void ui_mode(enum gesture_mode mode) {
-    if (ready) {
-        draw_mode(mode);
-    }
-}
-
-void ui_strip(bool active) {
-    if (ready) {
-        strip_marks(active);
-    }
-}
-
 /* --- backlight and sleep -------------------------------------------------- */
 
 enum bl_state { BL_FULL, BL_DIM, BL_OFF };
@@ -313,6 +606,11 @@ static void deep_sleep(void) {
     sys_poweroff();
 }
 
+static void panel_close(void) {
+    panel = false;
+    draw_home();
+}
+
 static void idle_work_fn(struct k_work *work);
 static K_WORK_DELAYABLE_DEFINE(idle_work, idle_work_fn);
 
@@ -322,8 +620,11 @@ static void idle_work_fn(struct k_work *work) {
     }
     switch (bl_state) {
     case BL_FULL:
+        if (panel) {
+            panel_close(); /* left open: back to the trackpad */
+        }
         bl_state = BL_DIM;
-        backlight(CONFIG_NEXUS_TOUCHPAD_BL_DIM);
+        backlight(MIN(CONFIG_NEXUS_TOUCHPAD_BL_DIM, level));
         k_work_reschedule(&idle_work, K_SECONDS(CONFIG_NEXUS_TOUCHPAD_OFF_AFTER_S -
                                                 CONFIG_NEXUS_TOUCHPAD_DIM_AFTER_S));
         break;
@@ -355,9 +656,154 @@ void ui_activity(void) {
             display_blanking_off(disp);
         }
         bl_state = BL_FULL;
-        backlight(CONFIG_NEXUS_TOUCHPAD_BL_FULL);
+        backlight(level);
     }
     k_work_reschedule(&idle_work, K_SECONDS(CONFIG_NEXUS_TOUCHPAD_DIM_AFTER_S));
+}
+
+/* Brightness, kept across restarts (deep sleep is one). */
+#if IS_ENABLED(CONFIG_SETTINGS)
+static int ui_settings_set(const char *name, size_t len, settings_read_cb read_cb, void *cb_arg) {
+    uint8_t v;
+
+    if (settings_name_steq(name, "level", NULL) && len == sizeof(v) &&
+        read_cb(cb_arg, &v, sizeof(v)) == sizeof(v) && v >= LEVEL_MIN && v <= 100) {
+        level = v;
+        if (ready && bl_state == BL_FULL) {
+            backlight(level);
+        }
+    }
+    return 0;
+}
+
+SETTINGS_STATIC_HANDLER_DEFINE(nexus_ui, "nexus_ui", NULL, ui_settings_set, NULL, NULL);
+#endif
+
+/* --- hooks from the trackpad (system work queue) -------------------------- */
+
+void ui_mode(enum gesture_mode mode) {
+    shown_mode = mode;
+    if (ready && !panel) {
+        draw_pill(mode);
+    }
+}
+
+void ui_strip(bool active) {
+    if (ready && !panel) {
+        strip_marks(active);
+    }
+}
+
+bool ui_panel_shown(void) {
+    return panel;
+}
+
+void ui_panel_show(void) {
+    if (ready && !panel) {
+        panel = true;
+        draw_panel();
+    }
+}
+
+enum target { T_NONE, T_BT, T_BATTERY, T_SLIDER, T_OUTPUT, T_SCREEN };
+
+static bool inside(int x, int y, int rx, int ry, int rw, int rh) {
+    return x >= rx && x < rx + rw && y >= ry && y < ry + rh;
+}
+
+static enum target hit(int x, int y) {
+    return inside(x, y, CC_X1, CC_Y1, CC_COL, CC_H1)   ? T_BT
+           : inside(x, y, CC_X2, CC_Y1, CC_COL, CC_H1) ? T_BATTERY
+           : inside(x, y, CC_X1, CC_Y2, CC_COL, CC_H2) ? T_SLIDER
+           : inside(x, y, CC_X2, CC_Y2, CC_COL, CC_HS) ? T_OUTPUT
+           : inside(x, y, CC_X2, CC_Y3, CC_COL, CC_HS) ? T_SCREEN
+                                                       : T_NONE;
+}
+
+/* Brightness from a finger at y on the slider; redraws only the rows that
+ * changed. */
+static void slide(int y) {
+    int lv = CLAMP((CC_Y2 + CC_H2 - y) * 100 / CC_H2, LEVEL_MIN, 100);
+    int was = split_of(level), now = split_of(lv);
+
+    if (lv == level) {
+        return;
+    }
+    level = lv;
+    backlight(level);
+    if (was != now) {
+        slider_rows(MIN(was, now), MAX(was, now));
+    }
+}
+
+static void tap(enum target t) {
+    switch (t) {
+    case T_BT:
+#if IS_ENABLED(CONFIG_ZMK_BLE)
+        zmk_ble_prof_next(); /* redrawn by the profile event */
+#endif
+        break;
+    case T_OUTPUT:
+        zmk_endpoint_toggle_preferred_transport();
+        break;
+    case T_SCREEN:
+        panel_close();
+        bl_state = BL_DIM; /* straight to off; a touch wakes it */
+        k_work_reschedule(&idle_work, K_NO_WAIT);
+        break;
+    case T_NONE:
+        panel_close();
+        break;
+    default:
+        break;
+    }
+}
+
+void ui_panel_touch(enum ui_touch phase, int16_t x, int16_t y) {
+    static struct {
+        bool down;
+        uint8_t target;
+        int16_t x0, y0, x, y;
+    } f;
+
+    if (!ready || !panel) {
+        f.down = false;
+        return;
+    }
+    switch (phase) {
+    case UI_DOWN:
+        f.down = true;
+        f.target = hit(x, y);
+        f.x0 = f.x = x;
+        f.y0 = f.y = y;
+        break;
+    case UI_MOVE:
+        if (!f.down) {
+            break;
+        }
+        f.x = x;
+        f.y = y;
+        if (f.target == T_SLIDER) {
+            slide(y);
+        } else if (f.y0 - y >= SWIPE_PX) {
+            f.down = false;
+            panel_close();
+        }
+        break;
+    case UI_UP:
+        if (!f.down) {
+            break;
+        }
+        f.down = false;
+        if (f.target == T_SLIDER) {
+#if IS_ENABLED(CONFIG_SETTINGS)
+            settings_save_one("nexus_ui/level", &level, sizeof(level));
+#endif
+        } else if (abs(f.x - f.x0) < TAP_PX && abs(f.y - f.y0) < TAP_PX) {
+            tap(f.target);
+        }
+        break;
+    }
 }
 
 /* --- boot ----------------------------------------------------------------- */
@@ -368,28 +814,11 @@ static int ui_init(void) {
         return 0;
     }
 
-    /* Touch area with its dot grid. */
-    fill(0, 0, UI_W, UI_H, C_PAD);
-    for (int y = UI_BAR_H + 24; y < UI_H - 8; y += 32) {
-        for (int x = UI_STRIP_X + UI_STRIP_W + 24; x < UI_W - 8; x += 32) {
-            fill(x, y, 2, 2, C_GRID);
-        }
-    }
-
-    /* Status bar, with a cyan rule under it. */
-    fill(0, 0, UI_W, UI_BAR_H, C_PANEL);
-    fill(0, UI_BAR_H, UI_W, 1, C_ACCENT);
-    text(WORD_X, TEXT_Y, text_w("NEXUS"), "NEXUS", C_ACCENT, C_PANEL);
-
-    /* Strip. */
-    round_rect(STRIP_X, STRIP_TOP, STRIP_W, STRIP_BOTTOM - STRIP_TOP, STRIP_R, C_PANEL);
-    strip_marks(false);
-
+    draw_home();
     display_blanking_off(disp);
     bl_state = BL_FULL;
-    backlight(CONFIG_NEXUS_TOUCHPAD_BL_FULL);
+    backlight(level);
     ready = true;
-    k_work_submit(&status_work);
     k_work_reschedule(&idle_work, K_SECONDS(CONFIG_NEXUS_TOUCHPAD_DIM_AFTER_S));
     LOG_INF("ui drawn");
     return 0;

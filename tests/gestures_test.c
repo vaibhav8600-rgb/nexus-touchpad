@@ -444,9 +444,15 @@ int main(void) {
     frame(2, 100, 100, 160, 100, 150);
     CHECK("two fingers let go", sum.release == GESTURE_BTN_LEFT);
 
-    /* Zones: the strip is the left edge, 40 px, full height. */
-    CHECK("zone strip", ui_zone_at(0) == ZONE_STRIP && ui_zone_at(UI_STRIP_W - 1) == ZONE_STRIP);
-    CHECK("zone area", ui_zone_at(UI_STRIP_W) == ZONE_PAD && ui_zone_at(UI_W - 1) == ZONE_PAD);
+    /* Zones: the strip is the left edge, 40 px, full height; the control
+     * center pulls down from the top right corner. */
+    CHECK("zone strip", ui_zone_at(0, 0) == ZONE_STRIP &&
+                            ui_zone_at(UI_STRIP_W - 1, UI_H - 1) == ZONE_STRIP);
+    CHECK("zone area", ui_zone_at(UI_STRIP_W, 200) == ZONE_PAD &&
+                           ui_zone_at(UI_W - 1, UI_PULL_H) == ZONE_PAD &&
+                           ui_zone_at(UI_PULL_X - 1, 0) == ZONE_PAD);
+    CHECK("zone corner", ui_zone_at(UI_PULL_X, 0) == ZONE_PULL &&
+                             ui_zone_at(UI_W - 1, UI_PULL_H - 1) == ZONE_PULL);
 
     /* Scroll direction. Natural: fingers up (sy < 0) -> wheel down (< 0),
      * fingers down -> wheel up, fingers left (sx < 0) -> pan right (> 0). */

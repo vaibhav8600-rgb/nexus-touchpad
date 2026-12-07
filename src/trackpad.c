@@ -4,9 +4,11 @@
  * button events for ZMK's input listener.
  *
  * With the UI on, a lone finger keeps the zone it landed in (layout.h):
- * touch area -> gesture engine, strip -> scroll. Once a second finger
- * lands, every finger goes to the gesture engine, wherever it landed; the
- * engine decides between pointing (first finger), scrolling and pinching.
+ * touch area -> gesture engine, strip -> scroll, top right corner -> pulled
+ * down, opens the control center. Once a second finger lands, every finger
+ * goes to the gesture engine, wherever it landed; the engine decides
+ * between pointing (first finger), scrolling and pinching. While the
+ * control center is open, a finger that lands goes to it instead.
  *
  * Scroll goes out in the host's wheel units: with smooth scrolling (HID
  * resolution multiplier) a notch is up to 16 units, so the page glides
@@ -39,8 +41,9 @@ LOG_MODULE_REGISTER(trackpad, CONFIG_NEXUS_TRACKPAD_LOG_LEVEL);
 #define REG_TD_STATUS 0x02
 #define MAX_ID 16      /* touch ID is 4 bits */
 #define MAX_ERRORS 5   /* failed reads in a row before a down finger counts as lifted */
+#define NO_ID 0xFF
 
-static const char *const zone_name[] = {"area", "strip"};
+static const char *const zone_name[] = {"area", "strip", "corner", "control center"};
 
 struct tp_config {
     struct i2c_dt_spec bus;
@@ -64,6 +67,8 @@ struct tp_data {
     uint16_t present;      /* touch IDs down last frame */
     uint8_t zone[MAX_ID];  /* zone each finger landed in */
     int16_t last_y[MAX_ID]; /* each finger's y last frame, for strip scroll */
+    int16_t start_y[MAX_ID]; /* where it landed, for the corner pull */
+    uint8_t panel_id;      /* the finger working the control center, or NO_ID */
     /* This touch, for the strip rule and the log line when it ends. */
     uint8_t touch_max;     /* most fingers at once */
     uint8_t last_n;
@@ -74,9 +79,9 @@ struct tp_data {
     uint8_t errors;        /* failed reads in a row */
 };
 
-static enum ui_zone zone_at(int16_t x) {
+static enum ui_zone zone_at(int16_t x, int16_t y) {
 #ifdef CONFIG_NEXUS_TOUCHPAD_UI
-    return ui_zone_at(x);
+    return ui_panel_shown() ? ZONE_PANEL : ui_zone_at(x, y);
 #else
     return ZONE_PAD; /* no drawing, no zones: the whole glass is the area */
 #endif
@@ -253,16 +258,32 @@ static void tp_work(struct k_work *work) {
         const struct ft_point *p = &raw[i];
 
         present |= BIT(p->id);
+        enum ui_zone z;
+
         if (!(data->present & BIT(p->id))) {
-            data->zone[p->id] = zone_at(p->x);
-            data->last_y[p->id] = p->y;
+            data->zone[p->id] = zone_at(p->x, p->y);
+            data->last_y[p->id] = data->start_y[p->id] = p->y;
             LOG_INF("down: x=%d y=%d w%u a%u, %s", p->x, p->y, p->weight, p->area,
                     zone_name[data->zone[p->id]]);
+            if (data->zone[p->id] == ZONE_PANEL && data->panel_id == NO_ID) {
+                data->panel_id = p->id;
+                ui_panel_touch(UI_DOWN, p->x, p->y);
+            }
         }
-        /* The strip takes a finger only while it has been alone all touch:
-         * once a second finger lands, it's a two-finger gesture until
-         * every finger lifts, wherever they landed. */
-        if (data->zone[p->id] == ZONE_STRIP && data->touch_max == 1) {
+        z = data->zone[p->id];
+        /* The strip and the corner take a finger only while it has been
+         * alone all touch: once a second finger lands, it's a two-finger
+         * gesture until every finger lifts, wherever they landed. A finger
+         * on the control center never points. */
+        if (z == ZONE_PANEL) {
+            if (p->id == data->panel_id) {
+                ui_panel_touch(UI_MOVE, p->x, p->y);
+            }
+        } else if (z == ZONE_PULL && data->touch_max == 1) {
+            if (p->y - data->start_y[p->id] >= UI_PULL_OPEN) {
+                ui_panel_show();
+            }
+        } else if (z == ZONE_STRIP && data->touch_max == 1) {
             strip_dy += p->y - data->last_y[p->id];
         } else {
             area[n_area++] = (struct gesture_point){p->x, p->y, p->id};
@@ -272,6 +293,10 @@ static void tp_work(struct k_work *work) {
         data->last_y[p->id] = p->y;
     }
     data->present = present;
+    if (data->panel_id != NO_ID && !(present & BIT(data->panel_id))) {
+        ui_panel_touch(UI_UP, 0, 0);
+        data->panel_id = NO_ID;
+    }
 
     if (n) {
         ui_activity();
@@ -370,6 +395,7 @@ static int tp_init(const struct device *dev) {
 
     data->dev = dev;
     data->chip = -1;
+    data->panel_id = NO_ID;
     gestures_init(&data->g, &gcfg);
     k_work_init_delayable(&data->work, tp_work);
 

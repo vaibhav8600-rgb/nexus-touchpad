@@ -26,11 +26,11 @@ config NEXUS_TRACKPAD_ACCEL
 
 config NEXUS_TRACKPAD_SCROLL_PX
     int "Two-finger travel per wheel notch, touch px"
-    default 24
+    default 20
     help
-      A notch is 3 lines on Windows. 24 px (~3.7 mm of finger) per notch
-      moves the page about as far as a laptop touchpad does. Lower is
-      faster.
+      A notch is 3 lines on Windows. 20 px (~3 mm of finger) per notch
+      moves the page a little further than a laptop touchpad does. Lower
+      is faster.
 
 config NEXUS_TRACKPAD_WHEEL_UNITS
     int "Wheel units per notch without smooth scrolling"
@@ -65,7 +65,7 @@ config NEXUS_TRACKPAD_POLL_MS
     default 10
 
 config NEXUS_TOUCHPAD_UI
-    bool "Screen: status bar, touch area, scroll strip, backlight timeout, deep sleep"
+    bool "Screen: trackpad, control center, scroll strip, brightness, deep sleep"
     depends on DISPLAY
     select PWM
     select POWEROFF
@@ -73,11 +73,11 @@ config NEXUS_TOUCHPAD_UI
 if NEXUS_TOUCHPAD_UI
 
 config NEXUS_TOUCHPAD_BL_FULL
-    int "Backlight while in use, percent"
+    int "Brightness until set in the control center, percent"
     default 70
 
 config NEXUS_TOUCHPAD_BL_DIM
-    int "Backlight when dimmed, percent"
+    int "Backlight when dimmed, percent (at most the brightness)"
     default 10
 
 config NEXUS_TOUCHPAD_DIM_AFTER_S
