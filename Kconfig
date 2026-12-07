@@ -8,6 +8,12 @@ config NEXUS_TRACKPAD
 
 if NEXUS_TRACKPAD
 
+# CONFIG_NEXUS_TRACKPAD_LOG_LEVEL_*: DBG logs every touch report (the probe
+# build turns it on).
+module = NEXUS_TRACKPAD
+module-str = NEXUS trackpad
+source "subsys/logging/Kconfig.template.log_config"
+
 # The calibration knobs: tune these on the real glass.
 
 config NEXUS_TRACKPAD_SPEED

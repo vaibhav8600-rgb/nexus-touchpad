@@ -1,23 +1,24 @@
 /*
- * FT6336U touch frame parsing. Pure C so tests/gestures_test.c can feed it
- * bad frames.
+ * FT6336U touch frame parsing and finger tracking. Pure C so
+ * tests/gestures_test.c can feed it bad frames.
  *
- * A frame is the 11 bytes from TD_STATUS (0x02): the point count, then for
- * each of two points XH XL YH YL WEIGHT MISC (P2 has no WEIGHT/MISC read).
+ * A frame is the 13 bytes from TD_STATUS (0x02): the point count, then for
+ * each of two points XH XL YH YL WEIGHT MISC (P2's MISC is the 13th byte).
  * XH bits 7-6 are the event (0 down, 1 lift, 2 contact), YH bits 7-4 the
- * touch ID.
+ * touch ID, MISC bits 7-4 the touch area.
  */
 #pragma once
 
 #include <stdint.h>
 
-#define FT6336_FRAME_LEN 11
+#define FT6336_FRAME_LEN 13
 #define FT6336_EVENT_LIFT_UP 1
 #define FT6336_ID_INVALID 0x0F
 
 struct ft_point {
     int16_t x, y;
     uint8_t id;
+    uint8_t weight, area; /* how hard and how big: a merged pair reads larger */
 };
 
 /*
@@ -42,6 +43,8 @@ static inline uint8_t ft6336_parse(const uint8_t *buf, struct ft_point *pts) {
         pts[n].x = ((p[0] & 0x0F) << 8) | p[1];
         pts[n].y = ((p[2] & 0x0F) << 8) | p[3];
         pts[n].id = id;
+        pts[n].weight = p[4];
+        pts[n].area = p[5] >> 4;
         n++;
     }
     return n;
@@ -59,4 +62,59 @@ static inline int ft6336_same(uint8_t n, const struct ft_point *a, uint8_t m,
         }
     }
     return 1;
+}
+
+/*
+ * Finger tracking. With two fingers side by side the FT6336U can swap which
+ * ID belongs to which finger from one report to the next, so each finger
+ * would seem to leap onto the other. Instead every point gets the ID (0 or
+ * 1) of the nearest finger in the last frame: the one that moved least to
+ * get here, as fingers move a few px per report and never trade places.
+ */
+struct ft_track {
+    struct ft_point last[2];
+    uint8_t n;
+};
+
+static inline int32_t ft6336_dist2(const struct ft_point *a, const struct ft_point *b) {
+    int32_t dx = a->x - b->x, dy = a->y - b->y;
+
+    return dx * dx + dy * dy;
+}
+
+static inline void ft6336_track(struct ft_track *t, uint8_t n, struct ft_point *pts) {
+    if (n == 0) {
+        t->n = 0;
+        return;
+    }
+    if (t->n == 0) {
+        /* A new touch: number the fingers as they come. */
+        for (int i = 0; i < n; i++) {
+            pts[i].id = i;
+        }
+    } else if (n == 1) {
+        /* One finger left (or reported): the nearer of the last ones. */
+        int k = t->n == 2 && ft6336_dist2(&pts[0], &t->last[1]) <
+                                 ft6336_dist2(&pts[0], &t->last[0]);
+
+        pts[0].id = t->last[k].id;
+    } else if (t->n == 1) {
+        /* A second finger landed: the nearer point keeps the old ID. */
+        int k = ft6336_dist2(&pts[1], &t->last[0]) < ft6336_dist2(&pts[0], &t->last[0]);
+
+        pts[k].id = t->last[0].id;
+        pts[1 - k].id = t->last[0].id ^ 1;
+    } else {
+        /* Two and two: keep the pairing that moves the fingers least. */
+        int32_t same = ft6336_dist2(&pts[0], &t->last[0]) + ft6336_dist2(&pts[1], &t->last[1]);
+        int32_t swap = ft6336_dist2(&pts[0], &t->last[1]) + ft6336_dist2(&pts[1], &t->last[0]);
+        int s = swap < same;
+
+        pts[0].id = t->last[s].id;
+        pts[1].id = t->last[1 - s].id;
+    }
+    for (int i = 0; i < n; i++) {
+        t->last[i] = pts[i];
+    }
+    t->n = n;
 }

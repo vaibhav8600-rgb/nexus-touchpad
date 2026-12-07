@@ -59,8 +59,11 @@ the free fast pins P0.11 and P1.00.
    COM port in a serial terminal (PuTTY, Arduino Serial Monitor). Lines to
    expect:
    - `touch chip answering` (or `not answering`, with the error).
-   - `down: x=... y=..., area` each time a finger lands, naming the zone
-     it landed in (`area` or `strip`).
+   - `down: x=... y=... w.. a.., area` each time a finger lands, naming the
+     zone it landed in (`area` or `strip`), with the chip's weight and area.
+   - `n=2  0:(x,y) w.. a..  1:(x,y) w.. a..` for every report: what the
+     chip sees, finger by finger. Two fingers that come through as `n=1`
+     with a bigger `a` than one finger alone are being merged by the chip.
 
 Screen colours wrong: red and blue swapped means flip the BGR bit (0x08) in
 `madctl`; cyan/magenta/yellow means drop `color-invert`. Noise or black
@@ -132,6 +135,10 @@ Wheel-style scrolling instead of natural: set
   then a double one, and acceleration would make the pointer lurch.
 - **Garbage frames are dropped:** a point count over two, touch ID 15, or a
   lifted point never reaches the gestures.
+- **Fingers are tracked by position.** With two fingers side by side the
+  chip can swap their IDs from one report to the next, so each would seem
+  to leap onto the other and a scroll never starts. Each point instead gets
+  the ID of the nearest finger in the last report (`ft6336_track`).
 - **Leaps are ignored.** With two fingers close together the chip can
   report one point that jumps to the other finger, or halfway. A step over
   ~6 mm in one report, far beyond the step before it, is not a finger: the

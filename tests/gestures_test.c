@@ -394,6 +394,44 @@ int main(void) {
     CHECK("moved frame", !ft6336_same(n1, fp, n2, fq));
     CHECK("fewer fingers", !ft6336_same(1, fp, 2, fp));
 
-    puts("gestures, zones and frames: all passed");
+    /* Weight and area: P1 from bytes 5-6, P2 from bytes 11-12. */
+    uint8_t wa[FT6336_FRAME_LEN] = {2, 0x80, 0x10, 0x00, 0x20, 0x33, 0x50,
+                                    0x80, 0x40, 0x10, 0x50, 0x44, 0x70};
+
+    CHECK("weight and area", ft6336_parse(wa, fp) == 2 && fp[0].weight == 0x33 &&
+                                 fp[0].area == 5 && fp[1].weight == 0x44 && fp[1].area == 7);
+
+    /* Tracking: the chip swaps IDs between two fingers side by side; the
+     * tracker keeps each finger's ID by where it was. */
+    struct ft_track trk = {0};
+    struct ft_point a[2] = {{100, 200, 0, 0, 0}, {160, 200, 1, 0, 0}};
+
+    ft6336_track(&trk, 2, a);
+    CHECK("track start", a[0].id == 0 && a[1].id == 1);
+    struct ft_point b[2] = {{162, 200, 0, 0, 0}, {102, 200, 1, 0, 0}}; /* chip swapped */
+
+    ft6336_track(&trk, 2, b);
+    CHECK("track swap", b[0].id == 1 && b[1].id == 0);
+
+    /* One finger lifts: the one left keeps its ID. */
+    struct ft_point c[1] = {{163, 201, 0, 0, 0}};
+
+    ft6336_track(&trk, 1, c);
+    CHECK("track one left", c[0].id == 1);
+
+    /* A second finger lands: the nearer point keeps the old ID. */
+    struct ft_point d[2] = {{40, 300, 0, 0, 0}, {164, 202, 1, 0, 0}};
+
+    ft6336_track(&trk, 2, d);
+    CHECK("track lands", d[1].id == 1 && d[0].id == 0);
+
+    /* All lift, a new touch: numbered from 0 again. */
+    ft6336_track(&trk, 0, d);
+    struct ft_point e[1] = {{250, 250, 7, 0, 0}};
+
+    ft6336_track(&trk, 1, e);
+    CHECK("track new touch", e[0].id == 0);
+
+    puts("gestures, zones, frames and tracking: all passed");
     return 0;
 }

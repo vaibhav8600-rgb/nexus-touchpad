@@ -34,7 +34,7 @@
 #include "layout.h"
 #include "ui.h"
 
-LOG_MODULE_REGISTER(trackpad, LOG_LEVEL_INF);
+LOG_MODULE_REGISTER(trackpad, CONFIG_NEXUS_TRACKPAD_LOG_LEVEL);
 
 #define REG_TD_STATUS 0x02
 #define MAX_ID 16      /* touch ID is 4 bits */
@@ -68,6 +68,7 @@ struct tp_data {
     uint8_t touch_max;     /* most fingers at once */
     uint8_t last_n;
     uint16_t flips;        /* finger count changes */
+    struct ft_track trk;   /* stable finger IDs, by position */
     struct ft_point prev[2]; /* last frame used, to skip repeats */
     uint8_t prev_n;
     uint8_t errors;        /* failed reads in a row */
@@ -197,6 +198,9 @@ static void tp_work(struct k_work *work) {
         n = r;
     }
 
+    /* The chip's own IDs can swap between two fingers side by side. */
+    ft6336_track(&data->trk, n, raw);
+
     /* The poll and the interrupt can both read before the chip has a new
      * report. Feeding that repeat in would be a zero step followed by a
      * double one, and acceleration would make the pointer lurch. */
@@ -207,6 +211,15 @@ static void tp_work(struct k_work *work) {
     }
     memcpy(data->prev, raw, sizeof(raw));
     data->prev_n = n;
+
+    /* Probe build only (CONFIG_NEXUS_TRACKPAD_LOG_LEVEL_DBG): every report,
+     * with the chip's weight and area. Two fingers merged into one point
+     * read as one finger with a larger area. */
+    if (n) {
+        LOG_DBG("n=%u  %u:(%d,%d) w%u a%u  %u:(%d,%d) w%u a%u", n, raw[0].id, raw[0].x, raw[0].y,
+                raw[0].weight, raw[0].area, raw[1].id, raw[1].x, raw[1].y, raw[1].weight,
+                raw[1].area);
+    }
 
     if (n != data->last_n) {
         if (n && data->last_n) {
@@ -230,7 +243,8 @@ static void tp_work(struct k_work *work) {
         if (!(data->present & BIT(p->id))) {
             data->zone[p->id] = zone_at(p->x);
             data->last_y[p->id] = p->y;
-            LOG_INF("down: x=%d y=%d, %s", p->x, p->y, zone_name[data->zone[p->id]]);
+            LOG_INF("down: x=%d y=%d w%u a%u, %s", p->x, p->y, p->weight, p->area,
+                    zone_name[data->zone[p->id]]);
         }
         /* The strip takes a finger only while it has been alone all touch:
          * once a second finger lands, it's a two-finger gesture until

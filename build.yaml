@@ -5,9 +5,11 @@ include:
     shield: nexus_touchpad
     artifact-name: nexus_touchpad
 
-  # Same firmware with every touch logged over USB, for tuning and fault
-  # finding (open the nice!nano's COM port in a serial terminal).
+  # Same firmware with every touch report logged over USB (positions,
+  # finger IDs, weight and area), for tuning and fault finding: open the
+  # nice!nano's COM port in a serial terminal.
   - board: nice_nano@2.0.0//zmk
     shield: nexus_touchpad
     snippet: zmk-usb-logging
+    cmake-args: -DCONFIG_NEXUS_TRACKPAD_LOG_LEVEL_DBG=y
     artifact-name: nexus_touchpad_probe
