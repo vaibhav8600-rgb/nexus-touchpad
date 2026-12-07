@@ -20,7 +20,27 @@ config NEXUS_TRACKPAD_ACCEL
 
 config NEXUS_TRACKPAD_SCROLL_PX
     int "Two-finger travel per wheel notch, touch px"
-    default 12
+    default 24
+    help
+      A notch is 3 lines on Windows. 24 px (~3.7 mm of finger) per notch
+      moves the page about as far as a laptop touchpad does. Lower is
+      faster.
+
+config NEXUS_TRACKPAD_WHEEL_UNITS
+    int "Wheel units per notch without smooth scrolling"
+    default 1
+    range 1 16
+    help
+      Only used when ZMK_POINTING_SMOOTH_SCROLLING is off. With it on, the
+      driver uses the multiplier the host negotiated instead.
+
+config NEXUS_TRACKPAD_MOMENTUM
+    bool "Scroll keeps gliding after a flick, slowing down"
+    default y
+
+config NEXUS_TRACKPAD_ZOOM_PX
+    int "Pinch: change in the fingers' gap per zoom step, touch px"
+    default 24
 
 config NEXUS_TRACKPAD_NATURAL_SCROLL
     bool "Natural scrolling: content follows the fingers"
@@ -39,9 +59,10 @@ config NEXUS_TRACKPAD_POLL_MS
     default 10
 
 config NEXUS_TOUCHPAD_UI
-    bool "Screen: touch area, scroll strip, backlight timeout"
+    bool "Screen: status bar, touch area, scroll strip, backlight timeout, deep sleep"
     depends on DISPLAY
     select PWM
+    select POWEROFF
 
 if NEXUS_TOUCHPAD_UI
 
@@ -60,6 +81,14 @@ config NEXUS_TOUCHPAD_DIM_AFTER_S
 config NEXUS_TOUCHPAD_OFF_AFTER_S
     int "Backlight off after this long without a touch, seconds"
     default 45
+
+config NEXUS_TOUCHPAD_SLEEP_AFTER_S
+    int "Deep sleep after this long without a touch on battery, seconds (0 = never)"
+    default 600
+    help
+      On battery only: plugged into USB it stays awake. Deep sleep (nRF
+      System OFF) holds the display in reset and wakes on a touch, which
+      restarts the touchpad (about a second); that touch only wakes it.
 
 endif
 

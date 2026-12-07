@@ -1,5 +1,6 @@
 #include <behaviors.dtsi>
 #include <dt-bindings/zmk/keys.h>
+#include <zephyr/dt-bindings/input/input-event-codes.h>
 
 / {
     keymap {
@@ -9,4 +10,19 @@
             bindings = <&none>;
         };
     };
+
+    input_processors {
+        /* A pinch holds INPUT_BTN_5 (src/trackpad.c): it becomes Ctrl, so the
+         * wheel notches the pinch sends are Ctrl + wheel, which is zoom. */
+        pinch_ctrl: pinch_ctrl {
+            compatible = "zmk,input-processor-behaviors";
+            #input-processor-cells = <0>;
+            codes = <INPUT_BTN_5>;
+            bindings = <&kp LCTRL>;
+        };
+    };
+};
+
+&trackpad_listener {
+    input-processors = <&pinch_ctrl>;
 };

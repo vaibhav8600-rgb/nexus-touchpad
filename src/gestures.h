@@ -9,9 +9,14 @@
  * The pointer belongs to the first finger of a touch, followed by its touch
  * ID, until that finger lifts; then the finger still down takes over where
  * it is, without a jump. A second finger that rests while the first moves
- * changes nothing. Two fingers that move together scroll, and keep
- * scrolling until every finger lifts (the FT6336U often loses one of two
- * close fingers for a few frames).
+ * changes nothing.
+ *
+ * Two fingers moving the same way scroll; moving apart or together, they
+ * pinch (zoom). Either lasts until every finger lifts (the FT6336U often
+ * loses one of two close fingers for a few frames). A scroll that starts
+ * mostly vertical or mostly horizontal stays on that axis, and one that
+ * ends while still moving glides on and slows down (momentum), until it
+ * stops or a finger touches again.
  *
  * The FT6336U can also report one point that leaps to the other finger, or
  * halfway, when two are close. A leap no finger makes in one report
@@ -23,9 +28,9 @@
  * double-click (a window title bar maximises instead of moving).
  *
  * Pointer movement is held back for the first GESTURE_SETTLE_MS of a touch,
- * and while a second finger has not yet shown whether it is resting or
- * scrolling: thrown away if it turns into a scroll, sent if not. So
- * starting a scroll never nudges the pointer.
+ * and while a second finger has not yet shown whether it is resting,
+ * scrolling or pinching: thrown away if it turns into a scroll or pinch,
+ * sent if not. So starting a two-finger gesture never nudges the pointer.
  */
 #pragma once
 
@@ -35,6 +40,7 @@
 #define GESTURE_BTN_LEFT 0x1
 #define GESTURE_BTN_RIGHT 0x2
 #define GESTURE_BTN_MIDDLE 0x4
+#define GESTURE_BTN_ZOOM 0x8   /* held for a pinch; the listener turns it into Ctrl */
 
 #define GESTURE_SLOP_PX 8      /* a tap may wander this far */
 #define GESTURE_TAP_MS 250
@@ -46,8 +52,16 @@
 #define GESTURE_SETTLE_MS 60   /* second finger of a scroll lands within this */
 #define GESTURE_REST_PX 24     /* one finger of a pair moved this far, the other
                                 * hasn't: it's resting, the first finger points */
+#define GESTURE_PINCH_PX 16    /* the fingers' gap changed this much: a pinch */
 #define GESTURE_JUMP_PX 40     /* ~6 mm in one report: no real finger, a chip glitch */
 #define GESTURE_LOST_FRAMES 3  /* first finger unreported this long: it lifted */
+
+/* Momentum. Velocities are px/ms x 256. */
+#define GESTURE_GLIDE_STEP_MS 10
+#define GESTURE_GLIDE_KEEP 235     /* velocity kept per step, /256: ~0.92 */
+#define GESTURE_GLIDE_MIN_V 64     /* 0.25 px/ms (~40 mm/s) at lift to glide at all */
+#define GESTURE_GLIDE_STOP_V 8     /* below 0.03 px/ms the glide ends */
+#define GESTURE_GLIDE_FRESH_MS 50  /* fingers still for longer before lifting: no glide */
 
 struct gesture_point {
     int16_t x, y;
@@ -57,39 +71,53 @@ struct gesture_point {
 struct gesture_cfg {
     bool tap_to_click;
     bool long_press_right;
+    bool momentum;
 };
 
 /*
  * One frame's output. Buttons are GESTURE_BTN_* masks. Send in this order:
  * release, press, movement, then click (press and release). wake_ms: with
  * no finger down, call gestures_update again after this long (a held tap
- * is waiting to let go); 0 = not needed.
+ * waiting to let go, or a scroll still gliding); 0 = not needed.
  */
 struct gesture_out {
     int16_t dx, dy; /* pointer, touch px */
-    int16_t sx, sy; /* two-finger scroll, touch px */
+    int16_t sx, sy; /* scroll, touch px */
+    int16_t zoom;   /* pinch: change in the fingers' gap, px (+ = apart = zoom in) */
     uint8_t press, release, click;
     uint16_t wake_ms;
 };
 
 enum gesture_pair { PAIR_NONE, PAIR_UNDECIDED, PAIR_REST };
+enum gesture_axis { AXIS_FREE, AXIS_X, AXIS_Y };
+
+/* What the touch is doing now, for the screen. */
+enum gesture_mode { MODE_IDLE, MODE_POINT, MODE_DRAG, MODE_SCROLL, MODE_ZOOM };
 
 struct gestures {
     struct gesture_cfg cfg;
     bool touching, moved, drag_armed, dragging;
     bool tap_held;  /* left is down from a tap, waiting for a second touch */
     bool scrolling; /* this touch is a two-finger scroll, until every finger lifts */
+    bool pinching;  /* this touch is a pinch, until every finger lifts */
+    bool gliding;   /* a scroll is coasting after the fingers lifted */
     uint8_t pair;   /* enum gesture_pair: what the second finger is doing */
+    uint8_t axis;   /* enum gesture_axis: the scroll's locked axis */
     uint8_t fingers; /* most fingers down at once this touch */
     uint8_t primary; /* touch ID of the finger that moves the pointer */
     uint8_t missing; /* frames the primary has gone unreported */
-    uint8_t prev_n;  /* fingers last frame, while scrolling */
+    uint8_t prev_n;  /* fingers last frame, while scrolling or pinching */
     uint16_t last_step; /* the pointer finger's last step, px, for the jump guard */
     uint32_t start_t, tap_deadline;
     struct gesture_point start, ref, last_tap;
     struct gesture_point p_from, o_from; /* where each finger of a pair started */
     struct gesture_point sref;           /* scroll reference */
+    int16_t gap;                         /* pinch: the fingers' gap last frame */
     int16_t pend_dx, pend_dy; /* pointer movement held back */
+    int32_t vx, vy;           /* scroll velocity, px/ms x 256 */
+    uint32_t scroll_t;        /* last scroll frame */
+    uint32_t glide_t;
+    int32_t glide_rx, glide_ry; /* glide distance not yet whole px, x 256 */
 };
 
 /*
@@ -111,3 +139,5 @@ void gestures_init(struct gestures *g, const struct gesture_cfg *cfg);
 /* n fingers (0-2) at pts, time t in ms. out is overwritten. */
 void gestures_update(struct gestures *g, uint8_t n, const struct gesture_point *pts, uint32_t t,
                      struct gesture_out *out);
+
+enum gesture_mode gestures_mode(const struct gestures *g);

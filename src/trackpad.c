@@ -6,7 +6,13 @@
  * With the UI on, a lone finger keeps the zone it landed in (layout.h):
  * touch area -> gesture engine, strip -> scroll. Once a second finger
  * lands, every finger goes to the gesture engine, wherever it landed; the
- * engine decides between pointing (first finger) and scrolling.
+ * engine decides between pointing (first finger), scrolling and pinching.
+ *
+ * Scroll goes out in the host's wheel units: with smooth scrolling (HID
+ * resolution multiplier) a notch is up to 16 units, so the page glides
+ * instead of jumping a notch at a time. A pinch holds INPUT_BTN_5, which the
+ * listener's input processor turns into Ctrl, and sends whole wheel notches:
+ * Ctrl + wheel is zoom in browsers, editors and image viewers.
  */
 #define DT_DRV_COMPAT focaltech_ft6336_trackpad
 
@@ -18,6 +24,10 @@
 #include <zephyr/input/input.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
+
+#if IS_ENABLED(CONFIG_ZMK_POINTING_SMOOTH_SCROLLING)
+#include <zmk/pointing/resolution_multipliers.h>
+#endif
 
 #include "ft6336_frame.h"
 #include "gestures.h"
@@ -46,7 +56,10 @@ struct tp_data {
     struct k_work_delayable work;
     struct gestures g;
     int32_t rem_x, rem_y;   /* pointer remainders, 1/100 count */
-    int32_t acc_sx, acc_sy; /* scroll travel not yet a wheel tick, px */
+    int32_t acc_sx, acc_sy; /* scroll travel not yet a wheel unit, px x units */
+    int32_t acc_zoom;       /* pinch travel not yet a notch, px */
+    uint8_t mode;           /* enum gesture_mode last shown */
+    bool strip_on;          /* a finger is scrolling on the strip */
     int8_t chip; /* -1 not read yet, 0 not answering, 1 answering: logged on change */
     uint16_t present;      /* touch IDs down last frame */
     uint8_t zone[MAX_ID];  /* zone each finger landed in */
@@ -77,19 +90,41 @@ static int16_t pointer(int16_t d, int32_t *rem) {
     return out;
 }
 
-static int16_t wheel(int16_t d, int32_t *acc) {
-    int32_t ticks;
+/*
+ * Wheel units per notch the host expects: with smooth scrolling, what it
+ * negotiated through the resolution multiplier (1-16); without, the Kconfig
+ * value (1 = classic notches; a split peripheral can't see the host's).
+ */
+static int units_per_notch(bool horizontal) {
+#if IS_ENABLED(CONFIG_ZMK_POINTING_SMOOTH_SCROLLING)
+    struct zmk_pointing_resolution_multipliers m =
+        zmk_pointing_resolution_multipliers_get_current_profile();
 
-    *acc += d;
-    ticks = *acc / CONFIG_NEXUS_TRACKPAD_SCROLL_PX;
-    *acc -= ticks * CONFIG_NEXUS_TRACKPAD_SCROLL_PX;
-    return ticks;
+    return (horizontal ? m.hor_wheel : m.wheel) + 1;
+#else
+    ARG_UNUSED(horizontal);
+    return CONFIG_NEXUS_TRACKPAD_WHEEL_UNITS;
+#endif
 }
 
+/* d px of scroll -> wheel units, a notch per SCROLL_PX, keeping the rest. */
+static int16_t wheel(int16_t d, int units, int32_t *acc) {
+    int32_t out;
+
+    *acc += d * units;
+    out = *acc / CONFIG_NEXUS_TRACKPAD_SCROLL_PX;
+    *acc -= out * CONFIG_NEXUS_TRACKPAD_SCROLL_PX;
+    return out;
+}
+
+/* GESTURE_BTN_* bit -> input code. Zoom is a spare button the listener's
+ * input processor maps to Ctrl. */
+static const uint16_t button_code[] = {INPUT_BTN_0, INPUT_BTN_1, INPUT_BTN_2, INPUT_BTN_5};
+
 static void buttons(const struct device *dev, uint8_t mask, int value) {
-    for (int b = 0; b < 3; b++) {
+    for (int b = 0; b < ARRAY_SIZE(button_code); b++) {
         if (mask & BIT(b)) {
-            input_report_key(dev, INPUT_BTN_0 + b, value, true, K_FOREVER);
+            input_report_key(dev, button_code[b], value, true, K_FOREVER);
         }
     }
 }
@@ -230,15 +265,22 @@ static void tp_work(struct k_work *work) {
         input_report_rel(dev, INPUT_REL_Y, my, true, K_FOREVER);
     }
 
-    /* Two-finger scroll and the strip, same direction rule (as the phone
-     * app): see gesture_scroll_dir. */
+    /* Two-finger scroll, its glide, and the strip: same direction rule (as
+     * the phone app), see gesture_scroll_dir. */
     int16_t pan, whl;
 
     gesture_scroll_dir(out.sx, out.sy + strip_dy,
                        IS_ENABLED(CONFIG_NEXUS_TRACKPAD_NATURAL_SCROLL), &pan, &whl);
 
-    int16_t wy = wheel(whl, &data->acc_sy);
-    int16_t wx = wheel(pan, &data->acc_sx);
+    int16_t wy = wheel(whl, units_per_notch(false), &data->acc_sy);
+    int16_t wx = wheel(pan, units_per_notch(true), &data->acc_sx);
+
+    /* Pinch: whole notches only, so every host zooms one step per notch. */
+    data->acc_zoom += out.zoom;
+    int16_t notches = data->acc_zoom / CONFIG_NEXUS_TRACKPAD_ZOOM_PX;
+
+    data->acc_zoom -= notches * CONFIG_NEXUS_TRACKPAD_ZOOM_PX;
+    wy += notches * units_per_notch(false);
 
     if (wy) {
         input_report_rel(dev, INPUT_REL_WHEEL, wy, true, K_FOREVER);
@@ -250,15 +292,31 @@ static void tp_work(struct k_work *work) {
     buttons(dev, out.click, 1);
     buttons(dev, out.click, 0);
 
+    /* The screen shows the mode and the strip while they're in use. */
+    enum gesture_mode mode = gestures_mode(&data->g);
+    bool strip_on = strip_dy != 0 || (data->strip_on && n == 1 && data->touch_max == 1);
+
+    if (mode != data->mode) {
+        data->mode = mode;
+        ui_mode(mode);
+    }
+    if (strip_on != data->strip_on) {
+        data->strip_on = strip_on;
+        ui_strip(strip_on);
+    }
+
     if (n) {
         k_work_reschedule(dwork, K_MSEC(CONFIG_NEXUS_TRACKPAD_POLL_MS));
-    } else {
-        data->rem_x = data->rem_y = data->acc_sx = data->acc_sy = 0;
-        if (out.wake_ms) {
-            /* A tap's click is held: come back to let go of it. A new
-             * touch's interrupt reschedules sooner. */
-            k_work_reschedule(dwork, K_MSEC(out.wake_ms));
-        }
+        return;
+    }
+    data->rem_x = data->rem_y = 0;
+    if (mode == MODE_IDLE) {
+        data->acc_sx = data->acc_sy = data->acc_zoom = 0;
+    }
+    if (out.wake_ms) {
+        /* A tap's click is held, or a scroll is gliding: come back. A new
+         * touch's interrupt reschedules sooner. */
+        k_work_reschedule(dwork, K_MSEC(out.wake_ms));
     }
 }
 
@@ -274,6 +332,7 @@ static int tp_init(const struct device *dev) {
     const struct gesture_cfg gcfg = {
         .tap_to_click = IS_ENABLED(CONFIG_NEXUS_TRACKPAD_TAP_TO_CLICK),
         .long_press_right = IS_ENABLED(CONFIG_NEXUS_TRACKPAD_LONG_PRESS_RIGHT),
+        .momentum = IS_ENABLED(CONFIG_NEXUS_TRACKPAD_MOMENTUM),
     };
     int err;
 

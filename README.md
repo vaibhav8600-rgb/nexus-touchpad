@@ -12,11 +12,15 @@ the NEXUS dongle as a third peripheral once touch feels right.
 | Phase | What | State |
 | --- | --- | --- |
 | 1 | Bench probe: touch logged over USB, display colour bars | done |
-| 2 | Own driver: 1 finger moves, 2 fingers scroll, tap clicks, hold right-clicks, tap-drag | pointer confirmed |
-| 3 | Pinch → Ctrl + wheel | |
-| 4 | Screen UI: scroll strip, backlight dims and sleeps | **this build** |
-| 5 | BLE, battery, idle current | |
-| 6 | NEXUS third peripheral (`zmk,input-split`) | |
+| 2 | Own driver: pointer, taps, drag, two-finger scroll | done on the glass |
+| 2b | Natural scroll: smooth (1/16 notch), axis lock, momentum | **this build** |
+| 3 | Pinch → Ctrl + wheel (zoom) | **this build** |
+| 4 | Screen UI: status bar, strip, backlight dims and sleeps | **this build** |
+| 5 | Bluetooth, battery level, deep sleep on battery | **this build** |
+| 6 | NEXUS third peripheral (`zmk,input-split`) | not started, on purpose |
+
+Phase 6 is held back for now. The pinch already sends a spare button that a
+processor turns into Ctrl, which is how it has to work through a split.
 
 ## Wiring
 
@@ -76,7 +80,23 @@ check SDA (`020`) and SCL (`017`) aren't swapped. Chip answering but no
 | Hold still ≥ 0.55 s, lift | Right click |
 | Tap, then within 0.25 s touch again nearby and drag | Drag: one press, held until you lift |
 | Drag two fingers | Scroll: content follows the fingers (natural, like the phone app) |
+| Flick two fingers | Scroll keeps gliding and slows down; a touch stops it |
+| Spread / pinch two fingers | Zoom in / out (Ctrl + wheel) |
 | Tap two fingers | Right click |
+
+**Scroll** goes out in the host's smooth-scroll units (16 per notch on
+Windows and Linux), so the page moves with the fingers instead of jumping a
+notch at a time. A scroll that starts mostly vertical stays vertical, and
+mostly horizontal stays horizontal; a diagonal start scrolls both ways. One
+notch (3 lines on Windows) per 24 px (~3.7 mm) of finger, about a laptop's
+speed: `CONFIG_NEXUS_TRACKPAD_SCROLL_PX`, lower is faster. On macOS, which
+doesn't set the smooth-scroll multiplier, turn
+`CONFIG_ZMK_POINTING_SMOOTH_SCROLLING` off or scrolling is 16x too fast.
+
+**Zoom** holds Ctrl (a processor in the keymap turns the pinch's spare
+button into `&kp LCTRL`) and sends one wheel notch per 24 px change in the
+gap between the fingers (`CONFIG_NEXUS_TRACKPAD_ZOOM_PX`): browsers,
+editors and image viewers zoom one step per notch.
 
 **The first finger owns the pointer.** It is followed by its touch ID until
 it lifts; a second finger placed beside it and left resting changes
@@ -123,34 +143,59 @@ Wheel-style scrolling instead of natural: set
 ## Screen
 
 ```
++--------------------------------+
+| NEXUS     SCROLL    BT1 [##] 87%|  status bar
 +---+----------------------------+
-| ^ |                            |
+| ^ |  .   .   .   .   .   .   . |
 |   |                            |
-| s |        touch area          |
-| t |        (pointer)           |
-| r |                            |
+| s |  .   .  touch area   .   . |
+| t |         (pointer)          |
+| r |  .   .   .   .   .   .   . |
 |   |                            |
-| v |                            |
+| v |  .   .   .   .   .   .   . |
 +---+----------------------------+
              cable
 ```
 
-Held with the cable at the bottom. Drawn once at boot in the NEXUS colours.
+Held with the cable at the bottom. Drawn once at boot in the NEXUS colours
+(indigo, cyan, magenta, mint); after that only the parts that change are
+redrawn, so touch never waits on the screen.
 
-- **Touch area**: all the gestures above.
-- **Strip** (left edge, full height, 40 px ~ 6 mm): one finger dragged up
-  or down scrolls, in the same direction as two-finger scroll. Width and
-  side are `UI_STRIP_W` / `UI_STRIP_X` in `src/layout.h`.
+- **Status bar**: the NEXUS wordmark; what the touch is doing (`SCROLL`,
+  `ZOOM`, `DRAG`, in magenta, blank while pointing); the connection, `USB`
+  or `BT1`-`BT5`, mint when connected and grey when not; the battery, an
+  icon (mint, amber under 50%, red under 20%) and its percentage.
+- **Touch area**: all the gestures above, on a faint dot grid.
+- **Strip** (left edge, rounded, 40 px ~ 6 mm): one finger dragged up or
+  down scrolls, in the same direction as two-finger scroll; its arrows and
+  grip turn white while you use it. Width and side are `UI_STRIP_W` /
+  `UI_STRIP_X` in `src/layout.h`.
+
+Text is a built-in 5x7 font drawn at double size (`src/font5x7.h`): no
+graphics library, so the whole UI costs a few KB.
 
 A lone finger belongs to the zone it lands in, so sliding off the strip into
 the area keeps scrolling. Two fingers are always a two-finger gesture, even
 if one landed on the strip. The zones and the drawing share one layout,
 `src/layout.h`.
 
-Backlight: 70% while in use, dims to 10% after 15 s without a touch, off
-after 45 s, and the panel switches off with it (it keeps the picture). Any
-touch brings both back. All four numbers are Kconfig settings
-(`CONFIG_NEXUS_TOUCHPAD_BL_*`, `_DIM_AFTER_S`, `_OFF_AFTER_S`).
+## Power
+
+- **Backlight**: 70% while in use, dims to 10% after 15 s without a touch,
+  off after 45 s, and the panel switches off with it (it keeps the picture).
+  Any touch brings both back.
+- **Deep sleep**, on battery only: after 10 minutes without a touch the
+  nRF52840 powers off (System OFF), the display is held in reset (its own
+  sleep state), and the touch chip keeps scanning slowly. A touch wakes it:
+  the touchpad restarts (about a second, then Bluetooth reconnects) and that
+  touch only wakes it. Plugged into USB it never deep-sleeps.
+- **Battery**: shown in the status bar and reported to the host over
+  Bluetooth, like any ZMK keyboard.
+- **Bluetooth**: works like any ZMK device: pair it as "NEXUS Touchpad",
+  `BT1`-`BT5` profiles, USB preferred when plugged in.
+
+Every number is a Kconfig setting: `CONFIG_NEXUS_TOUCHPAD_BL_FULL`,
+`_BL_DIM`, `_DIM_AFTER_S`, `_OFF_AFTER_S`, `_SLEEP_AFTER_S` (0 = never).
 
 ## Firmware layout
 
@@ -161,7 +206,9 @@ config/boards/shields/nexus_touchpad shield: pins, touch and display nodes
 src/trackpad.c                       FT6336U -> mouse events for ZMK
 src/gestures.c                       gesture rules (tests/gestures_test.c)
 src/ft6336_frame.h                   touch frame parsing (tested too)
-src/ui.c, src/layout.h               screen, zones, backlight timeout
+src/ui.c, src/layout.h               screen, zones, backlight, deep sleep
+src/font5x7.h                        the status bar's font
+config/.../nexus_touchpad.keymap     pinch -> Ctrl input processor
 dts/bindings, Kconfig, zephyr/       this repo as a Zephyr module
 ```
 

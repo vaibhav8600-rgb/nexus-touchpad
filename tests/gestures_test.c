@@ -7,7 +7,7 @@
 #include "layout.h"
 
 struct totals {
-    int dx, dy, sx, sy;
+    int dx, dy, sx, sy, zoom;
     uint8_t press, release, click;
     uint16_t wake; /* last frame's wake_ms */
 };
@@ -15,11 +15,17 @@ struct totals {
 static struct gestures g;
 static struct totals sum;
 
-static void reset(bool tap, bool long_press) {
-    struct gesture_cfg cfg = {.tap_to_click = tap, .long_press_right = long_press};
+static void setup(bool tap, bool long_press, bool momentum) {
+    struct gesture_cfg cfg = {
+        .tap_to_click = tap, .long_press_right = long_press, .momentum = momentum};
 
     gestures_init(&g, &cfg);
     memset(&sum, 0, sizeof(sum));
+}
+
+/* Momentum off: the scroll totals below then only count finger movement. */
+static void reset(bool tap, bool long_press) {
+    setup(tap, long_press, false);
 }
 
 static void apply(uint8_t n, const struct gesture_point *pts, uint32_t t) {
@@ -30,6 +36,7 @@ static void apply(uint8_t n, const struct gesture_point *pts, uint32_t t) {
     sum.dy += out.dy;
     sum.sx += out.sx;
     sum.sy += out.sy;
+    sum.zoom += out.zoom;
     sum.press |= out.press;
     sum.release |= out.release;
     sum.click |= out.click;
@@ -153,16 +160,97 @@ int main(void) {
     frame(0, 0, 0, 0, 0, 60);
     CHECK("finger lands", sum.sx == 0 && sum.dx == 0 && sum.click == GESTURE_BTN_RIGHT);
 
-    /* Finger left behind after a scroll keeps scrolling, never moves the pointer. */
+    /* Finger left behind after a scroll keeps scrolling, never moves the
+     * pointer. Scroll starts at frame 2 (frames 3, 4: -10); the leftover
+     * finger re-anchors, then moves up 4 x 10. */
     reset(true, true);
     for (int i = 0; i <= 4; i++) {
         frame(2, 100, 300 - 5 * i, 160, 300 - 5 * i, i * 10);
     }
     for (int i = 0; i <= 4; i++) {
-        frame(1, 100 + 10 * i, 280, 0, 0, 50 + i * 10);
+        frame(1, 100, 280 - 10 * i, 0, 0, 50 + i * 10);
     }
     frame(0, 0, 0, 0, 0, 120);
-    CHECK("leftover finger", sum.dx == 0 && sum.dy == 0 && sum.sx == 40);
+    CHECK("leftover finger", sum.dx == 0 && sum.dy == 0 && sum.sy == -50);
+
+    /* Axis lock: a mostly vertical scroll with a little sideways drift
+     * scrolls straight. Starts at frame 2; frames 3-8 scroll 6 x -6. */
+    reset(true, true);
+    for (int i = 0; i <= 8; i++) {
+        frame(2, 100 + i, 300 - 6 * i, 160 + i, 300 - 6 * i, i * 10);
+    }
+    frame(0, 0, 0, 0, 0, 100);
+    CHECK("axis lock", sum.sx == 0 && sum.sy == -36 && sum.dx == 0);
+
+    /* A diagonal start isn't locked: both axes scroll. */
+    reset(true, true);
+    for (int i = 0; i <= 8; i++) {
+        frame(2, 100 + 5 * i, 300 - 5 * i, 160 + 5 * i, 300 - 5 * i, i * 10);
+    }
+    frame(0, 0, 0, 0, 0, 100);
+    CHECK("diagonal free", sum.sx == 30 && sum.sy == -30);
+
+    /* Momentum: a flick keeps scrolling the same way after the fingers
+     * lift, slowing down until it stops. 10 px steps pass the slop at
+     * frame 1, so frames 2-6 scroll 5 x -10. */
+    setup(true, true, true);
+    for (int i = 0; i <= 6; i++) {
+        frame(2, 100, 300 - 10 * i, 160, 300 - 10 * i, i * 10);
+    }
+    frame(0, 0, 0, 0, 0, 70);
+    CHECK("glide starts", sum.sy == -50 && sum.wake == GESTURE_GLIDE_STEP_MS &&
+                              gestures_mode(&g) == MODE_SCROLL);
+    for (uint32_t t = 80; t <= 800; t += 10) {
+        frame(0, 0, 0, 0, 0, t);
+    }
+    CHECK("glide goes on, same way", sum.sy < -100 && sum.sx == 0 && sum.dx == 0);
+    CHECK("glide stops", sum.wake == 0 && gestures_mode(&g) == MODE_IDLE);
+
+    /* A finger on the glass catches the glide. */
+    setup(true, true, true);
+    for (int i = 0; i <= 6; i++) {
+        frame(2, 100, 300 - 10 * i, 160, 300 - 10 * i, i * 10);
+    }
+    frame(0, 0, 0, 0, 0, 70);
+    frame(0, 0, 0, 0, 0, 80);
+    frame(1, 150, 150, 0, 0, 85);
+    {
+        int caught = sum.sy;
+
+        frame(1, 150, 150, 0, 0, 95);
+        frame(0, 0, 0, 0, 0, 400);
+        frame(0, 0, 0, 0, 0, 500);
+        CHECK("glide caught", sum.sy == caught && gestures_mode(&g) == MODE_IDLE);
+    }
+
+    /* Fingers that stopped before lifting don't glide. */
+    setup(true, true, true);
+    for (int i = 0; i <= 6; i++) {
+        frame(2, 100, 300 - 10 * i, 160, 300 - 10 * i, i * 10);
+    }
+    frame(0, 0, 0, 0, 0, 200);
+    CHECK("no glide after a stop", sum.wake == 0 && gestures_mode(&g) == MODE_IDLE);
+
+    /* Pinch out: the fingers move apart 10 px each per frame. At frame 2
+     * both have moved 10 and the gap has grown 20: zoom starts (Ctrl held).
+     * Frames 3-6 widen it 4 x 20. Lifting lets go of Ctrl. */
+    reset(true, true);
+    for (int i = 0; i <= 6; i++) {
+        frame(2, 100 - 5 * i, 240, 220 + 5 * i, 240, i * 10);
+    }
+    CHECK("pinch zooms", sum.press == GESTURE_BTN_ZOOM && sum.zoom == 40 &&
+                             gestures_mode(&g) == MODE_ZOOM && sum.sx == 0 && sum.sy == 0 &&
+                             sum.dx == 0);
+    frame(0, 0, 0, 0, 0, 70);
+    CHECK("pinch lets go", sum.release == GESTURE_BTN_ZOOM && sum.click == 0);
+
+    /* Pinch in: negative zoom. */
+    reset(true, true);
+    for (int i = 0; i <= 6; i++) {
+        frame(2, 100 + 5 * i, 240, 220 - 5 * i, 240, i * 10);
+    }
+    frame(0, 0, 0, 0, 0, 70);
+    CHECK("pinch in", sum.zoom == -40 && sum.release == GESTURE_BTN_ZOOM);
 
     /* The reported case: one finger moving, a second finger placed beside it
      * and left resting. The pointer keeps following the first finger, all
