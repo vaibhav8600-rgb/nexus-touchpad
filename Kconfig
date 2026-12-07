@@ -16,9 +16,13 @@ source "subsys/logging/Kconfig.template.log_config"
 
 # The calibration knobs: tune these on the real glass.
 
+# Speed, scroll, natural scrolling and tap to click are only where the
+# Settings page starts: it changes them on the glass and keeps them.
+
 config NEXUS_TRACKPAD_SPEED
     int "Pointer counts per 100 px of finger travel, slow finger"
     default 200
+    range 50 400
 
 config NEXUS_TRACKPAD_ACCEL
     int "Extra percent per px of finger travel per 10 ms"
@@ -41,6 +45,7 @@ config NEXUS_TRACKPAD_REPORT_HZ
 config NEXUS_TRACKPAD_SCROLL_PX
     int "Two-finger travel per wheel notch, touch px"
     default 20
+    range 8 40
     help
       A notch is 3 lines on Windows. 20 px (~3 mm of finger) per notch
       moves the page a little further than a laptop touchpad does. Lower
@@ -100,6 +105,8 @@ config NEXUS_TOUCHPAD_BL_DIM
 config NEXUS_TOUCHPAD_DIM_AFTER_S
     int "Dim after this long without a touch, seconds"
     default 15
+    help
+      Where the Settings page starts; it offers 15, 30, 60 and 300.
 
 config NEXUS_TOUCHPAD_OFF_AFTER_S
     int "Backlight off after this long without a touch, seconds"

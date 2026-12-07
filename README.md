@@ -4,8 +4,10 @@ A magnetic clip-on trackpad for the Sofle. It's a Waveshare 3.5" capacitive touc
 LCD (ST7796S display, FT6336U two-finger touch) with its own nice!nano and
 battery, and it snaps onto the thumb side of either half.
 
-ZMK main, standalone for now: it connects straight to the computer. It joins
-the NEXUS dongle as a third peripheral once touch feels right.
+ZMK main, standalone for now: it connects straight to the computer, over
+Bluetooth or USB. Joining the NEXUS dongle as a third peripheral comes last.
+
+![The screens: trackpad, scrolling, left-handed with low battery, control center, settings](docs/screens/overview.png)
 
 ## Status
 
@@ -13,11 +15,12 @@ the NEXUS dongle as a third peripheral once touch feels right.
 | --- | --- | --- |
 | 1 | Bench probe: touch logged over USB, display colour bars | done |
 | 2 | Own driver: pointer, taps, drag, two-finger scroll | done on the glass |
-| 2b | Natural scroll: smooth (1/16 notch), axis lock, momentum | **this build** |
-| 3 | Pinch → Ctrl + wheel (zoom) | **this build** |
-| 4 | Screen UI: trackpad, control center, strip, brightness, sleep | **this build** |
-| 5 | Bluetooth, battery level, deep sleep on battery | **this build** |
-| 6 | NEXUS third peripheral (`zmk,input-split`) | not started, on purpose |
+| 2b | Natural scroll: smooth (1/16 notch), axis lock, momentum | done on the glass |
+| 3 | Pinch → Ctrl + wheel (zoom) | done on the glass |
+| 4 | Screen UI: trackpad, control center, settings, strip, brightness | done on the glass |
+| 4b | Middle click on the strip, left-handed strip, low-battery pill | done on the glass |
+| 5 | Bluetooth, battery level, screen and deep sleep | done on the glass |
+| 6 | NEXUS third peripheral (`zmk,input-split`) | last, on purpose |
 
 Phase 6 is held back for now. The pinch already sends a spare button that a
 processor turns into Ctrl, which is how it has to work through a split.
@@ -42,9 +45,10 @@ connector position. Board label `006` is P0.06 in ZMK, `115` is P1.15.
 Power: battery + → slide switch → B+, battery − → B−. Reset button between
 RST and GND. Leave RAW unused, and tape off the display's 3V3 wire (#2).
 SCLK, MOSI and MISO sit on pins Nordic marks "low frequency I/O only" (up to
-10 kHz, to keep noise off the radio). The display runs fine there; if
-Bluetooth range ever suffers while the screen redraws, move SCLK and MOSI to
-the free fast pins P0.11 and P1.00.
+10 kHz, to keep noise off the radio). The display runs at 32 MHz there
+anyway (spi3, SCK and MOSI on high drive), clean on the glass; if Bluetooth
+range ever suffers while the screen redraws, move SCLK and MOSI to the free
+fast pins P0.11 and P1.00, or drop `mipi-max-frequency` in the overlay.
 
 ## Bench test
 
@@ -55,12 +59,15 @@ the free fast pins P0.11 and P1.00.
 
    Flash one: double-tap reset, copy the `.uf2` to the drive.
 2. Drag a finger on the glass: the pointer moves on the computer.
-3. With the probe build, to see what the chip reports: open the nice!nano's
-   COM port in a serial terminal (PuTTY, Arduino Serial Monitor). Lines to
-   expect:
+3. With the probe build, to see what the chip reports: open the touchpad's
+   COM port (USB ID 1D50:615F) in a serial terminal (PuTTY, Arduino Serial
+   Monitor); close anything else holding it first. Lines to expect:
    - `touch chip answering` (or `not answering`, with the error).
-   - `down: x=... y=... w.. a.., area` each time a finger lands, naming the
-     zone it landed in (`area` or `strip`), with the chip's weight and area.
+   - `down: x=... y=... w.. a.., area, rate setting 120 Hz` each time a
+     finger lands, naming the zone it landed in (`area`, `strip`, `corner`
+     or `control center`).
+   - `home drawn in N ms` / `control center drawn in N ms` as the panel
+     closes and opens.
    - `n=2  0:(x,y) w.. a..  1:(x,y) w.. a..` for every report: what the
      chip sees, finger by finger. Two fingers that come through as `n=1`
      with a bigger `a` than one finger alone are being merged by the chip.
@@ -86,13 +93,15 @@ check SDA (`020`) and SCL (`017`) aren't swapped. Chip answering but no
 | Flick two fingers | Scroll keeps gliding and slows down; a touch stops it |
 | Spread / pinch two fingers | Zoom in / out (Ctrl + wheel) |
 | Tap two fingers | Right click |
+| Tap the scroll strip | Middle click (open a link in a new tab, close a tab) |
+| Pull down from the top right corner | Control center |
 
 **Scroll** goes out in the host's smooth-scroll units (16 per notch on
 Windows and Linux), so the page moves with the fingers instead of jumping a
 notch at a time. A scroll that starts mostly vertical stays vertical, and
 mostly horizontal stays horizontal; a diagonal start scrolls both ways. One
-notch (3 lines on Windows) per 20 px (~3 mm) of finger, a little quicker
-than a laptop: `CONFIG_NEXUS_TRACKPAD_SCROLL_PX`, lower is faster. On macOS, which
+notch (3 lines on Windows) per 20 px (~3 mm) of finger to start with, a
+little quicker than a laptop; Settings' Scroll speed changes it. On macOS, which
 doesn't set the smooth-scroll multiplier, turn
 `CONFIG_ZMK_POINTING_SMOOTH_SCROLLING` off or scrolling is 16x too fast.
 
@@ -120,13 +129,12 @@ finger.
 
 Same rules and timings as the NEXUS Remote phone app. The engine is
 `src/gestures.c`, plain C with a host test in `tests/` that CI runs.
-Speed, acceleration and scroll distance are Kconfig settings in `Kconfig`
-(`CONFIG_NEXUS_TRACKPAD_*`); set them in the shield's `.conf` to tune.
+Pointer speed, scroll speed, natural scrolling and tap to click are on the
+Settings page; acceleration, zoom distance and long press are Kconfig
+settings (`CONFIG_NEXUS_TRACKPAD_*`), set in the shield's `.conf`.
 Pointer going the wrong way: add (or remove) `inverted-x` / `inverted-y`
 on the trackpad node in the overlay, and turn the screen to match with
 `madctl`. Held with the cable at the bottom, neither flip is needed.
-Wheel-style scrolling instead of natural: set
-`CONFIG_NEXUS_TRACKPAD_NATURAL_SCROLL=n`.
 
 ### What the driver does about a noisy chip
 
@@ -192,22 +200,27 @@ Wheel-style scrolling instead of natural: set
              cable
 ```
 
-Held with the cable at the bottom. The trackpad wears the NEXUS Remote app's dark look (indigo night, magenta, cyan and mint glows, frosted glass, dithered); the control center uses Apple's dark palette and type sizes
-(the 3.5" panel has an original iPhone's pixel density), anti-aliased
-text and rounded corners. A screen is drawn whole only when it changes;
-after that only the parts that change are redrawn.
+Held with the cable at the bottom. The trackpad wears the NEXUS Remote
+app's dark look (indigo night, magenta, cyan and mint glows, frosted
+glass, dithered); the control center and settings use Apple's dark palette
+and type sizes (the 3.5" panel has an original iPhone's pixel density),
+anti-aliased text and rounded corners. A screen is drawn whole only when it
+changes; after that only the parts that change are redrawn.
+
+The pictures in `docs/screens/` come from `tools/render_screens.py`, a
+Python copy of `src/ui.c`'s drawing: re-run it after changing a screen.
 
 - **Nothing else on top**: the connection, battery and NEXUS live only in
   the control center. A short bar in the top right corner marks where to
-  pull it down from, and a black pill at the top says `Scroll`, `Zoom` or
-  `Drag` only while that's happening.
+  pull it down from, and a dark glass pill at the top says `Scroll`, `Zoom`
+  or `Drag` only while that's happening.
 - **Low battery**: at 10% or less on battery, the pill turns red and says
   `Battery 9%` whenever it isn't showing a gesture.
 - **Touch area**: all the gestures above, with the VAIBHAV TECH mark faint in
   the middle.
 - **Strip** (left edge, 40 px ~ 6 mm touch zone, drawn as a thin capsule):
   one finger dragged up or down scrolls, in the same direction as
-  two-finger scroll; its arrows and grip turn white while you use it.
+  two-finger scroll; its arrows and grip turn mint while you use it.
   A quick tap on it is a middle click (open a link in a new tab, close a
   tab). Settings' Left-handed switch puts it on the right edge. Width is
   `UI_STRIP_W` in `src/layout.h`.
@@ -215,8 +228,9 @@ after that only the parts that change are redrawn.
 ### Control center
 
 Pull one finger down from the top right corner (the short bar), as on an
-iPhone. NEXUS, the connection and the battery run along its top. Swipe up anywhere or tap an empty spot to
-close it; it also closes when the screen dims.
+iPhone. NEXUS, the connection and the battery run along its top. Swipe up
+anywhere or tap an empty spot to close it; it also closes when the screen
+dims.
 
 | Tile | Shows | Tap |
 |---|---|---|
@@ -254,14 +268,14 @@ The text is Aileron Regular (public domain), rendered at 13, 17 and 34 px
 into `src/font_aa.h` by `tools/gen_font.py` (needs Pillow); no graphics
 library.
 
-**Speed.** The screen is on SPI at 32 MHz (spi3, the nRF52840's fast SPI), so
-a full screen takes ~0.08 s to send; the drawing keeps it at that. The wallpaper is worked out exactly
-only on an 8 px grid at boot and blended between grid points after, and
-each band of rows is worked out while the one before is being sent; rows
-of bare wallpaper take one blend per pixel. The probe log prints how long
-each screen took (`home drawn in N ms`). All
-drawing runs on its own low-priority thread: a redraw (closing the control
-center, say) never delays a touch report.
+**Speed.** The screen is on SPI at 32 MHz (spi3, the nRF52840's fast SPI),
+so a full screen takes ~0.08 s to send, and the drawing keeps up: the
+wallpaper is worked out exactly only on an 8 px grid at boot and blended
+between grid points after, rows of bare wallpaper take one blend per pixel,
+each band of rows is worked out while the one before is being sent, and the
+module is built with -O2. The probe log prints how long each screen took
+(`home drawn in N ms`). All drawing runs on its own low-priority thread: a
+redraw (closing the control center, say) never delays a touch report.
 
 A lone finger belongs to the zone it lands in, so sliding off the strip into
 the area keeps scrolling. Two fingers are always a two-finger gesture, even
@@ -272,10 +286,10 @@ no finger points. The zones and the drawing share one layout,
 ## Power
 
 - **Backlight**: at the control center's brightness (70% until set) while
-  in use, dims to 10% (never above the brightness) after 15 s without a touch,
-  off after 45 s, and the panel switches off with it (it keeps the picture).
-  The panel's controller goes to sleep with it (SLPIN), not just display
-  off; the touch chip drops to its slow monitor scan when nothing touches.
+  in use; dims to 10% (never above the brightness) after the Settings
+  page's dim time (15 s until set), and goes off 30 s after that. The
+  panel's controller goes to sleep with it (SLPIN, keeping the picture),
+  and the touch chip drops to its slow monitor scan when nothing touches.
   Any touch brings both back; with the screen dark, that touch only wakes
   it (no click, no pointer movement), as on a phone.
 - **Deep sleep**, on battery only: after 10 minutes without a touch the
@@ -294,16 +308,20 @@ no finger points. The zones and the drawing share one layout,
 the touchpad reports to Windows over Bluetooth every few minutes, logs it
 to a CSV and prints the drain rate and the hours a full charge would last:
 
-```
-powershell -ExecutionPolicy Bypass -File toolsattery_log.ps1
+```powershell
+powershell -ExecutionPolicy Bypass -File .\tools\battery_log.ps1
 ```
 
-Run it with USB unplugged and use the touchpad as usual for a few hours
-(1% steps, read from the voltage). The backlight is by far the biggest
-draw while the screen is on, so brightness and the dim time matter most.
+That is from the repo folder; from anywhere else, give the script's full
+path. The CSV goes next
+to the script (`tools/battery.csv`, ignored by git). Run it with USB
+unplugged and use the touchpad as usual for a few hours (1% steps, read
+from the voltage). The backlight is by far the biggest draw while the
+screen is on, so brightness and the dim time matter most.
 
-Every number is a Kconfig setting: `CONFIG_NEXUS_TOUCHPAD_BL_FULL`,
-`_BL_DIM`, `_DIM_AFTER_S`, `_OFF_AFTER_S`, `_SLEEP_AFTER_S` (0 = never).
+Starting values are Kconfig settings: `CONFIG_NEXUS_TOUCHPAD_BL_FULL`,
+`_BL_DIM`, `_DIM_AFTER_S`, `_OFF_AFTER_S` (off comes OFF - DIM after
+dimming), `_SLEEP_AFTER_S` (0 = never).
 
 ## Firmware layout
 
@@ -315,7 +333,10 @@ src/trackpad.c                       FT6336U -> mouse events for ZMK
 src/gestures.c                       gesture rules (tests/gestures_test.c)
 src/ft6336_frame.h                   touch frame parsing (tested too)
 src/ui.c, src/layout.h               screen, zones, backlight, deep sleep
+src/prefs.h                          Settings page values the trackpad reads
 src/font_aa.h                        fonts, from tools/gen_font.py
+tools/render_screens.py              docs/screens/*.png, a copy of ui.c's drawing
+tools/battery_log.ps1                battery drain over Bluetooth, to a CSV
 config/.../nexus_touchpad.keymap     pinch -> Ctrl input processor
 dts/bindings, Kconfig, zephyr/       this repo as a Zephyr module
 ```
