@@ -33,6 +33,8 @@
 #include <zmk/pointing/resolution_multipliers.h>
 #endif
 #if IS_ENABLED(CONFIG_ZMK_BLE)
+#include <zephyr/bluetooth/conn.h>
+#include <zmk/ble.h>
 #include <zmk/endpoints.h>
 #endif
 
@@ -103,6 +105,7 @@ struct tp_data {
     uint32_t strip_t;      /* when it landed */
     int16_t rel[4];        /* x, y, wheel, pan not sent yet (Bluetooth busy) */
     uint32_t held_t;       /* since when */
+    uint32_t sent_t;       /* when movement last went */
     struct k_work_delayable send_work;
 };
 
@@ -163,10 +166,11 @@ static const uint16_t button_code[] = {INPUT_BTN_0, INPUT_BTN_1, INPUT_BTN_2, IN
 
 /*
  * Bluetooth sends a report per connection event (~15 ms with Windows) at
- * best; the chip makes one every ~13 ms. ZMK queues up to 20, so over
- * Bluetooth the pointer trailed the finger by up to ~0.3 s. While a report
- * is still waiting to go, movement and scroll add up here and go together in
- * the next one: at most one waits. USB keeps up, so nothing waits there.
+ * best; the chip makes one every ~13 ms. ZMK queues up to 20, and the
+ * Bluetooth stack holds a few more, so the pointer trailed the finger. Over
+ * Bluetooth movement and scroll add up here and go at most once per
+ * connection interval, and not while ZMK still has one waiting: nothing
+ * piles up anywhere. USB keeps up, so nothing waits there.
  */
 extern struct k_msgq zmk_hog_mouse_msgq; /* ZMK's Bluetooth mouse queue, hog.c */
 
@@ -174,13 +178,40 @@ extern struct k_msgq zmk_hog_mouse_msgq; /* ZMK's Bluetooth mouse queue, hog.c *
 
 static const uint16_t rel_code[] = {INPUT_REL_X, INPUT_REL_Y, INPUT_REL_WHEEL, INPUT_REL_HWHEEL};
 
-static bool ble_busy(void) {
+/* Connection interval in ms, rounded down; 0 if not on Bluetooth. */
+static uint32_t ble_interval_ms(void) {
 #if IS_ENABLED(CONFIG_ZMK_BLE)
-    return zmk_endpoint_get_selected().transport == ZMK_TRANSPORT_BLE &&
-           k_msgq_num_used_get(&zmk_hog_mouse_msgq) > 0;
+    static uint16_t logged;
+    struct bt_conn *conn;
+    struct bt_conn_info info;
+    uint32_t ms = 0;
+
+    if (zmk_endpoint_get_selected().transport != ZMK_TRANSPORT_BLE) {
+        return 0;
+    }
+    conn = zmk_ble_active_profile_conn();
+    if (!conn) {
+        return 0;
+    }
+    if (!bt_conn_get_info(conn, &info)) {
+        ms = info.le.interval * 5 / 4; /* 1.25 ms units */
+        if (info.le.interval != logged) {
+            logged = info.le.interval;
+            LOG_INF("Bluetooth interval %u.%02u ms", ms, info.le.interval * 125 % 100);
+        }
+    }
+    bt_conn_unref(conn);
+    return ms;
 #else
-    return false;
+    return 0;
 #endif
+}
+
+static bool ble_busy(struct tp_data *data, uint32_t now) {
+    uint32_t interval = ble_interval_ms();
+
+    return interval && (now - data->sent_t < interval ||
+                        k_msgq_num_used_get(&zmk_hog_mouse_msgq) > 0);
 }
 
 /* Send what's held, unless Bluetooth is still busy (then try again soon);
@@ -196,10 +227,13 @@ static void send_rel(struct tp_data *data, bool now) {
     if (last < 0) {
         return;
     }
-    if (!now && ble_busy() && k_uptime_get_32() - data->held_t < HOLD_MAX_MS) {
-        k_work_reschedule(&data->send_work, K_MSEC(2));
+    uint32_t t = k_uptime_get_32();
+
+    if (!now && ble_busy(data, t) && t - data->held_t < HOLD_MAX_MS) {
+        k_work_reschedule(&data->send_work, K_MSEC(1));
         return;
     }
+    data->sent_t = t;
     for (int i = 0; i <= last; i++) {
         if (data->rel[i]) {
             input_report_rel(data->dev, rel_code[i], data->rel[i], i == last, K_FOREVER);
