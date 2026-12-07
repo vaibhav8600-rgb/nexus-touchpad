@@ -444,18 +444,20 @@ int main(void) {
     frame(2, 100, 100, 160, 100, 150);
     CHECK("two fingers let go", sum.release == GESTURE_BTN_LEFT);
 
-    /* Zones: the strip is the left edge, 40 px, full height; the control
-     * center pulls down from the top right corner. */
-    CHECK("zone strip", ui_zone_at(0, 0, false) == ZONE_STRIP &&
+    /* Zones: the strip is the left edge, 40 px, below the corners; the
+     * control center pulls down from the top right corner, the shortcut pad
+     * from the top left. */
+    CHECK("zone strip", ui_zone_at(0, UI_PULL_H, false) == ZONE_STRIP &&
                             ui_zone_at(UI_STRIP_W - 1, UI_H - 1, false) == ZONE_STRIP);
     CHECK("zone area", ui_zone_at(UI_STRIP_W, 200, false) == ZONE_PAD &&
-                           ui_zone_at(UI_W - UI_EDGE_W - 1, UI_PULL_H, false) == ZONE_PAD &&
-                           ui_zone_at(UI_PULL_X - 1, 0, false) == ZONE_PAD);
-    CHECK("zone edge", ui_zone_at(UI_W - UI_EDGE_W, UI_EDGE_Y, false) == ZONE_EDGE &&
-                           ui_zone_at(UI_W - 1, UI_EDGE_Y + UI_EDGE_H - 1, false) == ZONE_EDGE &&
-                           ui_zone_at(UI_W - 1, UI_EDGE_Y + UI_EDGE_H, false) == ZONE_PAD &&
-                           ui_zone_at(0, UI_EDGE_Y, true) == ZONE_EDGE &&
-                           ui_zone_at(UI_EDGE_W, UI_EDGE_Y, true) == ZONE_PAD);
+                           ui_zone_at(UI_W - 1, UI_PULL_H, false) == ZONE_PAD &&
+                           ui_zone_at(UI_PULL_X - 1, 0, false) == ZONE_PAD &&
+                           ui_zone_at(UI_DECK_W, 0, false) == ZONE_PAD);
+    CHECK("zone deck corner", ui_zone_at(0, 0, false) == ZONE_PULL_DECK &&
+                                  ui_zone_at(UI_DECK_W - 1, UI_PULL_H - 1, false) ==
+                                      ZONE_PULL_DECK &&
+                                  ui_zone_at(0, 0, true) == ZONE_PULL_DECK &&
+                                  ui_zone_at(0, UI_PULL_H, true) == ZONE_PAD);
     CHECK("zone corner", ui_zone_at(UI_PULL_X, 0, false) == ZONE_PULL &&
                              ui_zone_at(UI_W - 1, UI_PULL_H - 1, false) == ZONE_PULL);
     /* Left-handed: the strip on the right edge, the corner still wins. */

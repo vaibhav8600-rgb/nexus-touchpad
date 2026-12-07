@@ -19,7 +19,7 @@ Bluetooth or USB. Joining the NEXUS dongle as a third peripheral comes last.
 | 3 | Pinch → Ctrl + wheel (zoom) | done on the glass |
 | 4 | Screen UI: trackpad, control center, settings, strip, brightness | done on the glass |
 | 4b | Middle click on the strip, left-handed strip, low-battery pill | done on the glass |
-| 4c | Shortcut pad: four pages of 12 keys, edge swipe | done on the glass |
+| 4c | Shortcut pad: four pages of 12 keys, top left pull | **this build** |
 | 5 | Bluetooth, battery level, screen and deep sleep | done on the glass |
 | 6 | NEXUS third peripheral (`zmk,input-split`) | last, on purpose |
 
@@ -96,7 +96,7 @@ check SDA (`020`) and SCL (`017`) aren't swapped. Chip answering but no
 | Tap two fingers | Right click |
 | Tap the scroll strip | Middle click (open a link in a new tab, close a tab) |
 | Pull down from the top right corner | Control center |
-| Swipe in from the top of the right edge, at the upright bar (left when left-handed) | Shortcut pad |
+| Pull down from the top left corner | Shortcut pad |
 
 **Scroll** goes out in the host's smooth-scroll units (16 per notch on
 Windows and Linux), so the page moves with the fingers instead of jumping a
@@ -220,10 +220,10 @@ Python copy of `src/ui.c`'s drawing: re-run it after changing a screen.
   `Battery 9%` whenever it isn't showing a gesture.
 - **Touch area**: all the gestures above, with the VAIBHAV TECH mark faint in
   the middle.
-- **Edge** (the top of the edge opposite the strip, just under the corner:
-  40 x 140 px, ~6 x 21 mm, marked by an upright bar): a finger swiped in
-  from it 36 px, straight or on a slant, opens the shortcut pad; a finger
-  landing there doesn't point or tap. Below it the edge points as usual.
+- **Corners**: a short bar in each top corner. Pull one finger down 40 px
+  from the right one for the control center, from the left one for the
+  shortcut pad (each 120 x 40 px, ~18 x 6 mm). A finger landing there
+  doesn't point or tap; the corners win over the strip's top end.
 - **Strip** (left edge, 40 px ~ 6 mm touch zone, drawn as a thin capsule):
   one finger dragged up or down scrolls, in the same direction as
   two-finger scroll; its arrows and grip turn mint while you use it.
@@ -252,11 +252,11 @@ dims.
 
 ![The shortcut pad's four pages](docs/screens/shortcut_pad.png)
 
-A Stream Deck on the glass: swipe in from the upright bar at the top right
-(top left when left-handed), or tap Shortcuts in the control center. Pages of 12 keys;
+A Stream Deck on the glass: pull down from the top left corner, the mirror
+of the control center's, or tap Shortcuts in the control center. Pages of 12 keys;
 swipe left for the next page, right for the one before, right from the
-first back to the trackpad. From any page, swipe right from the bar at the
-top left (top right when left-handed) to go straight back. The dots at the bottom show where you are (the
+first back to the trackpad. From any page, swipe up to go straight back,
+as the control center closes. The dots at the bottom show where you are (the
 trackpad is the first). A key darkens while pressed and fires when the
 finger lifts, so sliding off cancels it. The corner still pulls the control
 center down, and the pad stays up when the screen dims. The low-battery

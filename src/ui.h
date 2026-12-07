@@ -19,8 +19,8 @@ void ui_strip(bool active);
 /* The control center: open it, and whether it is open. */
 void ui_panel_show(void);
 bool ui_panel_shown(void);
-/* The shortcut pad, swiped in from the edge. Its touches go through
- * ui_panel_touch, as the control center's do. */
+/* The shortcut pad, pulled down from the top left corner. Its touches go
+ * through ui_panel_touch, as the control center's do. */
 void ui_deck_show(void);
 /* One finger that landed while it was open: taps and the brightness slider.
  * x and y are ignored on UI_UP. */
