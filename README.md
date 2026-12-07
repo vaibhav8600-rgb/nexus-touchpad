@@ -183,7 +183,7 @@ Wheel-style scrolling instead of natural: set
              cable
 ```
 
-Held with the cable at the bottom. Apple's dark palette and type sizes
+Held with the cable at the bottom. The trackpad wears the NEXUS Remote app's dark look (indigo night, magenta, cyan and mint glows, frosted glass, dithered); the control center uses Apple's dark palette and type sizes
 (the 3.5" panel has an original iPhone's pixel density), anti-aliased
 text and rounded corners. A screen is drawn whole only when it changes;
 after that only the parts that change are redrawn.

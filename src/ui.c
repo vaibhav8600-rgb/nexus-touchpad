@@ -61,10 +61,8 @@ LOG_MODULE_REGISTER(nexus_ui, LOG_LEVEL_INF);
  * their 6-bit green is twice their 5-bit red: otherwise they show green. */
 #define RGB(r, g, b) ((((r) >> 3) << 11) | (((g) >> 2) << 5) | ((b) >> 3))
 #define C_BLACK RGB(0, 0, 0)
-#define C_PAD RGB(24, 24, 26)     /* systemGray6: the glass */
 #define C_TILE RGB(40, 40, 42)    /* systemGray5: tiles, strip */
 #define C_FILL RGB(58, 58, 60)    /* systemGray4: tracks, idle icons */
-#define C_MARK RGB(48, 48, 50)    /* the watermark, just off the glass */
 #define C_GRAY3 RGB(99, 99, 102)  /* systemGray2 */
 #define C_GRAY RGB(136, 136, 142) /* secondary label */
 #define C_BLUE RGB(10, 132, 255)
@@ -293,25 +291,36 @@ static int text_y(const struct aa_font *f, int cy) {
     return cy - g->y - g->h / 2;
 }
 
-static uint16_t txt_px(int px, int py, const void *p) {
-    const struct txt *t = p;
-    int pen = t->x0;
+/* How much ink (0-15) string s, a line from (x0, y0), puts on pixel (x, y). */
+static int text_ink(const struct aa_font *f, const char *s, int track, int x0, int y0, int x,
+                    int y) {
+    int pen = x0, py = y - y0;
 
-    for (const char *s = t->s; *s && pen <= px + 4; s++) {
-        const struct aa_glyph *g = glyph_of(t->f, *s);
-        int gx = px - pen - g->x, gy = py - g->y;
+    if (py < 0 || py >= f->height || x < x0 - 4) {
+        return 0;
+    }
+    for (; *s && pen <= x + 4; s++) {
+        const struct aa_glyph *g = glyph_of(f, *s);
+        int gx = x - pen - g->x, gy = py - g->y;
 
         if (gx >= 0 && gx < g->w && gy >= 0 && gy < g->h) {
-            uint8_t b = t->f->bits[g->off + gy * ((g->w + 1) / 2) + gx / 2];
+            uint8_t b = f->bits[g->off + gy * ((g->w + 1) / 2) + gx / 2];
             int a = gx & 1 ? b & 0xF : b >> 4;
 
             if (a) {
-                return mix(t->fg, t->bg, a + (a >> 3));
+                return a;
             }
         }
-        pen += g->adv + t->track;
+        pen += g->adv + track;
     }
-    return t->bg;
+    return 0;
+}
+
+static uint16_t txt_px(int px, int py, const void *p) {
+    const struct txt *t = p;
+    int a = text_ink(t->f, t->s, t->track, t->x0, 0, px, py);
+
+    return mix(t->fg, t->bg, a + (a >> 3));
 }
 
 /* s in a box w wide and a line tall at (x, y), cleared to bg, so a shorter
@@ -412,6 +421,167 @@ static void draw_status(uint16_t bg) {
 #endif
 }
 
+/*
+ * The home screen wears the NEXUS Remote app's dark trackpad (its
+ * styles.css): a deep indigo night lit magenta top right, cyan bottom left
+ * and faintly mint in the middle, with frosted glass on top. It is one
+ * function giving any pixel's colour, so a part (the pill, the strip) is
+ * redrawn just by painting its box again. Colours are worked out at 8 bits
+ * a channel and dithered to RGB565: a gradient this dark would band.
+ */
+struct rgb {
+    int r, g, b;
+};
+
+/* fg over c, a of 256. */
+static void over(struct rgb *c, int r, int g, int b, int a) {
+    c->r += (r - c->r) * a / 256;
+    c->g += (g - c->g) * a / 256;
+    c->b += (b - c->b) * a / 256;
+}
+
+#define ON_WALL 255, 255, 255 /* --on-wall */
+#define TINT 92, 255, 192     /* --tint, mint */
+#define GLASS 191, 212, 255   /* --glass at 14% */
+#define BAR 16, 16, 32        /* --bar at 86% */
+
+/* A radial glow, as CSS draws "radial-gradient(RX% RY% at X% Y%, colour 0%,
+ * transparent CUT%)": ex, ey are where it fades out, kx, ky scale a
+ * distance so that edge is 256. */
+struct glow {
+    int16_t cx, cy, ex, ey;
+    uint32_t kx, ky;
+    uint8_t r, g, b, a;
+};
+
+#define FADE(pct, cut, size) ((pct) * (size) * (cut) / 10000)
+#define GLOW(x, y, rx, ry, cut, r, g, b, a)                                                        \
+    {(x) * UI_W / 100,                                                                             \
+     (y) * UI_H / 100,                                                                             \
+     FADE(rx, cut, UI_W),                                                                          \
+     FADE(ry, cut, UI_H),                                                                          \
+     (256u << 16) / (FADE(rx, cut, UI_W) * FADE(rx, cut, UI_W)),                                   \
+     (256u << 16) / (FADE(ry, cut, UI_H) * FADE(ry, cut, UI_H)),                                   \
+     r, g, b, a}
+
+/* Bottom layer first. */
+static const struct glow glows[] = {
+    GLOW(35, 45, 80, 60, 75, 92, 255, 192, 18), /* mint, 7% */
+    GLOW(6, 94, 65, 45, 72, 0, 224, 255, 51),   /* cyan, 20% */
+    GLOW(88, 10, 55, 40, 72, 214, 51, 255, 77), /* magenta, 30% */
+};
+
+static uint8_t falloff[256]; /* 255 * (1 - sqrt(i / 256)): a glow's strength */
+
+static const uint8_t bayer[4][4] = {
+    {0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
+
+static uint16_t pack(const struct rgb *c, int x, int y) {
+    int d = bayer[y & 3][x & 3];
+
+    return MIN(255, c->r + (d >> 1)) >> 3 << 11 | MIN(255, c->g + (d >> 2)) >> 2 << 5 |
+           MIN(255, c->b + (d >> 1)) >> 3;
+}
+
+/* The wallpaper: #0b0b1e at the top to #05050c at the bottom, and the glows. */
+static void wall(int x, int y, struct rgb *c) {
+    c->r = 11 - 6 * y / (UI_H - 1);
+    c->g = c->r;
+    c->b = 30 - 18 * y / (UI_H - 1);
+    for (int i = 0; i < ARRAY_SIZE(glows); i++) {
+        const struct glow *g = &glows[i];
+        int dx = x - g->cx, dy = y - g->cy;
+
+        if (abs(dx) >= g->ex || abs(dy) >= g->ey) {
+            continue;
+        }
+        uint32_t u = ((uint32_t)(dx * dx) * g->kx + (uint32_t)(dy * dy) * g->ky) >> 16;
+
+        if (u < 256) {
+            over(c, g->r, g->g, g->b, g->a * falloff[u] / 255);
+        }
+    }
+}
+
+#define PILL_X (UI_W / 2 - PILL_W / 2)
+#define PILL_Y (ST_CY - PILL_H / 2)
+#define GRAB_X (UI_W - 16 - 36) /* the bar to pull the control center from */
+#define GRAB_Y 8
+
+static struct {
+    const char *pill;  /* Scroll / Zoom / Drag, or NULL: no pill */
+    int pill_x;
+    bool strip;        /* a finger is on the strip */
+    int wm_x, tech_x;  /* VAIBHAV, TECH */
+} home;
+
+#define WM_Y (UI_H / 2)
+#define TECH_Y (UI_H / 2 + 30)
+
+/* The strip's marks: a chevron at each end, three grip lines between. */
+static bool strip_mark(int x, int y) {
+    int cx = STRIP_X + STRIP_W / 2, cy = (STRIP_TOP + STRIP_BOTTOM) / 2;
+    int up = y - (STRIP_TOP + 10), down = STRIP_BOTTOM - 10 - y;
+
+    if ((up >= 0 && up < 4 && abs(x - cx) <= up) ||
+        (down >= 0 && down < 4 && abs(x - cx) <= down)) {
+        return true;
+    }
+    for (int i = -1; i <= 1; i++) {
+        if (y >= cy + i * 6 - 1 && y < cy + i * 6 + 1 && x >= cx - 4 && x < cx + 4) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static uint16_t home_px(int px, int py, const void *p) {
+    const int *o = p;
+    int x = px + o[0], y = py + o[1], a;
+    struct rgb c;
+
+    wall(x, y, &c);
+
+    /* Strip: a glass capsule; its marks white, mint while in use. */
+    if (x >= STRIP_X && x < STRIP_X + STRIP_W && y >= STRIP_TOP && y < STRIP_BOTTOM) {
+        a = rr_cover(x - STRIP_X, y - STRIP_TOP, STRIP_W, STRIP_BOTTOM - STRIP_TOP, STRIP_W * 8);
+        over(&c, GLASS, a * 36 / 16);
+        if (strip_mark(x, y)) {
+            if (home.strip) {
+                over(&c, TINT, 256);
+            } else {
+                over(&c, ON_WALL, 150);
+            }
+        }
+    }
+
+    /* The bar in the top right corner: pull the control center down from it. */
+    if (x >= GRAB_X && x < GRAB_X + 36 && y >= GRAB_Y && y < GRAB_Y + 4) {
+        over(&c, ON_WALL, rr_cover(x - GRAB_X, y - GRAB_Y, 36, 4, 32) * 110 / 16);
+    }
+
+    /* The pill, while it has something to say. */
+    if (home.pill && x >= PILL_X && x < PILL_X + PILL_W && y >= PILL_Y && y < PILL_Y + PILL_H) {
+        over(&c, BAR, rr_cover(x - PILL_X, y - PILL_Y, PILL_W, PILL_H, PILL_H * 8) * 220 / 16);
+        a = text_ink(&font_s, home.pill, 0, home.pill_x, text_y(&font_s, ST_CY), x, y);
+        over(&c, ON_WALL, a * 235 / 15);
+    }
+
+    /* VAIBHAV TECH, faint white, in the middle of the glass. */
+    a = text_ink(&font_l, "VAIBHAV", 6, home.wm_x, text_y(&font_l, WM_Y), x, y) +
+        text_ink(&font_s, "TECH", 9, home.tech_x, text_y(&font_s, TECH_Y), x, y);
+    over(&c, ON_WALL, a * 30 / 15);
+
+    return pack(&c, x, y);
+}
+
+/* Redraw a box of the home screen. */
+static void home_box(int x, int y, int w, int h) {
+    const int o[2] = {x, y};
+
+    paint(x, y, w, h, home_px, o);
+}
+
 /* A pill at the top saying Scroll / Zoom / Drag while that's happening;
  * nothing there otherwise. */
 static void draw_pill(enum gesture_mode mode) {
@@ -419,56 +589,30 @@ static void draw_pill(enum gesture_mode mode) {
         [MODE_IDLE] = NULL, [MODE_POINT] = NULL, [MODE_DRAG] = "Drag",
         [MODE_SCROLL] = "Scroll", [MODE_ZOOM] = "Zoom",
     };
-    const char *s = label[mode];
-    int x = UI_W / 2 - PILL_W / 2, y = ST_CY - PILL_H / 2;
 
-    if (!s) {
-        fill(x, y, PILL_W, PILL_H, C_PAD);
-        return;
+    home.pill = label[mode];
+    if (home.pill) {
+        home.pill_x = UI_W / 2 - text_w(&font_s, home.pill, 0) / 2;
     }
-    int tw = text_w(&font_s, s, 0);
-
-    rrect(x, y, PILL_W, PILL_H, PILL_H * 8, C_BLACK, C_PAD);
-    text(UI_W / 2 - tw / 2, text_y(&font_s, ST_CY), tw, AL_LEFT, &font_s, s, 0, C_WHITE,
-         C_BLACK);
+    home_box(PILL_X, PILL_Y, PILL_W, PILL_H);
 }
 
-/* Chevron pointing up or down, tip at (cx, tip_y). */
-static void chevron(int cx, int tip_y, int size, bool up, uint16_t c) {
-    for (int i = 0; i < size; i++) {
-        fill(cx - i, up ? tip_y + i : tip_y - i, 2 * i + 1, 1, c);
-    }
-}
-
-/* The strip's marks: chevrons and grip, white while in use. */
-static void strip_marks(bool active) {
-    uint16_t c = active ? C_WHITE : C_GRAY3;
-    int cx = STRIP_X + STRIP_W / 2, cy = (STRIP_TOP + STRIP_BOTTOM) / 2;
-
-    chevron(cx, STRIP_TOP + 10, 4, true, c);
-    chevron(cx, STRIP_BOTTOM - 10, 4, false, c);
-    for (int i = -1; i <= 1; i++) {
-        fill(cx - 4, cy + i * 6 - 1, 8, 2, c);
-    }
+static void draw_strip(bool active) {
+    home.strip = active;
+    home_box(STRIP_X, STRIP_TOP, STRIP_W, STRIP_BOTTOM - STRIP_TOP);
 }
 
 static void draw_home(void) {
     int cx = (UI_STRIP_X + UI_STRIP_W + UI_W) / 2; /* middle of the touch area */
-    int w = text_w(&font_l, "VAIBHAV", 6);
 
-    fill(0, 0, UI_W, UI_H, C_PAD);
-    draw_pill(shown_mode);
-    /* Status lives in the control center; this short bar in the corner only
-     * shows where to pull it down from. */
-    rrect(UI_W - 16 - 36, 8, 36, 4, 32, C_GRAY3, C_PAD);
-
-    /* Branding, faint, in the middle of the glass. */
-    text(cx - w / 2, text_y(&font_l, UI_H / 2), w, AL_LEFT, &font_l, "VAIBHAV", 6, C_MARK, C_PAD);
-    w = text_w(&font_s, "TECH", 9);
-    text(cx - w / 2, text_y(&font_s, UI_H / 2 + 30), w, AL_LEFT, &font_s, "TECH", 9, C_MARK, C_PAD);
-
-    rrect(STRIP_X, STRIP_TOP, STRIP_W, STRIP_BOTTOM - STRIP_TOP, STRIP_W * 8, C_TILE, C_PAD);
-    strip_marks(false);
+    home.wm_x = cx - text_w(&font_l, "VAIBHAV", 6) / 2;
+    home.tech_x = cx - text_w(&font_s, "TECH", 9) / 2;
+    home.strip = false;
+    home.pill = NULL;
+    if (shown_mode != MODE_IDLE) {
+        draw_pill(shown_mode); /* sets home.pill; the full paint below draws it */
+    }
+    home_box(0, 0, UI_W, UI_H);
 }
 
 /* --- control center ------------------------------------------------------- */
@@ -690,7 +834,7 @@ void ui_mode(enum gesture_mode mode) {
 
 void ui_strip(bool active) {
     if (ready && !panel) {
-        strip_marks(active);
+        draw_strip(active);
     }
 }
 
@@ -814,6 +958,9 @@ static int ui_init(void) {
         return 0;
     }
 
+    for (int i = 0; i < ARRAY_SIZE(falloff); i++) {
+        falloff[i] = 255 - isqrt(i * 254);
+    }
     draw_home();
     display_blanking_off(disp);
     bl_state = BL_FULL;
