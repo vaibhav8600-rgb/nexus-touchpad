@@ -13,8 +13,14 @@
  *
  * Every shape is painted a band of rows at a time from a function that
  * gives each pixel's colour, with anti-aliased edges and text
- * (font_aa.h). A screen takes ~0.3 s over SPI, so it is drawn whole only
- * when it changes; afterwards only the small parts that change are redrawn.
+ * (font_aa.h). Two band buffers: while one goes out over SPI (a blitter
+ * thread), the next is being worked out, so a whole screen costs about its
+ * SPI time (~0.3 s at 8 MHz). Screens are drawn whole only when they
+ * change; afterwards only the small parts that change are redrawn.
+ *
+ * All drawing runs on its own low-priority work queue. The trackpad's hooks
+ * only note what changed and queue it, so a redraw never holds up a touch
+ * report.
  *
  * Backlight on PWM, at the brightness set in the control center (kept in
  * settings): full while in use, dims, then off with the panel. On battery,
@@ -28,11 +34,13 @@
 #include <zephyr/device.h>
 #include <zephyr/drivers/display.h>
 #include <zephyr/drivers/gpio.h>
+#include <zephyr/drivers/i2c.h>
 #include <zephyr/drivers/pwm.h>
 #include <zephyr/init.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/settings/settings.h>
+#include <zephyr/sys/atomic.h>
 #include <zephyr/sys/poweroff.h>
 
 #include <zmk/event_manager.h>
@@ -125,9 +133,16 @@ static const struct gpio_dt_spec touch_int = GPIO_DT_SPEC_GET(DT_NODELABEL(touch
 static const struct gpio_dt_spec lcd_reset =
     GPIO_DT_SPEC_GET(DT_PARENT(DT_CHOSEN(zephyr_display)), reset_gpios);
 
-static uint8_t buf[UI_W * ROWS * 2];
-static bool ready;
-static bool panel;           /* the control center is up */
+#define BUF_SIZE (UI_W * ROWS * 2)
+#define UI_PRIO 10 /* drawing: below every ZMK thread and the trackpad */
+
+static const struct i2c_dt_spec touch_bus = I2C_DT_SPEC_GET(DT_NODELABEL(touch));
+
+static uint8_t bufs[2][BUF_SIZE];
+static uint8_t *buf = bufs[0]; /* the band being worked out */
+static int next_buf;
+static volatile bool ready;
+static volatile bool panel;  /* the control center is up (or about to be drawn) */
 static uint8_t shown_mode;   /* enum gesture_mode in the pill */
 static uint8_t level = CONFIG_NEXUS_TOUCHPAD_BL_FULL; /* brightness, percent */
 
@@ -140,16 +155,55 @@ static void put(int i, uint16_t c) {
     buf[2 * i + 1] = c & 0xFF;
 }
 
-/* buf holds w x h pixels: send them to (x, y). */
-static void blit(int x, int y, int w, int h) {
-    struct display_buffer_descriptor desc = {
-        .buf_size = w * h * 2,
-        .width = w,
-        .height = h,
-        .pitch = w,
-    };
+/* Bands on their way to the display, and how many buffers are free. */
+struct blit_job {
+    uint8_t *p;
+    int16_t x, y, w, h;
+};
 
-    display_write(disp, x, y, &desc, buf);
+K_MSGQ_DEFINE(blit_q, sizeof(struct blit_job), 2, 4);
+K_SEM_DEFINE(buf_free, 2, 2);
+
+static void blitter(void *a, void *b, void *c) {
+    struct blit_job j;
+
+    for (;;) {
+        k_msgq_get(&blit_q, &j, K_FOREVER);
+        struct display_buffer_descriptor desc = {
+            .buf_size = j.w * j.h * 2,
+            .width = j.w,
+            .height = j.h,
+            .pitch = j.w,
+        };
+
+        display_write(disp, j.x, j.y, &desc, j.p);
+        k_sem_give(&buf_free);
+    }
+}
+
+K_THREAD_DEFINE(ui_blitter, 1024, blitter, NULL, NULL, NULL, UI_PRIO - 1, 0, 0);
+
+/* A free band buffer into buf. Bands finish in order, so with one free the
+ * older of the two is it. */
+static void take_buf(void) {
+    k_sem_take(&buf_free, K_FOREVER);
+    buf = bufs[next_buf];
+    next_buf ^= 1;
+}
+
+/* buf holds w x h pixels: queue them for (x, y). */
+static void blit(int x, int y, int w, int h) {
+    const struct blit_job j = {buf, x, y, w, h};
+
+    k_msgq_put(&blit_q, &j, K_FOREVER);
+}
+
+/* Wait until every queued band is on the display. */
+static void flush(void) {
+    k_sem_take(&buf_free, K_FOREVER);
+    k_sem_take(&buf_free, K_FOREVER);
+    k_sem_give(&buf_free);
+    k_sem_give(&buf_free);
 }
 
 /* The w x h box at (x, y), each pixel's colour from fn (box coordinates). */
@@ -157,11 +211,12 @@ static void paint(int x, int y, int w, int h, pixel_fn fn, const void *ctx) {
     if (w <= 0 || h <= 0) {
         return;
     }
-    int rows = MIN(h, (int)sizeof(buf) / (w * 2));
+    int rows = MIN(h, BUF_SIZE / (w * 2));
 
     for (int r0 = 0; r0 < h; r0 += rows) {
         int nr = MIN(rows, h - r0);
 
+        take_buf();
         for (int ry = 0; ry < nr; ry++) {
             for (int px = 0; px < w; px++) {
                 put(ry * w + px, fn(px, r0 + ry, ctx));
@@ -169,20 +224,23 @@ static void paint(int x, int y, int w, int h, pixel_fn fn, const void *ctx) {
         }
         blit(x, y + r0, w, nr);
     }
+    flush();
 }
 
 static void fill(int x, int y, int w, int h, uint16_t c) {
     if (w <= 0 || h <= 0) {
         return;
     }
-    int rows = MIN(h, (int)sizeof(buf) / (w * 2));
+    int rows = MIN(h, BUF_SIZE / (w * 2));
 
-    for (int i = 0; i < w * rows; i++) {
-        put(i, c);
-    }
     for (int r = 0; r < h; r += rows) {
+        take_buf();
+        for (int i = 0; i < w * rows; i++) {
+            put(i, c);
+        }
         blit(x, y + r, w, MIN(rows, h - r));
     }
+    flush();
 }
 
 /* fg over bg, a of 16. */
@@ -483,8 +541,10 @@ static uint16_t pack(const struct rgb *c, int x, int y) {
            MIN(255, c->b + (d >> 1)) >> 3;
 }
 
-/* The wallpaper: #0b0b1e at the top to #05050c at the bottom, and the glows. */
-static void wall(int x, int y, struct rgb *c) {
+/* The wallpaper: #0b0b1e at the top to #05050c at the bottom, and the glows.
+ * Worked out exactly only on an 8 px grid, at boot (wall_grid): every pixel
+ * of every redraw comes from the grid, which is ~10x less work. */
+static void wall_exact(int x, int y, struct rgb *c) {
     c->r = 11 - 6 * y / (UI_H - 1);
     c->g = c->r;
     c->b = 30 - 18 * y / (UI_H - 1);
@@ -503,6 +563,43 @@ static void wall(int x, int y, struct rgb *c) {
     }
 }
 
+#define CELL 8
+#define GRID_W (UI_W / CELL + 1)
+#define GRID_H (UI_H / CELL + 1)
+
+static uint8_t wall_grid[GRID_H][GRID_W][3];
+
+static void wall_init(void) {
+    for (int i = 0; i < ARRAY_SIZE(falloff); i++) {
+        falloff[i] = 255 - isqrt(i * 254);
+    }
+    for (int gy = 0; gy < GRID_H; gy++) {
+        for (int gx = 0; gx < GRID_W; gx++) {
+            struct rgb c;
+
+            wall_exact(gx * CELL, gy * CELL, &c);
+            wall_grid[gy][gx][0] = CLAMP(c.r, 0, 255);
+            wall_grid[gy][gx][1] = CLAMP(c.g, 0, 255);
+            wall_grid[gy][gx][2] = CLAMP(c.b, 0, 255);
+        }
+    }
+}
+
+/* Bilinear between the four grid points around (x, y). The glows are
+ * hundreds of px wide, so an 8 px grid can't be seen; the dither hides the
+ * rest. */
+static void wall(int x, int y, struct rgb *c) {
+    int gx = x / CELL, gy = y / CELL, fx = x % CELL, fy = y % CELL;
+    const uint8_t *a = wall_grid[gy][gx], *b = wall_grid[gy][gx + 1];
+    const uint8_t *d = wall_grid[gy + 1][gx], *e = wall_grid[gy + 1][gx + 1];
+    int w00 = (CELL - fx) * (CELL - fy), w01 = fx * (CELL - fy);
+    int w10 = (CELL - fx) * fy, w11 = fx * fy;
+
+    c->r = (a[0] * w00 + b[0] * w01 + d[0] * w10 + e[0] * w11) / (CELL * CELL);
+    c->g = (a[1] * w00 + b[1] * w01 + d[1] * w10 + e[1] * w11) / (CELL * CELL);
+    c->b = (a[2] * w00 + b[2] * w01 + d[2] * w10 + e[2] * w11) / (CELL * CELL);
+}
+
 #define PILL_X (UI_W / 2 - PILL_W / 2)
 #define PILL_Y (ST_CY - PILL_H / 2)
 #define GRAB_X (UI_W - 16 - 36) /* the bar to pull the control center from */
@@ -513,6 +610,7 @@ static struct {
     int pill_x;
     bool strip;        /* a finger is on the strip */
     int wm_x, tech_x;  /* VAIBHAV, TECH */
+    int wm_y, tech_y, pill_y; /* their line tops */
 } home;
 
 #define WM_Y (UI_H / 2)
@@ -563,13 +661,13 @@ static uint16_t home_px(int px, int py, const void *p) {
     /* The pill, while it has something to say. */
     if (home.pill && x >= PILL_X && x < PILL_X + PILL_W && y >= PILL_Y && y < PILL_Y + PILL_H) {
         over(&c, BAR, rr_cover(x - PILL_X, y - PILL_Y, PILL_W, PILL_H, PILL_H * 8) * 220 / 16);
-        a = text_ink(&font_s, home.pill, 0, home.pill_x, text_y(&font_s, ST_CY), x, y);
+        a = text_ink(&font_s, home.pill, 0, home.pill_x, home.pill_y, x, y);
         over(&c, ON_WALL, a * 235 / 15);
     }
 
     /* VAIBHAV TECH, faint white, in the middle of the glass. */
-    a = text_ink(&font_l, "VAIBHAV", 6, home.wm_x, text_y(&font_l, WM_Y), x, y) +
-        text_ink(&font_s, "TECH", 9, home.tech_x, text_y(&font_s, TECH_Y), x, y);
+    a = text_ink(&font_l, "VAIBHAV", 6, home.wm_x, home.wm_y, x, y) +
+        text_ink(&font_s, "TECH", 9, home.tech_x, home.tech_y, x, y);
     over(&c, ON_WALL, a * 30 / 15);
 
     return pack(&c, x, y);
@@ -607,6 +705,9 @@ static void draw_home(void) {
 
     home.wm_x = cx - text_w(&font_l, "VAIBHAV", 6) / 2;
     home.tech_x = cx - text_w(&font_s, "TECH", 9) / 2;
+    home.wm_y = text_y(&font_l, WM_Y);
+    home.tech_y = text_y(&font_s, TECH_Y);
+    home.pill_y = text_y(&font_s, ST_CY);
     home.strip = false;
     home.pill = NULL;
     if (shown_mode != MODE_IDLE) {
@@ -713,8 +814,11 @@ static void status_work_fn(struct k_work *work) {
 
 static K_WORK_DEFINE(status_work, status_work_fn);
 
+K_THREAD_STACK_DEFINE(ui_stack, 2048);
+static struct k_work_q ui_q;
+
 static int ui_event(const zmk_event_t *eh) {
-    k_work_submit(&status_work);
+    k_work_submit_to_queue(&ui_q, &status_work);
     return ZMK_EV_EVENT_BUBBLE;
 }
 
@@ -742,6 +846,9 @@ static void backlight(int percent) {
 static void deep_sleep(void) {
     LOG_INF("deep sleep: touch to wake");
     backlight(0);
+    /* Touch chip back to holding INT down while touched (the trackpad runs
+     * it pulsing once per report): a held level is a sure wake. */
+    i2c_reg_write_byte_dt(&touch_bus, 0xA4, 0);
     /* Reset is the panel's own sleep state; holding it there costs least. */
     gpio_pin_configure_dt(&lcd_reset, GPIO_OUTPUT_ACTIVE);
     /* The touch chip keeps scanning slowly and pulls INT on a touch: that
@@ -758,6 +865,11 @@ static void panel_close(void) {
 static void idle_work_fn(struct k_work *work);
 static K_WORK_DELAYABLE_DEFINE(idle_work, idle_work_fn);
 
+/* The next step of dimming, after t. */
+static void idle_in(k_timeout_t t) {
+    k_work_reschedule_for_queue(&ui_q, &idle_work, t);
+}
+
 static void idle_work_fn(struct k_work *work) {
     if (!ready) {
         return;
@@ -769,23 +881,22 @@ static void idle_work_fn(struct k_work *work) {
         }
         bl_state = BL_DIM;
         backlight(MIN(CONFIG_NEXUS_TOUCHPAD_BL_DIM, level));
-        k_work_reschedule(&idle_work, K_SECONDS(CONFIG_NEXUS_TOUCHPAD_OFF_AFTER_S -
-                                                CONFIG_NEXUS_TOUCHPAD_DIM_AFTER_S));
+        idle_in(K_SECONDS(CONFIG_NEXUS_TOUCHPAD_OFF_AFTER_S - CONFIG_NEXUS_TOUCHPAD_DIM_AFTER_S));
         break;
     case BL_DIM:
         bl_state = BL_OFF;
         backlight(0);
         display_blanking_on(disp); /* panel off too; it keeps the picture */
         if (CONFIG_NEXUS_TOUCHPAD_SLEEP_AFTER_S) {
-            k_work_reschedule(&idle_work, K_SECONDS(CONFIG_NEXUS_TOUCHPAD_SLEEP_AFTER_S -
-                                                    CONFIG_NEXUS_TOUCHPAD_OFF_AFTER_S));
+            idle_in(K_SECONDS(CONFIG_NEXUS_TOUCHPAD_SLEEP_AFTER_S -
+                              CONFIG_NEXUS_TOUCHPAD_OFF_AFTER_S));
         }
         break;
     case BL_OFF:
 #if IS_ENABLED(CONFIG_ZMK_USB)
         if (zmk_usb_is_powered()) {
             /* Plugged in: stay awake, look again later. */
-            k_work_reschedule(&idle_work, K_SECONDS(60));
+            idle_in(K_SECONDS(60));
             break;
         }
 #endif
@@ -794,15 +905,14 @@ static void idle_work_fn(struct k_work *work) {
     }
 }
 
-void ui_activity(void) {
-    if (ready && bl_state != BL_FULL) {
+static void wake(void) {
+    if (bl_state != BL_FULL) {
         if (bl_state == BL_OFF) {
             display_blanking_off(disp);
         }
         bl_state = BL_FULL;
         backlight(level);
     }
-    k_work_reschedule(&idle_work, K_SECONDS(CONFIG_NEXUS_TOUCHPAD_DIM_AFTER_S));
 }
 
 /* Brightness, kept across restarts (deep sleep is one). */
@@ -823,30 +933,67 @@ static int ui_settings_set(const char *name, size_t len, settings_read_cb read_c
 SETTINGS_STATIC_HANDLER_DEFINE(nexus_ui, "nexus_ui", NULL, ui_settings_set, NULL, NULL);
 #endif
 
-/* --- hooks from the trackpad (system work queue) -------------------------- */
+/* --- hooks from the trackpad -------------------------------------------- */
+
+/* What the trackpad asked for, done by ui_work on the UI queue. */
+enum { DO_WAKE, DO_MODE, DO_STRIP, DO_PANEL };
+static atomic_t todo;
+static volatile uint8_t want_mode;
+static volatile bool want_strip;
+
+struct touch_msg {
+    uint8_t phase;
+    int16_t x, y;
+};
+
+K_MSGQ_DEFINE(touch_q, sizeof(struct touch_msg), 32, 2);
+
+static void ui_work_fn(struct k_work *work);
+static K_WORK_DEFINE(ui_work, ui_work_fn);
+
+static void ask(int what) {
+    atomic_set_bit(&todo, what);
+    k_work_submit_to_queue(&ui_q, &ui_work);
+}
+
+void ui_activity(void) {
+    if (bl_state != BL_FULL) {
+        ask(DO_WAKE);
+    }
+    idle_in(K_SECONDS(CONFIG_NEXUS_TOUCHPAD_DIM_AFTER_S));
+}
 
 void ui_mode(enum gesture_mode mode) {
-    shown_mode = mode;
-    if (ready && !panel) {
-        draw_pill(mode);
-    }
+    want_mode = mode;
+    ask(DO_MODE);
 }
 
 void ui_strip(bool active) {
-    if (ready && !panel) {
-        draw_strip(active);
-    }
+    want_strip = active;
+    ask(DO_STRIP);
 }
 
 bool ui_panel_shown(void) {
     return panel;
 }
 
+/* Open at once, as far as touch zones go; drawn by ui_work. */
 void ui_panel_show(void) {
     if (ready && !panel) {
         panel = true;
-        draw_panel();
+        ask(DO_PANEL);
     }
+}
+
+void ui_panel_touch(enum ui_touch phase, int16_t x, int16_t y) {
+    const struct touch_msg m = {phase, x, y};
+
+    if (k_msgq_put(&touch_q, &m, K_NO_WAIT) && phase != UI_MOVE) {
+        /* Full of moves: a press or lift must not be lost. */
+        k_msgq_purge(&touch_q);
+        k_msgq_put(&touch_q, &m, K_NO_WAIT);
+    }
+    k_work_submit_to_queue(&ui_q, &ui_work);
 }
 
 enum target { T_NONE, T_BT, T_BATTERY, T_SLIDER, T_OUTPUT, T_SCREEN };
@@ -893,7 +1040,7 @@ static void tap(enum target t) {
     case T_SCREEN:
         panel_close();
         bl_state = BL_DIM; /* straight to off; a touch wakes it */
-        k_work_reschedule(&idle_work, K_NO_WAIT);
+        idle_in(K_NO_WAIT);
         break;
     case T_NONE:
         panel_close();
@@ -903,7 +1050,7 @@ static void tap(enum target t) {
     }
 }
 
-void ui_panel_touch(enum ui_touch phase, int16_t x, int16_t y) {
+static void panel_touch(enum ui_touch phase, int16_t x, int16_t y) {
     static struct {
         bool down;
         uint8_t target;
@@ -950,6 +1097,36 @@ void ui_panel_touch(enum ui_touch phase, int16_t x, int16_t y) {
     }
 }
 
+static void ui_work_fn(struct k_work *work) {
+    struct touch_msg m, next;
+
+    if (!ready) {
+        return;
+    }
+    if (atomic_test_and_clear_bit(&todo, DO_WAKE)) {
+        wake();
+    }
+    if (atomic_test_and_clear_bit(&todo, DO_PANEL) && panel) {
+        draw_panel();
+    }
+    while (!k_msgq_get(&touch_q, &m, K_NO_WAIT)) {
+        /* Only the latest of a run of moves matters. */
+        if (m.phase == UI_MOVE && !k_msgq_peek(&touch_q, &next) && next.phase == UI_MOVE) {
+            continue;
+        }
+        panel_touch(m.phase, m.x, m.y);
+    }
+    if (atomic_test_and_clear_bit(&todo, DO_MODE)) {
+        shown_mode = want_mode;
+        if (!panel) {
+            draw_pill(shown_mode);
+        }
+    }
+    if (atomic_test_and_clear_bit(&todo, DO_STRIP) && !panel) {
+        draw_strip(want_strip);
+    }
+}
+
 /* --- boot ----------------------------------------------------------------- */
 
 static int ui_init(void) {
@@ -958,15 +1135,15 @@ static int ui_init(void) {
         return 0;
     }
 
-    for (int i = 0; i < ARRAY_SIZE(falloff); i++) {
-        falloff[i] = 255 - isqrt(i * 254);
-    }
+    k_work_queue_init(&ui_q);
+    k_work_queue_start(&ui_q, ui_stack, K_THREAD_STACK_SIZEOF(ui_stack), UI_PRIO, NULL);
+    wall_init();
     draw_home();
     display_blanking_off(disp);
     bl_state = BL_FULL;
     backlight(level);
     ready = true;
-    k_work_reschedule(&idle_work, K_SECONDS(CONFIG_NEXUS_TOUCHPAD_DIM_AFTER_S));
+    idle_in(K_SECONDS(CONFIG_NEXUS_TOUCHPAD_DIM_AFTER_S));
     LOG_INF("ui drawn");
     return 0;
 }

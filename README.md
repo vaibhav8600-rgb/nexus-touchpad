@@ -130,6 +130,13 @@ Wheel-style scrolling instead of natural: set
 
 ### What the driver does about a noisy chip
 
+- **One read per report, 120 a second.** At start the driver sets the
+  FT6336U to report at 120 Hz (`CONFIG_NEXUS_TRACKPAD_REPORT_HZ`) and to
+  pulse INT once per report, and reads it on each pulse. Before, a 10 ms
+  poll sampled the chip's default rate and landed near 75 reports a
+  second on both USB and BLE; the poll stays as a backup. Pointer
+  acceleration goes by finger speed per 10 ms, so it feels the same at any
+  rate.
 - **Repeated reports are skipped.** The 10 ms poll and the interrupt can both
   read before the chip has a new report. A repeat would be a zero step and
   then a double one, and acceleration would make the pointer lurch.
@@ -221,6 +228,13 @@ the dark.
 The text is Aileron Regular (public domain), rendered at 13, 17 and 34 px
 into `src/font_aa.h` by `tools/gen_font.py` (needs Pillow); no graphics
 library.
+
+**Speed.** The screen is on SPI at 8 MHz, so a full screen takes ~0.3 s to
+send; the drawing keeps it at that. The wallpaper is worked out exactly
+only on an 8 px grid at boot and blended between grid points after, and
+each band of rows is worked out while the one before is being sent. All
+drawing runs on its own low-priority thread: a redraw (closing the control
+center, say) never delays a touch report.
 
 A lone finger belongs to the zone it lands in, so sliding off the strip into
 the area keeps scrolling. Two fingers are always a two-finger gesture, even

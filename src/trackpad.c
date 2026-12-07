@@ -1,7 +1,9 @@
 /*
- * FT6336U as a relative trackpad. An interrupt starts a 10 ms poll that
- * runs while any finger is down; each frame goes out as REL_X/Y, wheel and
- * button events for ZMK's input listener.
+ * FT6336U as a relative trackpad, read once per report: the chip is set to
+ * report at CONFIG_NEXUS_TRACKPAD_REPORT_HZ and to pulse INT for each
+ * report, and each pulse reads it straight away. A 10 ms poll backs that up
+ * while a finger is down (a lift, a missed pulse). Each frame goes out as
+ * REL_X/Y, wheel and button events for ZMK's input listener.
  *
  * With the UI on, a lone finger keeps the zone it landed in (layout.h):
  * touch area -> gesture engine, strip -> scroll, top right corner -> pulled
@@ -39,6 +41,8 @@
 LOG_MODULE_REGISTER(trackpad, CONFIG_NEXUS_TRACKPAD_LOG_LEVEL);
 
 #define REG_TD_STATUS 0x02
+#define REG_PERIOD_ACTIVE 0x88 /* report rate while touched, in 10 Hz */
+#define REG_G_MODE 0xA4        /* INT: 0 held low while touched, 1 a pulse per report */
 #define MAX_ID 16      /* touch ID is 4 bits */
 #define MAX_ERRORS 5   /* failed reads in a row before a down finger counts as lifted */
 #define NO_ID 0xFF
@@ -77,6 +81,8 @@ struct tp_data {
     struct ft_point prev[2]; /* last frame used, to skip repeats */
     uint8_t prev_n;
     uint8_t errors;        /* failed reads in a row */
+    bool configured;       /* report rate and INT mode set */
+    uint32_t last_t;       /* when the last new frame came, ms */
 };
 
 static enum ui_zone zone_at(int16_t x, int16_t y) {
@@ -91,9 +97,11 @@ static enum ui_zone zone_at(int16_t x, int16_t y) {
  * report (a finger rolling off the glass) flung the pointer 740 counts. */
 #define ACCEL_CAP_PX 24
 
-/* ponytail: linear speed + per-frame accel; tune on the real glass. */
-static int16_t pointer(int16_t d, int32_t *rem) {
-    int32_t a = MIN(abs(d), ACCEL_CAP_PX);
+/* ponytail: linear speed + accel; tune on the real glass. Acceleration goes
+ * by speed in px per 10 ms (d over dt ms), so it feels the same whatever
+ * rate the chip reports at. */
+static int16_t pointer(int16_t d, uint32_t dt, int32_t *rem) {
+    int32_t a = MIN(abs(d) * 10 / (int32_t)dt, ACCEL_CAP_PX);
     int32_t v = d * (CONFIG_NEXUS_TRACKPAD_SPEED + CONFIG_NEXUS_TRACKPAD_ACCEL * a) + *rem;
     int32_t out = v / 100;
 
@@ -138,6 +146,23 @@ static void buttons(const struct device *dev, uint8_t mask, int value) {
             input_report_key(dev, button_code[b], value, true, K_FOREVER);
         }
     }
+}
+
+/* Report rate and a pulse per report; read back so the log shows what the
+ * chip took. Retried on each read until it works. */
+static void configure(const struct device *dev) {
+    const struct tp_config *cfg = dev->config;
+    struct tp_data *data = dev->data;
+    uint8_t rate = 0;
+
+    if (i2c_reg_write_byte_dt(&cfg->bus, REG_PERIOD_ACTIVE,
+                              CONFIG_NEXUS_TRACKPAD_REPORT_HZ / 10) ||
+        i2c_reg_write_byte_dt(&cfg->bus, REG_G_MODE, 1)) {
+        return;
+    }
+    i2c_reg_read_byte_dt(&cfg->bus, REG_PERIOD_ACTIVE, &rate);
+    LOG_INF("touch chip reports at %u0 Hz, INT pulsing per report", rate);
+    data->configured = true;
 }
 
 /* Fingers down (0-2) into pts, turned to match how the module is held; or
@@ -206,6 +231,9 @@ static void tp_work(struct k_work *work) {
     } else {
         data->errors = 0;
         n = r;
+        if (!data->configured) {
+            configure(dev);
+        }
     }
 
     /* A ghost report (a crossing point, not a finger) is skipped, before it
@@ -229,6 +257,13 @@ static void tp_work(struct k_work *work) {
     }
     memcpy(data->prev, raw, sizeof(raw));
     data->prev_n = n;
+
+    /* Time since the last new frame, for acceleration: bounded, so a first
+     * frame or two reports close together can't fling the pointer. */
+    uint32_t now = k_uptime_get_32();
+    uint32_t dt = CLAMP(now - data->last_t, 5, 30);
+
+    data->last_t = now;
 
     /* Probe build only (CONFIG_NEXUS_TRACKPAD_LOG_LEVEL_DBG): every report,
      * with the chip's weight and area. Two fingers merged into one point
@@ -302,15 +337,15 @@ static void tp_work(struct k_work *work) {
         ui_activity();
     }
 
-    gestures_update(&data->g, n_area, area, k_uptime_get_32(), &out);
+    gestures_update(&data->g, n_area, area, now, &out);
 
     /* Release before press: a double tap releases the held first click and
      * clicks again in the same frame. */
     buttons(dev, out.release, 0);
     buttons(dev, out.press, 1);
 
-    int16_t mx = pointer(out.dx, &data->rem_x);
-    int16_t my = pointer(out.dy, &data->rem_y);
+    int16_t mx = pointer(out.dx, dt, &data->rem_x);
+    int16_t my = pointer(out.dy, dt, &data->rem_y);
 
     if (mx || my) {
         input_report_rel(dev, INPUT_REL_X, mx, false, K_FOREVER);

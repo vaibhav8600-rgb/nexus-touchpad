@@ -21,8 +21,21 @@ config NEXUS_TRACKPAD_SPEED
     default 200
 
 config NEXUS_TRACKPAD_ACCEL
-    int "Extra percent per px moved in one 10 ms frame"
-    default 25
+    int "Extra percent per px of finger travel per 10 ms"
+    default 33
+    help
+      Goes by finger speed, so it doesn't change with the report rate. 33
+      feels as 25 did when it went per report at the chip's old ~75 Hz.
+
+config NEXUS_TRACKPAD_REPORT_HZ
+    int "Touch reports per second while a finger is down"
+    default 120
+    range 40 140
+    help
+      Written to the FT6336U at start (10 Hz steps); the log shows what it
+      took. Each report is read on its INT pulse, so this is also the rate
+      pointer reports go to the host. ZMK sends each one at once over USB
+      and BLE.
 
 config NEXUS_TRACKPAD_SCROLL_PX
     int "Two-finger travel per wheel notch, touch px"
@@ -61,8 +74,11 @@ config NEXUS_TRACKPAD_LONG_PRESS_RIGHT
     default y
 
 config NEXUS_TRACKPAD_POLL_MS
-    int "Read interval while a finger is down, ms"
+    int "Backup read interval while a finger is down, ms"
     default 10
+    help
+      Reads normally follow the chip's INT pulse; this catches a lift or a
+      missed pulse.
 
 config NEXUS_TOUCHPAD_UI
     bool "Screen: trackpad, control center, scroll strip, brightness, deep sleep"
