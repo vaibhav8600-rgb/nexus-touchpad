@@ -32,6 +32,9 @@
 #if IS_ENABLED(CONFIG_ZMK_POINTING_SMOOTH_SCROLLING)
 #include <zmk/pointing/resolution_multipliers.h>
 #endif
+#if IS_ENABLED(CONFIG_ZMK_BLE)
+#include <zmk/endpoints.h>
+#endif
 
 #include "ft6336_frame.h"
 #include "gestures.h"
@@ -98,6 +101,9 @@ struct tp_data {
     bool waking;           /* this touch woke a dark screen: it does nothing else */
     bool strip_tap;        /* a lone finger on the strip that hasn't moved: maybe a tap */
     uint32_t strip_t;      /* when it landed */
+    int16_t rel[4];        /* x, y, wheel, pan not sent yet (Bluetooth busy) */
+    uint32_t held_t;       /* since when */
+    struct k_work_delayable send_work;
 };
 
 static enum ui_zone zone_at(int16_t x, int16_t y) {
@@ -155,7 +161,77 @@ static int16_t wheel(int16_t d, int units, int32_t *acc) {
  * input processor maps to Ctrl. */
 static const uint16_t button_code[] = {INPUT_BTN_0, INPUT_BTN_1, INPUT_BTN_2, INPUT_BTN_5};
 
+/*
+ * Bluetooth sends a report per connection event (~15 ms with Windows) at
+ * best; the chip makes one every ~13 ms. ZMK queues up to 20, so over
+ * Bluetooth the pointer trailed the finger by up to ~0.3 s. While a report
+ * is still waiting to go, movement and scroll add up here and go together in
+ * the next one: at most one waits. USB keeps up, so nothing waits there.
+ */
+extern struct k_msgq zmk_hog_mouse_msgq; /* ZMK's Bluetooth mouse queue, hog.c */
+
+#define HOLD_MAX_MS 50 /* never hold longer: a queue stuck while disconnected */
+
+static const uint16_t rel_code[] = {INPUT_REL_X, INPUT_REL_Y, INPUT_REL_WHEEL, INPUT_REL_HWHEEL};
+
+static bool ble_busy(void) {
+#if IS_ENABLED(CONFIG_ZMK_BLE)
+    return zmk_endpoint_get_selected().transport == ZMK_TRANSPORT_BLE &&
+           k_msgq_num_used_get(&zmk_hog_mouse_msgq) > 0;
+#else
+    return false;
+#endif
+}
+
+/* Send what's held, unless Bluetooth is still busy (then try again soon);
+ * now = send regardless, before a click so it lands where the pointer is. */
+static void send_rel(struct tp_data *data, bool now) {
+    int last = -1;
+
+    for (int i = 0; i < ARRAY_SIZE(data->rel); i++) {
+        if (data->rel[i]) {
+            last = i;
+        }
+    }
+    if (last < 0) {
+        return;
+    }
+    if (!now && ble_busy() && k_uptime_get_32() - data->held_t < HOLD_MAX_MS) {
+        k_work_reschedule(&data->send_work, K_MSEC(2));
+        return;
+    }
+    for (int i = 0; i <= last; i++) {
+        if (data->rel[i]) {
+            input_report_rel(data->dev, rel_code[i], data->rel[i], i == last, K_FOREVER);
+            data->rel[i] = 0;
+        }
+    }
+}
+
+static void send_work_fn(struct k_work *work) {
+    struct k_work_delayable *dwork = k_work_delayable_from_work(work);
+
+    send_rel(CONTAINER_OF(dwork, struct tp_data, send_work), false);
+}
+
+static void add_rel(struct tp_data *data, int16_t x, int16_t y, int16_t w, int16_t h) {
+    const int16_t d[] = {x, y, w, h};
+    bool held = false;
+
+    for (int i = 0; i < ARRAY_SIZE(d); i++) {
+        held |= data->rel[i] != 0;
+        data->rel[i] = CLAMP(data->rel[i] + d[i], INT16_MIN, INT16_MAX);
+    }
+    if (!held) {
+        data->held_t = k_uptime_get_32();
+    }
+    send_rel(data, false);
+}
+
 static void buttons(const struct device *dev, uint8_t mask, int value) {
+    if (mask) {
+        send_rel(dev->data, true);
+    }
     for (int b = 0; b < ARRAY_SIZE(button_code); b++) {
         if (mask & BIT(b)) {
             input_report_key(dev, button_code[b], value, true, K_FOREVER);
@@ -400,11 +476,6 @@ static void tp_work(struct k_work *work) {
     int16_t mx = pointer(out.dx, dt, &data->rem_x);
     int16_t my = pointer(out.dy, dt, &data->rem_y);
 
-    if (mx || my) {
-        input_report_rel(dev, INPUT_REL_X, mx, false, K_FOREVER);
-        input_report_rel(dev, INPUT_REL_Y, my, true, K_FOREVER);
-    }
-
     /* Two-finger scroll, its glide, and the strip: same direction rule (as
      * the phone app), see gesture_scroll_dir. */
     int16_t pan, whl;
@@ -422,12 +493,7 @@ static void tp_work(struct k_work *work) {
     data->acc_zoom -= notches * CONFIG_NEXUS_TRACKPAD_ZOOM_PX;
     wy += notches * units_per_notch(false);
 
-    if (wy) {
-        input_report_rel(dev, INPUT_REL_WHEEL, wy, true, K_FOREVER);
-    }
-    if (wx) {
-        input_report_rel(dev, INPUT_REL_HWHEEL, wx, true, K_FOREVER);
-    }
+    add_rel(data, mx, my, wy, wx);
 
     buttons(dev, out.click, 1);
     buttons(dev, out.click, 0);
@@ -486,6 +552,7 @@ static int tp_init(const struct device *dev) {
     data->panel_id = NO_ID;
     gestures_init(&data->g, &gcfg);
     k_work_init_delayable(&data->work, tp_work);
+    k_work_init_delayable(&data->send_work, send_work_fn);
 
     if (cfg->reset_gpio.port) {
         err = gpio_pin_configure_dt(&cfg->reset_gpio, GPIO_OUTPUT_ACTIVE);
