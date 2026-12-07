@@ -1,14 +1,15 @@
 /*
  * The screen (layout.h), in Apple's dark palette and type sizes:
  *
- *   home     the glass as a trackpad: a status row (NEXUS; a pill that says
- *            Scroll / Zoom / Drag while that's happening; connection and
- *            battery in the top right corner), the VAIBHAV TECH mark in the
- *            middle, and the scroll strip on the left
- *   control  pulled down from the top right corner, like an iPhone's: tiles
- *   center   for Bluetooth (tap: next device), battery, a brightness slider,
- *            output (tap: USB or Bluetooth) and screen off. Swipe up or tap
- *            an empty spot to close.
+ *   home     the glass as a trackpad, nothing else: the VAIBHAV TECH mark in
+ *            the middle, the scroll strip on the left, a short bar in the
+ *            top right corner to pull from, and a pill at the top that says
+ *            Scroll / Zoom / Drag only while that's happening
+ *   control  pulled down from the top right corner, like an iPhone's: NEXUS,
+ *   center   connection and battery along the top, then tiles for Bluetooth
+ *            (tap: next device), battery, a brightness slider, output (tap:
+ *            USB or Bluetooth) and screen off. Swipe up or tap an empty spot
+ *            to close.
  *
  * Every shape is painted a band of rows at a time from a function that
  * gives each pixel's colour, with anti-aliased edges and text
@@ -73,15 +74,15 @@ LOG_MODULE_REGISTER(nexus_ui, LOG_LEVEL_INF);
 
 #define ROWS 8 /* full-width rows per display write */
 
-/* Status row: caps centred on ST_CY. Right to left from the corner:
- * battery icon, percent, connection. The pill sits between NEXUS and them. */
+/* Top row (the control center's, and the home pill): caps centred on ST_CY.
+ * Right to left from the corner: battery icon, percent, connection. */
 #define ST_CY 20
 #define BATT_X 281
 #define PCT_X 242
 #define PCT_W 35
 #define CONN_X 206
 #define CONN_W 33
-#define PILL_W 88 /* with a label; 64 idle */
+#define PILL_W 88
 #define PILL_H 24
 
 /* Strip, a capsule centred in its touch zone. */
@@ -107,7 +108,7 @@ LOG_MODULE_REGISTER(nexus_ui, LOG_LEVEL_INF);
 #define SUN 31                           /* the slider's sun icon box */
 #define SUN_Y (CC_H2 - 46)               /* its top, in the slider */
 
-#define LEVEL_MIN 5 /* brightness floor, percent: the screen must stay visible */
+#define LEVEL_MIN 15 /* brightness floor, percent: the slider can't black the screen out */
 #define TAP_PX 12   /* a tap moves less than this */
 #define SWIPE_PX 40 /* swipe up this far to close */
 
@@ -411,25 +412,25 @@ static void draw_status(uint16_t bg) {
 #endif
 }
 
-/* The pill at the top: small and empty at rest, wider with a label. */
+/* A pill at the top saying Scroll / Zoom / Drag while that's happening;
+ * nothing there otherwise. */
 static void draw_pill(enum gesture_mode mode) {
     static const char *const label[] = {
         [MODE_IDLE] = NULL, [MODE_POINT] = NULL, [MODE_DRAG] = "Drag",
         [MODE_SCROLL] = "Scroll", [MODE_ZOOM] = "Zoom",
     };
     const char *s = label[mode];
-    int w = s ? PILL_W : 64, x = UI_W / 2 - w / 2, y = ST_CY - PILL_H / 2;
-    int side = (PILL_W - w) / 2;
+    int x = UI_W / 2 - PILL_W / 2, y = ST_CY - PILL_H / 2;
 
-    fill(UI_W / 2 - PILL_W / 2, y, side, PILL_H, C_PAD);
-    fill(x + w, y, side, PILL_H, C_PAD);
-    rrect(x, y, w, PILL_H, PILL_H * 8, C_BLACK, C_PAD);
-    if (s) {
-        int tw = text_w(&font_s, s, 0);
-
-        text(UI_W / 2 - tw / 2, text_y(&font_s, ST_CY), tw, AL_LEFT, &font_s, s, 0, C_WHITE,
-             C_BLACK);
+    if (!s) {
+        fill(x, y, PILL_W, PILL_H, C_PAD);
+        return;
     }
+    int tw = text_w(&font_s, s, 0);
+
+    rrect(x, y, PILL_W, PILL_H, PILL_H * 8, C_BLACK, C_PAD);
+    text(UI_W / 2 - tw / 2, text_y(&font_s, ST_CY), tw, AL_LEFT, &font_s, s, 0, C_WHITE,
+         C_BLACK);
 }
 
 /* Chevron pointing up or down, tip at (cx, tip_y). */
@@ -456,9 +457,10 @@ static void draw_home(void) {
     int w = text_w(&font_l, "VAIBHAV", 6);
 
     fill(0, 0, UI_W, UI_H, C_PAD);
-    wordmark(C_PAD);
-    draw_status(C_PAD);
     draw_pill(shown_mode);
+    /* Status lives in the control center; this short bar in the corner only
+     * shows where to pull it down from. */
+    rrect(UI_W - 16 - 36, 8, 36, 4, 32, C_GRAY3, C_PAD);
 
     /* Branding, faint, in the middle of the glass. */
     text(cx - w / 2, text_y(&font_l, UI_H / 2), w, AL_LEFT, &font_l, "VAIBHAV", 6, C_MARK, C_PAD);
@@ -562,8 +564,6 @@ static void status_work_fn(struct k_work *work) {
     if (panel) {
         draw_status(C_BLACK);
         draw_tiles();
-    } else {
-        draw_status(C_PAD);
     }
 }
 

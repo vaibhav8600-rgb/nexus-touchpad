@@ -170,7 +170,7 @@ Wheel-style scrolling instead of natural: set
 
 ```
 +--------------------------------+
-| NEXUS     ( Scroll )  BT1 87% []|  status row
+|           ( Scroll )      ---- |  pill only while scrolling; pull bar
 +--+-----------------------------+
 |^ |                             |
 |  |                             |
@@ -188,12 +188,10 @@ Held with the cable at the bottom. Apple's dark palette and type sizes
 text and rounded corners. A screen is drawn whole only when it changes;
 after that only the parts that change are redrawn.
 
-- **Status row**, drawn over the touch area (touches there still point):
-  NEXUS on the left; a black pill in the middle that widens to say
-  `Scroll`, `Zoom` or `Drag` while that's happening; the connection (`USB`
-  or `BT1`-`BT5`, white when connected, grey when not), battery percent and
-  an iPhone-style battery icon (green when plugged in, red at 20% or less)
-  in the top right corner.
+- **Nothing else on top**: the connection, battery and NEXUS live only in
+  the control center. A short bar in the top right corner marks where to
+  pull it down from, and a black pill at the top says `Scroll`, `Zoom` or
+  `Drag` only while that's happening.
 - **Touch area**: all the gestures above, with the VAIBHAV TECH mark faint in
   the middle.
 - **Strip** (left edge, 40 px ~ 6 mm touch zone, drawn as a thin capsule):
@@ -203,8 +201,8 @@ after that only the parts that change are redrawn.
 
 ### Control center
 
-Pull one finger down from the top right corner (the connection and
-battery readout), as on an iPhone. Swipe up anywhere or tap an empty spot to
+Pull one finger down from the top right corner (the short bar), as on an
+iPhone. NEXUS, the connection and the battery run along its top. Swipe up anywhere or tap an empty spot to
 close it; it also closes when the screen dims.
 
 | Tile | Shows | Tap |
@@ -215,7 +213,10 @@ close it; it also closes when the screen dims.
 | Output | USB or Bluetooth | switch between them |
 | Screen off | | backlight and panel off now; a touch wakes it |
 
-Brightness is kept in settings, so it survives restarts and deep sleep.
+Brightness is kept in settings, so it survives restarts and deep sleep. The
+slider stops at 15%, so it can't black the screen out; even then the control
+center still answers to touch, so pulling it down and sliding up works in
+the dark.
 
 The text is Aileron Regular (public domain), rendered at 13, 17 and 34 px
 into `src/font_aa.h` by `tools/gen_font.py` (needs Pillow); no graphics
@@ -238,7 +239,7 @@ no finger points. The zones and the drawing share one layout,
   sleep state), and the touch chip keeps scanning slowly. A touch wakes it:
   the touchpad restarts (about a second, then Bluetooth reconnects) and that
   touch only wakes it. Plugged into USB it never deep-sleeps.
-- **Battery**: shown in the corner and the control center, and reported to the host over
+- **Battery**: shown in the control center, and reported to the host over
   Bluetooth, like any ZMK keyboard.
 - **Bluetooth**: works like any ZMK device: pair it as "NEXUS Touchpad",
   `BT1`-`BT5` profiles, USB preferred when plugged in.

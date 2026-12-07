@@ -5,7 +5,7 @@
  * Touch reports these directly; the display is turned to match (madctl).
  *
  *   +--------------------------------+
- *   | NEXUS     ( Scroll )  BT1 87% []|  status row, over the touch area
+ *   |           ( Scroll )      ---- |  pill only while scrolling; pull bar
  *   +--+-----------------------------+
  *   |^ |                             |
  *   |  |                             |
@@ -17,15 +17,14 @@
  *   +--+-----------------------------+
  *                cable
  *
- * Pull a finger down from the top right corner (the connection and battery
- * readout, as on an iPhone) to open the control center; swipe it up or tap
- * an empty spot to close it.
+ * Pull a finger down from the top right corner (the short bar) to open the
+ * control center, which holds the connection, battery and brightness;
+ * swipe it up or tap an empty spot to close it.
  */
 #pragma once
 
 #define UI_W 320
 #define UI_H 480
-#define UI_TOP_H 40   /* status row: drawn only; touches there still point */
 #define UI_STRIP_W 40 /* ~6 mm */
 #define UI_STRIP_X 0  /* left edge */
 #define UI_PULL_X 200 /* top right corner, where the control center pulls down from */
