@@ -216,7 +216,7 @@ close it; it also closes when the screen dims.
 
 | Tile | Shows | Tap |
 |---|---|---|
-| Bluetooth | profile 1-5, Connected / Not connected / Ready to pair | next profile |
+| Bluetooth | profile 1-5, Connected / Not connected / Ready to pair | next profile; hold 1 s: forget this profile's device, so another can pair |
 | Battery | percent, a bar, plugged in or on battery | - |
 | Brightness | slider, drag up or down | - |
 | Output | USB or Bluetooth | switch between them |

@@ -7,9 +7,9 @@
  *            Scroll / Zoom / Drag only while that's happening
  *   control  pulled down from the top right corner, like an iPhone's: NEXUS,
  *   center   connection and battery along the top, then tiles for Bluetooth
- *            (tap: next device), battery, a brightness slider, output (tap:
- *            USB or Bluetooth) and screen off. Swipe up or tap an empty spot
- *            to close.
+ *            (tap: next device; hold: forget it), battery, a brightness
+ *            slider, output (tap: USB or Bluetooth) and screen off. Swipe up
+ *            or tap an empty spot to close.
  *
  * Every shape is painted a band of rows at a time from a function that
  * gives each pixel's colour, with anti-aliased edges and text
@@ -116,6 +116,7 @@ LOG_MODULE_REGISTER(nexus_ui, LOG_LEVEL_INF);
 
 #define LEVEL_MIN 15 /* brightness floor, percent: the slider can't black the screen out */
 #define TAP_PX 12   /* a tap moves less than this */
+#define FORGET_MS 1000 /* hold the Bluetooth tile this long to forget its device */
 #define SWIPE_PX 24 /* swipe up this far to close */
 
 BUILD_ASSERT(CONFIG_NEXUS_TOUCHPAD_OFF_AFTER_S > CONFIG_NEXUS_TOUCHPAD_DIM_AFTER_S,
@@ -878,7 +879,9 @@ static void draw_panel(void) {
     paint(CC_X2 + CC_IN, CC_Y3 + 12, 36, 36, moon_px, NULL);
     labels(CC_X2, CC_Y3 + 64, "Screen off", "Touch to wake");
 
-    text(0, text_y(&font_s, 432), UI_W, AL_CENTER, &font_s, "Swipe up to close", 0, C_GRAY3,
+    text(0, text_y(&font_s, 424), UI_W, AL_CENTER, &font_s, "Hold Bluetooth to forget its device",
+         0, C_GRAY3, C_BLACK);
+    text(0, text_y(&font_s, 442), UI_W, AL_CENTER, &font_s, "Swipe up to close", 0, C_GRAY3,
          C_BLACK);
     rrect(UI_W / 2 - 60, 458, 120, 5, 40, C_GRAY, C_BLACK); /* home indicator */
 }
@@ -1085,7 +1088,15 @@ void ui_panel_touch(enum ui_touch phase, int16_t x, int16_t y) {
     k_work_submit_to_queue(&ui_q, &ui_work);
 }
 
-enum target { T_NONE, T_BT, T_BATTERY, T_SLIDER, T_OUTPUT, T_SCREEN };
+/* T_DONE: a hold already acted; its lift does nothing. */
+enum target { T_NONE, T_BT, T_BATTERY, T_SLIDER, T_OUTPUT, T_SCREEN, T_DONE };
+
+/* The finger on the control center. */
+static struct {
+    bool down;
+    uint8_t target;
+    int16_t x0, y0, x, y;
+} pt;
 
 static bool inside(int x, int y, int rx, int ry, int rw, int rh) {
     return x >= rx && x < rx + rw && y >= ry && y < ry + rh;
@@ -1139,48 +1150,69 @@ static void tap(enum target t) {
     }
 }
 
-static void panel_touch(enum ui_touch phase, int16_t x, int16_t y) {
-    static struct {
-        bool down;
-        uint8_t target;
-        int16_t x0, y0, x, y;
-    } f;
+/* A finger held still on the Bluetooth tile: forget the device paired on
+ * this profile (ZMK's "clear bonds"), so another one can pair. */
+static void forget_work_fn(struct k_work *work) {
+    if (!panel || !pt.down || pt.target != T_BT) {
+        return;
+    }
+    pt.target = T_DONE;
+#if IS_ENABLED(CONFIG_ZMK_BLE)
+    LOG_INF("forgetting the device on BT%d", zmk_ble_active_profile_index() + 1);
+    zmk_ble_clear_bonds();
+#endif
+    draw_tiles(); /* clearing raises no event; show "Ready to pair" now */
+}
 
+static K_WORK_DELAYABLE_DEFINE(forget_work, forget_work_fn);
+
+static bool still(void) {
+    return abs(pt.x - pt.x0) < TAP_PX && abs(pt.y - pt.y0) < TAP_PX;
+}
+
+static void panel_touch(enum ui_touch phase, int16_t x, int16_t y) {
     if (!ready || !panel) {
-        f.down = false;
+        pt.down = false;
         return;
     }
     switch (phase) {
     case UI_DOWN:
-        f.down = true;
-        f.target = hit(x, y);
-        f.x0 = f.x = x;
-        f.y0 = f.y = y;
+        pt.down = true;
+        pt.target = hit(x, y);
+        pt.x0 = pt.x = x;
+        pt.y0 = pt.y = y;
+        if (pt.target == T_BT) {
+            k_work_reschedule_for_queue(&ui_q, &forget_work, K_MSEC(FORGET_MS));
+        }
         break;
     case UI_MOVE:
-        if (!f.down) {
+        if (!pt.down) {
             break;
         }
-        f.x = x;
-        f.y = y;
-        if (f.target == T_SLIDER) {
+        pt.x = x;
+        pt.y = y;
+        if (!still()) {
+            k_work_cancel_delayable(&forget_work); /* moved: not a hold */
+        }
+        if (pt.target == T_SLIDER) {
             slide(y);
-        } else if (f.y0 - y >= SWIPE_PX) {
-            f.down = false;
+        } else if (pt.y0 - y >= SWIPE_PX) {
+            pt.down = false;
             panel_close();
         }
         break;
     case UI_UP:
-        if (!f.down) {
+        k_work_cancel_delayable(&forget_work);
+        if (!pt.down) {
             break;
         }
-        f.down = false;
-        if (f.target == T_SLIDER) {
+        pt.down = false;
+        if (pt.target == T_SLIDER) {
 #if IS_ENABLED(CONFIG_SETTINGS)
             settings_save_one("nexus_ui/level", &level, sizeof(level));
 #endif
-        } else if (abs(f.x - f.x0) < TAP_PX && abs(f.y - f.y0) < TAP_PX) {
-            tap(f.target);
+        } else if (still()) {
+            tap(pt.target);
         }
         break;
     }
