@@ -65,15 +65,17 @@ static inline int ft6336_same(uint8_t n, const struct ft_point *a, uint8_t m,
 }
 
 /*
- * Finger tracking. With two fingers side by side the FT6336U can swap which
- * ID belongs to which finger from one report to the next, so each finger
- * would seem to leap onto the other. Instead every point gets the ID (0 or
- * 1) of the nearest finger in the last frame: the one that moved least to
- * get here, as fingers move a few px per report and never trade places.
+ * Finger tracking. With two fingers down, the FT6336U reports both in only
+ * about one report in four (measured on this panel): the rest report one
+ * finger, and which one alternates. Its own IDs can also swap. So the
+ * tracker remembers where each finger (ID 0 and 1) was last seen and gives
+ * every point the ID of the nearer one: fingers move a few px per report
+ * and never trade places. A second ID is only made when the chip reports
+ * two points at once, so one finger moving fast never becomes two.
  */
 struct ft_track {
-    struct ft_point last[2];
-    uint8_t n;
+    struct ft_point pos[2]; /* last seen, by ID */
+    uint8_t known;          /* bit per ID seen this touch */
 };
 
 static inline int32_t ft6336_dist2(const struct ft_point *a, const struct ft_point *b) {
@@ -84,37 +86,38 @@ static inline int32_t ft6336_dist2(const struct ft_point *a, const struct ft_poi
 
 static inline void ft6336_track(struct ft_track *t, uint8_t n, struct ft_point *pts) {
     if (n == 0) {
-        t->n = 0;
+        t->known = 0;
         return;
     }
-    if (t->n == 0) {
+    if (!t->known) {
         /* A new touch: number the fingers as they come. */
         for (int i = 0; i < n; i++) {
             pts[i].id = i;
         }
     } else if (n == 1) {
-        /* One finger left (or reported): the nearer of the last ones. */
-        int k = t->n == 2 && ft6336_dist2(&pts[0], &t->last[1]) <
-                                 ft6336_dist2(&pts[0], &t->last[0]);
+        /* One point: the nearer of the fingers seen so far, or the only one. */
+        if (t->known == 3) {
+            pts[0].id = ft6336_dist2(&pts[0], &t->pos[1]) < ft6336_dist2(&pts[0], &t->pos[0]);
+        } else {
+            pts[0].id = t->known == 2;
+        }
+    } else if (t->known == 3) {
+        /* Two points, two fingers known: the pairing that moves them least. */
+        int32_t same = ft6336_dist2(&pts[0], &t->pos[0]) + ft6336_dist2(&pts[1], &t->pos[1]);
+        int32_t swap = ft6336_dist2(&pts[0], &t->pos[1]) + ft6336_dist2(&pts[1], &t->pos[0]);
 
-        pts[0].id = t->last[k].id;
-    } else if (t->n == 1) {
-        /* A second finger landed: the nearer point keeps the old ID. */
-        int k = ft6336_dist2(&pts[1], &t->last[0]) < ft6336_dist2(&pts[0], &t->last[0]);
-
-        pts[k].id = t->last[0].id;
-        pts[1 - k].id = t->last[0].id ^ 1;
+        pts[0].id = swap < same;
+        pts[1].id = !pts[0].id;
     } else {
-        /* Two and two: keep the pairing that moves the fingers least. */
-        int32_t same = ft6336_dist2(&pts[0], &t->last[0]) + ft6336_dist2(&pts[1], &t->last[1]);
-        int32_t swap = ft6336_dist2(&pts[0], &t->last[1]) + ft6336_dist2(&pts[1], &t->last[0]);
-        int s = swap < same;
+        /* A second finger: the point nearer the known one keeps its ID. */
+        uint8_t k = t->known == 2;
+        int near1 = ft6336_dist2(&pts[1], &t->pos[k]) < ft6336_dist2(&pts[0], &t->pos[k]);
 
-        pts[0].id = t->last[s].id;
-        pts[1].id = t->last[1 - s].id;
+        pts[near1].id = k;
+        pts[!near1].id = !k;
     }
     for (int i = 0; i < n; i++) {
-        t->last[i] = pts[i];
+        t->pos[pts[i].id] = pts[i];
+        t->known |= 1 << pts[i].id;
     }
-    t->n = n;
 }

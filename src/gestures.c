@@ -3,16 +3,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-static struct gesture_point centroid(uint8_t n, const struct gesture_point *pts) {
-    struct gesture_point c = pts[0];
-
-    if (n == 2) {
-        c.x = (pts[0].x + pts[1].x) / 2;
-        c.y = (pts[0].y + pts[1].y) / 2;
-    }
-    return c;
-}
-
 static bool further_than(struct gesture_point a, struct gesture_point b, int px) {
     int32_t dx = a.x - b.x, dy = a.y - b.y;
 
@@ -55,26 +45,11 @@ static uint16_t step_of(int32_t dx, int32_t dy) {
     return a > b ? a : b;
 }
 
-static int find(uint8_t n, const struct gesture_point *pts, uint8_t id) {
-    for (int i = 0; i < n; i++) {
-        if (pts[i].id == id) {
-            return i;
-        }
-    }
-    return -1;
-}
-
 static void let_go(struct gestures *g, struct gesture_out *out) {
     if (g->tap_held) {
         g->tap_held = false;
         out->release |= GESTURE_BTN_LEFT;
     }
-}
-
-static void pair_up(struct gestures *g, struct gesture_point p, struct gesture_point o) {
-    g->pair = PAIR_UNDECIDED;
-    g->p_from = p;
-    g->o_from = o;
 }
 
 void gestures_init(struct gestures *g, const struct gesture_cfg *cfg) {
@@ -95,6 +70,17 @@ enum gesture_mode gestures_mode(const struct gestures *g) {
     return g->touching ? MODE_POINT : MODE_IDLE;
 }
 
+/* A second finger joined: from here on, watch what both do. */
+static void pair_up(struct gestures *g, uint32_t t) {
+    g->pair = PAIR_UNDECIDED;
+    g->f[0].from = g->f[0].pos;
+    g->f[1].from = g->f[1].pos;
+    g->fingers = 2;
+    if (t - g->start_t < GESTURE_SETTLE_MS) {
+        g->pend_dx = g->pend_dy = 0; /* likely the start of a two-finger gesture */
+    }
+}
+
 static void touch_down(struct gestures *g, uint8_t n, const struct gesture_point *pts,
                        uint32_t t, struct gesture_out *out) {
     g->touching = true;
@@ -104,15 +90,22 @@ static void touch_down(struct gestures *g, uint8_t n, const struct gesture_point
     g->pinching = false;
     g->gliding = false; /* a finger on the glass catches a coasting scroll */
     g->pair = PAIR_NONE;
-    g->missing = 0;
     g->last_step = 0;
     g->start_t = t;
-    g->fingers = n;
-    g->primary = pts[0].id;
+    g->fingers = 1;
+    g->primary = pts[0].id & 1;
     g->start = g->ref = pts[0];
     g->pend_dx = g->pend_dy = 0;
+    memset(g->f, 0, sizeof(g->f));
+    for (int i = 0; i < n; i++) {
+        struct gesture_finger *f = &g->f[pts[i].id & 1];
+
+        f->pos = f->from = pts[i];
+        f->t = t;
+        f->seen = true;
+    }
     if (n == 2) {
-        pair_up(g, pts[0], pts[1]);
+        pair_up(g, t);
     }
     g->drag_armed = g->tap_held && n == 1 && !reached(t, g->tap_deadline) &&
                     !further_than(pts[0], g->last_tap, GESTURE_DOUBLE_PX);
@@ -182,7 +175,7 @@ static void touch_up(struct gestures *g, uint32_t t, struct gesture_out *out) {
     }
     let_go(g, out);
     if (held < GESTURE_MULTI_TAP_MS) {
-        out->click |= g->fingers == 2 ? GESTURE_BTN_RIGHT : GESTURE_BTN_MIDDLE;
+        out->click |= GESTURE_BTN_RIGHT; /* two-finger tap */
     }
 }
 
@@ -204,16 +197,42 @@ static void glide(struct gestures *g, uint32_t t, struct gesture_out *out) {
     }
 }
 
-static void start_scroll(struct gestures *g, uint8_t n, const struct gesture_point *pts,
-                         int32_t ax, int32_t ay, uint32_t t, struct gesture_out *out) {
+/*
+ * The scroll follows the average movement of the fingers still down (seen
+ * within GESTURE_LOST_MS), each at its last known position. A finger the
+ * chip skipped this report counts as still; its movement arrives when it is
+ * reported again. When the set of fingers changes, re-anchor: no jump.
+ */
+static uint8_t scroll_fingers(const struct gestures *g, uint32_t t, int32_t *sx, int32_t *sy) {
+    uint8_t mask = 0;
+
+    *sx = *sy = 0;
+    for (int i = 0; i < 2; i++) {
+        const struct gesture_finger *f = &g->f[i];
+
+        if (f->seen && t - f->t <= GESTURE_LOST_MS) {
+            mask |= 1 << i;
+            *sx += f->pos.x - f->from.x;
+            *sy += f->pos.y - f->from.y;
+        }
+    }
+    return mask;
+}
+
+static void scroll_anchor(struct gestures *g, uint32_t t) {
+    g->s_active = scroll_fingers(g, t, &g->s_sumx, &g->s_sumy);
+    g->s_rx = g->s_ry = 0;
+}
+
+static void start_scroll(struct gestures *g, int32_t ax, int32_t ay, uint32_t t,
+                         struct gesture_out *out) {
     g->scrolling = true;
     g->moved = true;
     g->drag_armed = g->dragging = false;
     g->pend_dx = g->pend_dy = 0; /* the first finger's start was the scroll */
-    g->sref = centroid(n, pts);
-    g->prev_n = n;
     g->vx = g->vy = 0;
     g->scroll_t = t;
+    scroll_anchor(g, t);
     /* Lock to the axis the scroll starts on, unless it starts diagonal. */
     ax = labs(ax);
     ay = labs(ay);
@@ -221,27 +240,38 @@ static void start_scroll(struct gestures *g, uint8_t n, const struct gesture_poi
     let_go(g, out);
 }
 
-/* Scrolling: the fingers' centre, whichever of them the chip reports. A
- * finger appearing or vanishing moves the centre, so re-anchor then. */
-static void scroll_step(struct gestures *g, uint8_t n, const struct gesture_point *pts,
-                        uint32_t t, struct gesture_out *out) {
-    struct gesture_point c = centroid(n, pts);
+static void scroll_step(struct gestures *g, uint32_t t, struct gesture_out *out) {
+    int32_t sumx, sumy;
+    uint8_t mask = scroll_fingers(g, t, &sumx, &sumy);
+    int cnt = (mask & 1) + (mask >> 1);
 
-    if (n != g->prev_n) {
-        g->prev_n = n;
-        g->sref = c;
+    if (mask != g->s_active || !cnt) {
+        scroll_anchor(g, t);
+        g->scroll_t = t;
         return;
     }
 
-    int32_t dx = g->axis == AXIS_Y ? 0 : c.x - g->sref.x;
-    int32_t dy = g->axis == AXIS_X ? 0 : c.y - g->sref.y;
-    uint32_t dt = t - g->scroll_t;
+    g->s_rx += sumx - g->s_sumx;
+    g->s_ry += sumy - g->s_sumy;
+    g->s_sumx = sumx;
+    g->s_sumy = sumy;
 
-    g->sref = c;
+    int32_t dx = g->s_rx / cnt, dy = g->s_ry / cnt;
+
+    g->s_rx -= dx * cnt;
+    g->s_ry -= dy * cnt;
+    if (g->axis == AXIS_Y) {
+        dx = 0;
+    } else if (g->axis == AXIS_X) {
+        dy = 0;
+    }
     out->sx = dx;
     out->sy = dy;
+
+    uint32_t dt = t - g->scroll_t;
+
     if (dt > 0 && dt < 100) {
-        /* Average with the last estimate: one noisy report can't fling it. */
+        /* Average with the last estimate: one lumpy report can't fling it. */
         g->vx = (g->vx + dx * 256 / (int32_t)dt) / 2;
         g->vy = (g->vy + dy * 256 / (int32_t)dt) / 2;
     } else {
@@ -250,34 +280,22 @@ static void scroll_step(struct gestures *g, uint8_t n, const struct gesture_poin
     g->scroll_t = t;
 }
 
-static void start_pinch(struct gestures *g, uint8_t n, struct gesture_point p,
-                        struct gesture_point o, struct gesture_out *out) {
+static void start_pinch(struct gestures *g, struct gesture_out *out) {
     g->pinching = true;
     g->moved = true;
     g->drag_armed = g->dragging = false;
     g->pend_dx = g->pend_dy = 0;
-    g->gap = gap_of(p, o);
-    g->prev_n = n;
+    g->gap = gap_of(g->f[0].pos, g->f[1].pos);
     let_go(g, out);
     out->press |= GESTURE_BTN_ZOOM;
 }
 
-/* Pinching: the change in the gap between the two fingers. A frame with
- * one finger has no gap; re-anchor when the second comes back. */
-static void pinch_step(struct gestures *g, uint8_t n, const struct gesture_point *pts,
-                       struct gesture_out *out) {
-    if (n != 2) {
-        g->prev_n = n;
-        return;
-    }
+/* Pinching: the change in the gap between the fingers' last positions. */
+static void pinch_step(struct gestures *g, struct gesture_out *out) {
+    int16_t gap = gap_of(g->f[0].pos, g->f[1].pos);
 
-    int16_t gap = gap_of(pts[0], pts[1]);
-
-    if (g->prev_n == 2) {
-        out->zoom = gap - g->gap;
-    }
+    out->zoom = gap - g->gap;
     g->gap = gap;
-    g->prev_n = n;
 }
 
 void gestures_update(struct gestures *g, uint8_t n, const struct gesture_point *pts, uint32_t t,
@@ -303,69 +321,79 @@ void gestures_update(struct gestures *g, uint8_t n, const struct gesture_point *
         touch_down(g, n, pts, t, out);
         return;
     }
-    if (n > g->fingers) {
-        g->fingers = n;
+
+    /* Note where each reported finger is now. */
+    bool reported[2] = {false, false};
+    bool joined = false;
+
+    for (int i = 0; i < n; i++) {
+        uint8_t id = pts[i].id & 1;
+        struct gesture_finger *f = &g->f[id];
+
+        if (!f->seen) {
+            f->seen = true;
+            f->from = pts[i];
+            joined = id != g->primary;
+        }
+        f->pos = pts[i];
+        f->t = t;
+        reported[id] = true;
     }
+
     if (g->scrolling) {
-        scroll_step(g, n, pts, t, out);
+        scroll_step(g, t, out);
         return;
     }
     if (g->pinching) {
-        pinch_step(g, n, pts, out);
+        pinch_step(g, out);
         return;
     }
-
-    int ip = find(n, pts, g->primary);
-
-    if (ip < 0) {
-        /* The pointer finger isn't reported. A frame or two: the chip lost
-         * it, so wait. Longer: it lifted and another finger is still down,
-         * which takes over from where it is. */
-        if (++g->missing >= GESTURE_LOST_FRAMES) {
-            g->primary = pts[0].id;
-            g->start = g->ref = pts[0];
-            g->missing = 0;
-            g->last_step = 0;
-            g->pair = PAIR_NONE;
-            g->pend_dx = g->pend_dy = 0;
-        }
-        return;
+    if (joined && g->pair == PAIR_NONE) {
+        pair_up(g, t);
     }
-    g->missing = 0;
 
-    struct gesture_point p = pts[ip];
-    int io = n == 2 ? 1 - ip : -1;
+    uint8_t pid = g->primary, oid = pid ^ 1;
+    struct gesture_finger *pf = &g->f[pid], *of = &g->f[oid];
 
-    if (io >= 0 && g->pair == PAIR_NONE) {
-        pair_up(g, p, pts[io]);
-        if (t - g->start_t < GESTURE_SETTLE_MS) {
-            g->pend_dx = g->pend_dy = 0; /* likely the start of a two-finger gesture */
-        }
-    } else if (io < 0) {
-        g->pair = PAIR_NONE; /* the other finger lifted */
+    /* The pointer finger lifted (unreported for a while) and the other is
+     * still down: it takes over from where it is. */
+    if (g->pair != PAIR_NONE && !reported[pid] && reported[oid] &&
+        t - pf->t > GESTURE_LOST_MS) {
+        g->primary = oid;
+        g->start = g->ref = of->pos;
+        g->last_step = 0;
+        g->pair = PAIR_REST;
+        g->pend_dx = g->pend_dy = 0;
+        return;
     }
 
     if (g->pair == PAIR_UNDECIDED) {
-        struct gesture_point o = pts[io];
-        int32_t px = p.x - g->p_from.x, py = p.y - g->p_from.y;
-        int32_t ox = o.x - g->o_from.x, oy = o.y - g->o_from.y;
-        bool both = further_than(p, g->p_from, GESTURE_SLOP_PX) &&
-                    further_than(o, g->o_from, GESTURE_SLOP_PX);
+        int32_t px = pf->pos.x - pf->from.x, py = pf->pos.y - pf->from.y;
+        int32_t ox = of->pos.x - of->from.x, oy = of->pos.y - of->from.y;
+        bool both = further_than(pf->pos, pf->from, GESTURE_SLOP_PX) &&
+                    further_than(of->pos, of->from, GESTURE_SLOP_PX);
 
         if (both && px * ox + py * oy > 0) {
-            start_scroll(g, n, pts, px + ox, py + oy, t, out);
+            start_scroll(g, px + ox, py + oy, t, out);
             return;
         }
-        if (both && abs(gap_of(p, o) - gap_of(g->p_from, g->o_from)) >= GESTURE_PINCH_PX) {
-            start_pinch(g, n, p, o, out);
+        if (both && abs(gap_of(pf->pos, of->pos) - gap_of(pf->from, of->from)) >=
+                        GESTURE_PINCH_PX) {
+            start_pinch(g, out);
             return;
         }
-        if (further_than(p, g->p_from, GESTURE_REST_PX) ||
-            further_than(o, g->o_from, GESTURE_REST_PX)) {
+        if (further_than(pf->pos, pf->from, GESTURE_REST_PX) ||
+            further_than(of->pos, of->from, GESTURE_REST_PX)) {
             g->pair = PAIR_REST; /* one moves, one rests: the first finger points */
         }
     }
 
+    /* The pointer moves only on its own finger's reports. */
+    if (!reported[pid]) {
+        return;
+    }
+
+    struct gesture_point p = pf->pos;
     int16_t dx = p.x - g->ref.x, dy = p.y - g->ref.y;
     uint16_t step = step_of(dx, dy);
 

@@ -118,10 +118,11 @@ int main(void) {
     CHECK("scroll", sum.sy == -30 && sum.sx == 0 && sum.dx == 0 && sum.dy == 0 &&
                         sum.click == 0);
 
-    /* The chip loses one of the two fingers for three frames mid-scroll:
-     * scrolling carries on from the one it still reports. Scroll starts at
-     * frame 2; moving frames 3 (two fingers), 5, 6 (one), 8 (two); 4 and 7
-     * only re-anchor. */
+    /* The chip skips one of the two fingers for three frames mid-scroll:
+     * the scroll is the fingers' average movement from their last known
+     * positions, so the skipped finger's 20 px arrive when it's back and
+     * nothing is lost. Scroll starts at frame 2; frames 3-8 bring each
+     * finger 30 px up: -30. */
     reset(true, true);
     for (int i = 0; i <= 8; i++) {
         uint8_t n = (i >= 4 && i <= 6) ? 1 : 2;
@@ -129,8 +130,34 @@ int main(void) {
         frame(n, 100, 300 - 5 * i, 160, 300 - 5 * i, i * 10);
     }
     frame(0, 0, 0, 0, 0, 100);
-    CHECK("finger lost mid-scroll", sum.sy == -20 && sum.dx == 0 && sum.dy == 0 &&
-                                        sum.click == 0);
+    CHECK("finger skipped mid-scroll", sum.sy == -30 && sum.dx == 0 && sum.dy == 0 &&
+                                           sum.click == 0);
+
+    /* The pattern recorded on the glass: with two fingers down the chip
+     * reports both only now and then, otherwise one, alternating. Both
+     * fingers slide up 4 px per report (36 reports, 144 px). It must scroll
+     * the whole way, about 140 px, and never move the pointer. */
+    reset(true, true);
+    {
+        static const uint8_t seen[] = {3, 1, 3, 2, 1, 1, 3, 3, 2, 2, 2, 1, 3, 2, 1, 2, 3, 1,
+                                       1, 2, 3, 2, 1, 1, 3, 2, 2, 1, 3, 1, 2, 2, 3, 1, 2, 3};
+
+        for (int i = 0; i < (int)sizeof(seen); i++) {
+            struct gesture_point pts[2];
+            uint8_t n = 0;
+
+            if (seen[i] & 1) {
+                pts[n++] = (struct gesture_point){225, 300 - 4 * i, 0};
+            }
+            if (seen[i] & 2) {
+                pts[n++] = (struct gesture_point){150, 300 - 4 * i, 1};
+            }
+            apply(n, pts, i * 13);
+        }
+        frame(0, 0, 0, 0, 0, 36 * 13);
+        CHECK("alternating reports scroll", sum.sy <= -125 && sum.sy >= -144 &&
+                                                sum.dx == 0 && sum.dy == 0 && sum.sx == 0);
+    }
 
     /* Pointer lock at scroll start: the first finger moves 20 px before the
      * second one lands 50 ms in. The pointer never moves; the touch scrolls. */
@@ -161,8 +188,9 @@ int main(void) {
     CHECK("finger lands", sum.sx == 0 && sum.dx == 0 && sum.click == GESTURE_BTN_RIGHT);
 
     /* Finger left behind after a scroll keeps scrolling, never moves the
-     * pointer. Scroll starts at frame 2 (frames 3, 4: -10); the leftover
-     * finger re-anchors, then moves up 4 x 10. */
+     * pointer. Scroll starts at frame 2 (frames 3, 4: -10). Within 100 ms
+     * the lifted finger still counts, as still, so the leftover finger's
+     * 40 px count half: -20. */
     reset(true, true);
     for (int i = 0; i <= 4; i++) {
         frame(2, 100, 300 - 5 * i, 160, 300 - 5 * i, i * 10);
@@ -171,7 +199,7 @@ int main(void) {
         frame(1, 100, 280 - 10 * i, 0, 0, 50 + i * 10);
     }
     frame(0, 0, 0, 0, 0, 120);
-    CHECK("leftover finger", sum.dx == 0 && sum.dy == 0 && sum.sy == -50);
+    CHECK("leftover finger", sum.dx == 0 && sum.dy == 0 && sum.sy == -30);
 
     /* Axis lock: a mostly vertical scroll with a little sideways drift
      * scrolls straight. Starts at frame 2; frames 3-8 scroll 6 x -6. */
@@ -266,31 +294,36 @@ int main(void) {
     CHECK("resting second finger", sum.dx == 100 && sum.dy == 0 && sum.sx == 0 &&
                                        sum.sy == 0 && sum.click == 0);
 
-    /* The chip reports only the other finger for two frames, then the first
-     * again: the pointer neither jumps there nor back. 100 -> 180 = 80 px. */
+    /* The chip reports a far point as the only finger for two frames, then
+     * the finger again (it merged two, or swapped). With one finger known
+     * the tracker keeps ID 0, so the engine sees two leaps: both ignored.
+     * Real movement 100 -> 160, then 170 -> 180 (the step back into place
+     * is a leap too): 60 + 10. */
     reset(true, true);
     for (int i = 0; i <= 6; i++) {
         frame(1, 100 + 10 * i, 100, 0, 0, i * 10);
     }
-    one(1, 250, 400, 70);
-    one(1, 250, 400, 80);
+    one(0, 250, 400, 70);
+    one(0, 250, 400, 80);
     one(0, 170, 100, 90);
     one(0, 180, 100, 100);
     frame(0, 0, 0, 0, 0, 110);
-    CHECK("other finger reported alone", sum.dx == 80 && sum.dy == 0 && sum.sx == 0);
+    CHECK("far point ignored", sum.dx == 70 && sum.dy == 0 && sum.sx == 0);
 
-    /* First finger lifts while a second is down: after a few frames the
-     * second takes over from where it is, with no jump. It then moves 30. */
+    /* First finger lifts while a second is down. The chip skips fingers for
+     * up to ~100 ms, so only after that does the second take over, from
+     * where it is, with no jump. It then moves 30. */
     reset(true, true);
     frame(1, 100, 100, 0, 0, 0);
     frame(2, 100, 100, 200, 200, 10);
-    one(1, 200, 200, 20);
-    one(1, 200, 200, 30);
-    one(1, 200, 200, 40);
-    one(1, 210, 200, 50);
-    one(1, 220, 200, 60);
-    one(1, 230, 200, 70);
-    frame(0, 0, 0, 0, 0, 80);
+    for (uint32_t t = 20; t <= 120; t += 20) {
+        one(1, 200, 200, t);
+    }
+    CHECK("no takeover too early", sum.dx == 0 && sum.dy == 0);
+    one(1, 210, 200, 130);
+    one(1, 220, 200, 140);
+    one(1, 230, 200, 150);
+    frame(0, 0, 0, 0, 0, 160);
     CHECK("second finger takes over", sum.dx == 30 && sum.dy == 0 && sum.sx == 0 &&
                                           sum.click == 0);
 
@@ -431,6 +464,29 @@ int main(void) {
 
     ft6336_track(&trk, 1, e);
     CHECK("track new touch", e[0].id == 0);
+
+    /* Alternating single reports, as recorded: each goes to the nearer of
+     * the two fingers seen, whatever ID the chip gave it. */
+    struct ft_track t2 = {0};
+    struct ft_point pair[2] = {{225, 199, 0, 0, 0}, {151, 300, 1, 0, 0}};
+    struct ft_point only_b[1] = {{152, 296, 0, 0, 0}};
+    struct ft_point only_a[1] = {{226, 195, 1, 0, 0}};
+
+    ft6336_track(&t2, 2, pair);
+    ft6336_track(&t2, 1, only_b);
+    CHECK("track only B", only_b[0].id == 1);
+    ft6336_track(&t2, 1, only_a);
+    CHECK("track only A", only_a[0].id == 0);
+
+    /* With one finger known, a single point is that finger however far it
+     * is: a second ID only comes from a report of two. */
+    struct ft_track t3 = {0};
+    struct ft_point s1[1] = {{100, 100, 0, 0, 0}};
+    struct ft_point s2[1] = {{250, 400, 5, 0, 0}};
+
+    ft6336_track(&t3, 1, s1);
+    ft6336_track(&t3, 1, s2);
+    CHECK("track one finger stays one", s2[0].id == 0);
 
     puts("gestures, zones, frames and tracking: all passed");
     return 0;

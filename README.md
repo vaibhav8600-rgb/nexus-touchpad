@@ -135,10 +135,18 @@ Wheel-style scrolling instead of natural: set
   then a double one, and acceleration would make the pointer lurch.
 - **Garbage frames are dropped:** a point count over two, touch ID 15, or a
   lifted point never reaches the gestures.
-- **Fingers are tracked by position.** With two fingers side by side the
-  chip can swap their IDs from one report to the next, so each would seem
-  to leap onto the other and a scroll never starts. Each point instead gets
-  the ID of the nearest finger in the last report (`ft6336_track`).
+- **Fingers are tracked by position.** Recorded on this panel: with two
+  fingers down the chip reports both in only about one report in four; the
+  rest carry one finger, and which one alternates. Its IDs can swap too.
+  The tracker remembers where both fingers were and gives each point the
+  ID of the nearer one (`ft6336_track`); a second finger only appears when
+  the chip reports two at once.
+- **Two-finger gestures use last known positions.** A scroll is the
+  average movement of both fingers, each at its last reported position, so
+  a skipped finger's movement arrives when it's reported again rather than
+  being lost. The pointer moves only on its own finger's reports, and the
+  other finger takes over only after the first has been unreported for
+  100 ms (the chip skips a finger for up to ~8 reports).
 - **Leaps are ignored.** With two fingers close together the chip can
   report one point that jumps to the other finger, or halfway. A step over
   ~6 mm in one report, far beyond the step before it, is not a finger: the
