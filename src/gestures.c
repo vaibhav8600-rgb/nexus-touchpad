@@ -70,9 +70,25 @@ enum gesture_mode gestures_mode(const struct gestures *g) {
     return g->touching ? MODE_POINT : MODE_IDLE;
 }
 
+/*
+ * mover has moved and still hasn't: still is resting. Only once the pair has
+ * been down GESTURE_REST_MS (a scrolling finger may start late) and while
+ * still keeps being reported (one that vanished was merged, not resting).
+ */
+static bool rests(const struct gestures *g, const struct gesture_finger *mover,
+                  const struct gesture_finger *still, uint32_t t) {
+    if (t - g->pair_t < GESTURE_REST_MS || t - still->t > GESTURE_LOST_MS) {
+        return false;
+    }
+    return (further_than(mover->pos, mover->from, GESTURE_REST_PX) &&
+            !further_than(still->pos, still->from, GESTURE_SLOP_PX)) ||
+           further_than(mover->pos, mover->from, 6 * GESTURE_REST_PX);
+}
+
 /* A second finger joined: from here on, watch what both do. */
 static void pair_up(struct gestures *g, uint32_t t) {
     g->pair = PAIR_UNDECIDED;
+    g->pair_t = t;
     g->f[0].from = g->f[0].pos;
     g->f[1].from = g->f[1].pos;
     g->fingers = 2;
@@ -137,8 +153,11 @@ static void touch_up(struct gestures *g, uint32_t t, struct gesture_out *out) {
     }
 
     /* Pointer movement still held back: send it, unless a second finger
-     * never showed what it was doing (then it was a two-finger tap). */
-    if (g->pair != PAIR_UNDECIDED) {
+     * never showed what it was doing and nothing moved (a two-finger tap).
+     * A pointer move beside a finger that stayed still is sent too. */
+    if (g->pair != PAIR_UNDECIDED ||
+        (g->moved && !further_than(g->f[g->primary ^ 1].pos, g->f[g->primary ^ 1].from,
+                                   GESTURE_SLOP_PX))) {
         out->dx = g->pend_dx;
         out->dy = g->pend_dy;
     }
@@ -333,7 +352,23 @@ void gestures_update(struct gestures *g, uint8_t n, const struct gesture_point *
         if (!f->seen) {
             f->seen = true;
             f->from = pts[i];
+            f->last_step = 0;
+            f->has_suspect = false;
             joined = id != g->primary;
+        } else {
+            uint16_t step = step_of(pts[i].x - f->pos.x, pts[i].y - f->pos.y);
+            bool confirms = f->has_suspect && step_of(pts[i].x - f->suspect.x,
+                                                      pts[i].y - f->suspect.y) <= GESTURE_JUMP_PX;
+
+            if (step > GESTURE_JUMP_PX && step > 3 * f->last_step && !confirms) {
+                /* One report that leaps: a ghost or a merge. Hold it until
+                 * the next report says whether the finger really is there. */
+                f->suspect = pts[i];
+                f->has_suspect = true;
+                continue;
+            }
+            f->has_suspect = false;
+            f->last_step = step;
         }
         f->pos = pts[i];
         f->t = t;
@@ -367,25 +402,46 @@ void gestures_update(struct gestures *g, uint8_t n, const struct gesture_point *
         return;
     }
 
-    if (g->pair == PAIR_UNDECIDED) {
-        int32_t px = pf->pos.x - pf->from.x, py = pf->pos.y - pf->from.y;
-        int32_t ox = of->pos.x - of->from.x, oy = of->pos.y - of->from.y;
-        bool both = further_than(pf->pos, pf->from, GESTURE_SLOP_PX) &&
-                    further_than(of->pos, of->from, GESTURE_SLOP_PX);
+    /* The second finger vanished before the pair was decided, while the
+     * first moves on: the chip merged two fingers into one. Scroll with the
+     * one it still reports. */
+    if (g->pair == PAIR_UNDECIDED && !reported[oid] && t - of->t > GESTURE_LOST_MS &&
+        further_than(pf->pos, pf->from, GESTURE_SLOP_PX)) {
+        start_scroll(g, pf->pos.x - pf->from.x, pf->pos.y - pf->from.y, t, out);
+        return;
+    }
 
-        if (both && px * ox + py * oy > 0) {
-            start_scroll(g, px + ox, py + oy, t, out);
-            return;
+    int32_t px = pf->pos.x - pf->from.x, py = pf->pos.y - pf->from.y;
+    int32_t ox = of->pos.x - of->from.x, oy = of->pos.y - of->from.y;
+
+    if (g->pair == PAIR_UNDECIDED) {
+        if (further_than(pf->pos, pf->from, GESTURE_SLOP_PX) &&
+            further_than(of->pos, of->from, GESTURE_SLOP_PX)) {
+            /* Shared movement (twice it, to stay in integers) against the
+             * change in the gap between them. */
+            int32_t cx = px + ox, cy = py + oy;
+            int32_t c2 = cx * cx + cy * cy; /* (2 x shared)^2 */
+            int32_t dg = abs(gap_of(pf->pos, of->pos) - gap_of(pf->from, of->from));
+
+            if (c2 > 4 * GESTURE_SLOP_PX * GESTURE_SLOP_PX && c2 >= 4 * dg * dg &&
+                4 * (px * ox + py * oy) > -c2) {
+                start_scroll(g, cx, cy, t, out);
+                return;
+            }
+            if (dg >= GESTURE_PINCH_PX && dg * dg >= c2) {
+                start_pinch(g, out);
+                return;
+            }
         }
-        if (both && abs(gap_of(pf->pos, of->pos) - gap_of(pf->from, of->from)) >=
-                        GESTURE_PINCH_PX) {
-            start_pinch(g, out);
-            return;
-        }
-        if (further_than(pf->pos, pf->from, GESTURE_REST_PX) ||
-            further_than(of->pos, of->from, GESTURE_REST_PX)) {
+        if (rests(g, pf, of, t) || rests(g, of, pf, t)) {
             g->pair = PAIR_REST; /* one moves, one rests: the first finger points */
         }
+    } else if (g->pair == PAIR_REST && reported[oid] &&
+               further_than(of->pos, of->from, GESTURE_REST_PX) && px * ox + py * oy > 0) {
+        /* The "resting" finger has started moving with the pointer finger
+         * after all: it's a scroll. */
+        start_scroll(g, px + ox, py + oy, t, out);
+        return;
     }
 
     /* The pointer moves only on its own finger's reports. */

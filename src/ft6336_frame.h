@@ -50,6 +50,17 @@ static inline uint8_t ft6336_parse(const uint8_t *buf, struct ft_point *pts) {
     return n;
 }
 
+/*
+ * A ghost report. A self-capacitive panel sees rows and columns, so two
+ * fingers at (x1, y1) and (x2, y2) also light the crossings (x1, y2) and
+ * (x2, y1), and now and then the chip reports one: recorded as two points
+ * sharing an exact x or y, like (306,397) (306,270) or (205,105) twice.
+ * Real fingers almost never do (5 of 1266 two-point reports, all ghosts).
+ */
+static inline int ft6336_ghost(uint8_t n, const struct ft_point *pts) {
+    return n == 2 && (pts[0].x == pts[1].x || pts[0].y == pts[1].y);
+}
+
 /* Same fingers at the same places: the chip has not reported anything new. */
 static inline int ft6336_same(uint8_t n, const struct ft_point *a, uint8_t m,
                               const struct ft_point *b) {

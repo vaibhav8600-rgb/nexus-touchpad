@@ -82,9 +82,14 @@ static enum ui_zone zone_at(int16_t x) {
 #endif
 }
 
+/* Acceleration grows with the step only up to here: uncapped, one 47 px
+ * report (a finger rolling off the glass) flung the pointer 740 counts. */
+#define ACCEL_CAP_PX 24
+
 /* ponytail: linear speed + per-frame accel; tune on the real glass. */
 static int16_t pointer(int16_t d, int32_t *rem) {
-    int32_t v = d * (CONFIG_NEXUS_TRACKPAD_SPEED + CONFIG_NEXUS_TRACKPAD_ACCEL * abs(d)) + *rem;
+    int32_t a = MIN(abs(d), ACCEL_CAP_PX);
+    int32_t v = d * (CONFIG_NEXUS_TRACKPAD_SPEED + CONFIG_NEXUS_TRACKPAD_ACCEL * a) + *rem;
     int32_t out = v / 100;
 
     *rem = v - out * 100;
@@ -196,6 +201,14 @@ static void tp_work(struct k_work *work) {
     } else {
         data->errors = 0;
         n = r;
+    }
+
+    /* A ghost report (a crossing point, not a finger) is skipped, before it
+     * can confuse the tracker: like a repeat, it carries nothing new. */
+    if (ft6336_ghost(n, raw)) {
+        LOG_DBG("ghost skipped: (%d,%d) (%d,%d)", raw[0].x, raw[0].y, raw[1].x, raw[1].y);
+        k_work_reschedule(dwork, K_MSEC(CONFIG_NEXUS_TRACKPAD_POLL_MS));
+        return;
     }
 
     /* The chip's own IDs can swap between two fingers side by side. */

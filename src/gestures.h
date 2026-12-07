@@ -26,7 +26,16 @@
  *
  * The FT6336U can also report one point that leaps to the other finger, or
  * halfway, when two are close. A leap no finger makes in one report
- * (GESTURE_JUMP_PX, and well beyond the last step) is ignored.
+ * (GESTURE_JUMP_PX, and well beyond the last step) is ignored unless the
+ * next report confirms it.
+ *
+ * Deciding what a pair is doing, from recorded touches: both moving
+ * together scroll even if one starts ~50 ms late; a pinch needs the gap to
+ * change clearly more than the fingers move together; a finger only counts
+ * as resting once it has stayed still, and kept being reported, for
+ * GESTURE_REST_MS; and a second finger that stops being reported before any
+ * of that was decided was merged into the first by the chip, so the touch
+ * scrolls.
  *
  * A tap presses left at once but holds it for GESTURE_DOUBLE_MS: touch
  * again nearby in that time and the drag continues the same press, as on a
@@ -58,6 +67,8 @@
 #define GESTURE_SETTLE_MS 60   /* second finger of a scroll lands within this */
 #define GESTURE_REST_PX 24     /* one finger of a pair moved this far, the other
                                 * hasn't: it's resting, the first finger points */
+#define GESTURE_REST_MS 120    /* ...but only after the pair has been down this long:
+                                * a scrolling finger can start ~50 ms after the other */
 #define GESTURE_PINCH_PX 16    /* the fingers' gap changed this much: a pinch */
 #define GESTURE_JUMP_PX 40     /* ~6 mm in one report: no real finger, a chip glitch */
 #define GESTURE_LOST_MS 100    /* a finger unreported this long has lifted (the chip
@@ -98,11 +109,13 @@ struct gesture_out {
 enum gesture_pair { PAIR_NONE, PAIR_UNDECIDED, PAIR_REST };
 
 /* One finger of this touch, by ID: where it is, where it started its part in
- * a pair, and when the chip last reported it. */
+ * a pair, and when the chip last reported it. A report that leaps far from
+ * it is held as a suspect and only believed if the next one agrees. */
 struct gesture_finger {
-    struct gesture_point pos, from;
+    struct gesture_point pos, from, suspect;
     uint32_t t;
-    bool seen;
+    uint16_t last_step;
+    bool seen, has_suspect;
 };
 enum gesture_axis { AXIS_FREE, AXIS_X, AXIS_Y };
 
@@ -122,6 +135,7 @@ struct gestures {
     uint8_t primary; /* touch ID of the finger that moves the pointer */
     uint16_t last_step; /* the pointer finger's last step, px, for the jump guard */
     uint32_t start_t, tap_deadline;
+    uint32_t pair_t;                     /* when the second finger joined */
     struct gesture_point start, ref, last_tap;
     struct gesture_finger f[2];          /* by touch ID */
     uint8_t s_active;                    /* scroll: fingers averaged (bit per ID) */

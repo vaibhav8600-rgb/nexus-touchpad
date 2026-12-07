@@ -141,6 +141,17 @@ Wheel-style scrolling instead of natural: set
   The tracker remembers where both fingers were and gives each point the
   ID of the nearer one (`ft6336_track`); a second finger only appears when
   the chip reports two at once.
+- **Ghost reports are skipped.** Two fingers also light the crossings of
+  their rows and columns, and the chip now and then reports one: two points
+  sharing an exact x or y. Real fingers practically never do (5 of 1266
+  recorded two-point reports, all ghosts), so such a report is dropped.
+- **Deciding what two fingers are doing**, tuned on recorded touches: they
+  scroll when they move together, even if one starts ~50 ms late; a pinch
+  needs the gap to change clearly more than they move together; a finger is
+  resting only after staying still, and being reported, for 120 ms; and a
+  second finger that the chip stops reporting before any of that was decided
+  was merged into the first, so the touch scrolls. Replaying the recorded
+  touches, 70 of 72 two-finger slides scroll with the pointer still (was 52).
 - **Two-finger gestures use last known positions.** A scroll is the
   average movement of both fingers, each at its last reported position, so
   a skipped finger's movement arrives when it's reported again rather than

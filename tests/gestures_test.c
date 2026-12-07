@@ -281,8 +281,23 @@ int main(void) {
     CHECK("pinch in", sum.zoom == -40 && sum.release == GESTURE_BTN_ZOOM);
 
     /* The reported case: one finger moving, a second finger placed beside it
-     * and left resting. The pointer keeps following the first finger, all
-     * 100 px of it, and nothing scrolls. */
+     * and left resting. The pointer keeps following the first finger and
+     * nothing scrolls. Resting is decided 120 ms after the second finger
+     * lands (t180); everything held back until then arrives with it. */
+    reset(true, true);
+    for (int i = 0; i <= 5; i++) {
+        frame(1, 100 + 10 * i, 100, 0, 0, i * 10);
+    }
+    for (int i = 6; i <= 20; i++) {
+        frame(2, 100 + 10 * i, 100, 250, 400, i * 10);
+    }
+    CHECK("resting second finger", sum.dx == 200 && sum.dy == 0 && sum.sx == 0 &&
+                                       sum.sy == 0);
+    frame(0, 0, 0, 0, 0, 210);
+    CHECK("resting second finger, lift", sum.dx == 200 && sum.click == 0);
+
+    /* A short pointer move beside a resting finger, lifted before resting
+     * is decided: still sent, at the lift. */
     reset(true, true);
     for (int i = 0; i <= 5; i++) {
         frame(1, 100 + 10 * i, 100, 0, 0, i * 10);
@@ -291,8 +306,54 @@ int main(void) {
         frame(2, 100 + 10 * i, 100, 250, 400, i * 10);
     }
     frame(0, 0, 0, 0, 0, 110);
-    CHECK("resting second finger", sum.dx == 100 && sum.dy == 0 && sum.sx == 0 &&
-                                       sum.sy == 0 && sum.click == 0);
+    CHECK("short move beside a resting finger", sum.dx == 100 && sum.sy == 0 && sum.click == 0);
+
+    /* Recorded: both fingers scrolling, the second starting 50 ms late. Not
+     * mistaken for a resting finger: it scrolls, the pointer stays put. */
+    reset(true, true);
+    for (int i = 0; i <= 12; i++) {
+        int late = i > 5 ? i - 5 : 0;
+
+        frame(2, 200, 300 - 5 * i, 120, 300 - 5 * late, i * 10);
+    }
+    frame(0, 0, 0, 0, 0, 130);
+    CHECK("late second finger scrolls", sum.sy < 0 && sum.dx == 0 && sum.dy == 0);
+
+    /* Recorded: the second finger is reported once, then the chip merges
+     * it into the first for the rest of the touch. After 100 ms without it
+     * the touch scrolls with the finger that's left, and the pointer never
+     * moves. */
+    reset(true, true);
+    frame(1, 200, 300, 0, 0, 0);
+    frame(2, 200, 295, 120, 300, 10);
+    for (int i = 2; i <= 20; i++) {
+        frame(1, 200, 300 - 5 * i, 0, 0, i * 10);
+    }
+    frame(0, 0, 0, 0, 0, 210);
+    CHECK("merged fingers scroll", sum.sy < 0 && sum.dx == 0 && sum.dy == 0);
+
+    /* Recorded: a ghost report puts the second finger 104 px away for one
+     * report, then it's back. Ignored: the pair still scrolls. */
+    reset(true, true);
+    frame(2, 108, 255, 212, 110, 0);
+    frame(2, 108, 255, 108, 110, 14);
+    frame(2, 108, 255, 212, 110, 15);
+    for (int i = 1; i <= 10; i++) {
+        frame(2, 108, 255 + 6 * i, 212, 110 + 6 * i, 15 + i * 14);
+    }
+    frame(0, 0, 0, 0, 0, 170);
+    CHECK("ghost leap ignored", sum.sy > 0 && sum.dx == 0 && sum.dy == 0);
+
+    /* A finger that rested long enough to count as resting, then starts
+     * moving with the pointer finger: from then on it's a scroll. */
+    reset(true, true);
+    for (int i = 0; i <= 30; i++) {
+        int late = i > 15 ? i - 15 : 0;
+
+        frame(2, 100, 400 - 5 * i, 200, 400 - 5 * late, i * 10);
+    }
+    frame(0, 0, 0, 0, 0, 310);
+    CHECK("rest then scroll", sum.dy < 0 && sum.sy < 0);
 
     /* The chip reports a far point as the only finger for two frames, then
      * the finger again (it merged two, or swapped). With one finger known
@@ -327,8 +388,8 @@ int main(void) {
     CHECK("second finger takes over", sum.dx == 30 && sum.dy == 0 && sum.sx == 0 &&
                                           sum.click == 0);
 
-    /* One report leaps 60 px and the next leaps back (two fingers merged):
-     * both ignored. The real steps of 2 px still count. */
+    /* One report leaps 60 px (two fingers merged), the next is back in
+     * place: the leap is ignored, the real 2 px steps all count. */
     reset(true, true);
     for (int i = 0; i <= 6; i++) {
         frame(1, 100 + 2 * i, 100, 0, 0, i * 10);
@@ -337,7 +398,7 @@ int main(void) {
     frame(1, 114, 100, 0, 0, 80);
     frame(1, 116, 100, 0, 0, 90);
     frame(0, 0, 0, 0, 0, 100);
-    CHECK("jump ignored", sum.dx == 6);
+    CHECK("jump ignored", sum.dx == 8);
 
     /* Tap, then touch again and drag: one press from the tap, held through
      * the drag, let go on lift. No click, so the host never sees a
@@ -487,6 +548,15 @@ int main(void) {
     ft6336_track(&t3, 1, s1);
     ft6336_track(&t3, 1, s2);
     CHECK("track one finger stays one", s2[0].id == 0);
+
+    /* Ghost reports: two points sharing an exact x or y, as recorded. */
+    struct ft_point gh1[2] = {{306, 397, 1, 0, 0}, {306, 270, 0, 0, 0}};
+    struct ft_point gh2[2] = {{205, 105, 0, 0, 0}, {205, 105, 1, 0, 0}};
+    struct ft_point real[2] = {{108, 255, 0, 0, 0}, {212, 110, 1, 0, 0}};
+
+    CHECK("ghost same x", ft6336_ghost(2, gh1));
+    CHECK("ghost same point", ft6336_ghost(2, gh2));
+    CHECK("not a ghost", !ft6336_ghost(2, real) && !ft6336_ghost(1, gh2));
 
     puts("gestures, zones, frames and tracking: all passed");
     return 0;
