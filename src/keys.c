@@ -93,7 +93,9 @@ static void key_thread(void *a, void *b, void *c) {
     }
 }
 
-K_THREAD_DEFINE(key_sender, 1024, key_thread, NULL, NULL, NULL, 9, 0, 0);
+/* 2 KB, as ZMK's own work queue: the whole key event path (listeners, HID,
+ * USB or Bluetooth send) runs on it. */
+K_THREAD_DEFINE(key_sender, 2048, key_thread, NULL, NULL, NULL, 9, 0, 0);
 
 void deck_send(const struct shortcut *s) {
     if (k_msgq_put(&key_q, &s, K_NO_WAIT)) {

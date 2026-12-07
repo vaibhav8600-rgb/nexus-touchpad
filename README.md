@@ -19,7 +19,7 @@ Bluetooth or USB. Joining the NEXUS dongle as a third peripheral comes last.
 | 3 | Pinch → Ctrl + wheel (zoom) | done on the glass |
 | 4 | Screen UI: trackpad, control center, settings, strip, brightness | done on the glass |
 | 4b | Middle click on the strip, left-handed strip, low-battery pill | done on the glass |
-| 4c | Shortcut pad: four pages of 12 keys, edge swipe | **this build** |
+| 4c | Shortcut pad: four pages of 12 keys, edge swipe | done on the glass |
 | 5 | Bluetooth, battery level, screen and deep sleep | done on the glass |
 | 6 | NEXUS third peripheral (`zmk,input-split`) | last, on purpose |
 
@@ -221,9 +221,9 @@ Python copy of `src/ui.c`'s drawing: re-run it after changing a screen.
 - **Touch area**: all the gestures above, with the VAIBHAV TECH mark faint in
   the middle.
 - **Edge** (the top of the edge opposite the strip, just under the corner:
-  32 x 140 px, ~5 x 21 mm, marked by an upright bar): a finger swiped in
-  from it 48 px opens the shortcut pad; a finger landing there doesn't
-  point. Below it the edge points as usual.
+  40 x 140 px, ~6 x 21 mm, marked by an upright bar): a finger swiped in
+  from it 36 px, straight or on a slant, opens the shortcut pad; a finger
+  landing there doesn't point or tap. Below it the edge points as usual.
 - **Strip** (left edge, 40 px ~ 6 mm touch zone, drawn as a thin capsule):
   one finger dragged up or down scrolls, in the same direction as
   two-finger scroll; its arrows and grip turn mint while you use it.
@@ -259,7 +259,8 @@ first back to the trackpad. From any page, swipe right from the bar at the
 top left (top right when left-handed) to go straight back. The dots at the bottom show where you are (the
 trackpad is the first). A key darkens while pressed and fires when the
 finger lifts, so sliding off cancels it. The corner still pulls the control
-center down, and the pad stays up when the screen dims.
+center down, and the pad stays up when the screen dims. The low-battery
+warning shows at the top, as on the trackpad.
 
 | Page | Keys |
 |---|---|

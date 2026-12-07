@@ -36,12 +36,12 @@
 #define UI_PULL_H 40
 #define UI_PULL_OPEN 40 /* px pulled down to open it */
 /* Where the shortcut pad swipes in from: the top of the edge away from the
- * strip, below the corner. ~5 mm wide, so a thumb finds it; below it the
- * edge points as usual. */
-#define UI_EDGE_W 32
+ * strip, below the corner. As wide as the strip (~6 mm), so a thumb finds
+ * it; below it the edge points as usual. */
+#define UI_EDGE_W 40
 #define UI_EDGE_Y UI_PULL_H
 #define UI_EDGE_H 140
-#define UI_EDGE_OPEN 48 /* px swiped in to open it */
+#define UI_EDGE_OPEN 36 /* px swiped in to open it */
 
 /* PANEL: the finger landed while the UI had the glass (control center,
  * settings, shortcut pad). EDGE: where the shortcut pad swipes in from. */

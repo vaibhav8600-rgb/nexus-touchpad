@@ -172,7 +172,9 @@ static const uint16_t button_code[] = {INPUT_BTN_0, INPUT_BTN_1, INPUT_BTN_2, IN
  * connection interval, and not while ZMK still has one waiting: nothing
  * piles up anywhere. USB keeps up, so nothing waits there.
  */
+#if IS_ENABLED(CONFIG_ZMK_BLE)
 extern struct k_msgq zmk_hog_mouse_msgq; /* ZMK's Bluetooth mouse queue, hog.c */
+#endif
 
 #define HOLD_MAX_MS 50 /* never hold longer: a queue stuck while disconnected */
 
@@ -208,10 +210,14 @@ static uint32_t ble_interval_ms(void) {
 }
 
 static bool ble_busy(struct tp_data *data, uint32_t now) {
+#if IS_ENABLED(CONFIG_ZMK_BLE)
     uint32_t interval = ble_interval_ms();
 
     return interval && (now - data->sent_t < interval ||
                         k_msgq_num_used_get(&zmk_hog_mouse_msgq) > 0);
+#else
+    return false;
+#endif
 }
 
 /* Send what's held, unless Bluetooth is still busy (then try again soon);
@@ -471,10 +477,11 @@ static void tp_work(struct k_work *work) {
                 ui_panel_show();
             }
         } else if (z == ZONE_EDGE && data->touch_max == 1) {
-            /* In from the edge, sideways more than down: the shortcut pad. */
+            /* In from the edge, up to ~60 degrees off sideways (a thumb
+             * arcs): the shortcut pad. */
             int in = abs(p->x - data->start_x[p->id]);
 
-            if (in >= UI_EDGE_OPEN && in > abs(p->y - data->start_y[p->id])) {
+            if (in >= UI_EDGE_OPEN && 2 * in > abs(p->y - data->start_y[p->id])) {
                 ui_deck_show();
             }
         } else if (z == ZONE_STRIP && data->touch_max == 1) {

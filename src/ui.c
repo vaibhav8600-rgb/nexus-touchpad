@@ -1219,7 +1219,23 @@ static void draw_dots(void) {
     }
 }
 
+/* The low-battery warning, where the trackpad's pill shows it: the pad
+ * may be up all day. */
+static void deck_status(void) {
+    char s[sizeof(home.pill_buf)];
+
+    if (pill_now(MODE_IDLE, s, sizeof(s))) {
+        rrect(PILL_X, PILL_Y, PILL_W, PILL_H, PILL_H * 8, C_RED, C_BLACK);
+        text(PILL_X + 4, text_y(&font_s, ST_CY), PILL_W - 8, AL_CENTER, &font_s, s, 0, C_WHITE,
+             C_RED);
+    } else {
+        fill(PILL_X, PILL_Y, PILL_W, PILL_H, C_BLACK);
+    }
+}
+
 static void draw_deck(void) {
+    uint32_t t = k_uptime_get_32();
+
     fill(0, 0, UI_W, UI_H, C_BLACK);
     text(20, text_y(&font_m, 22), 200, AL_LEFT, &font_m, deck_pages[deck_page].name, 0, C_WHITE,
          C_BLACK);
@@ -1229,7 +1245,9 @@ static void draw_deck(void) {
         draw_key(i, false);
     }
     draw_dots();
+    deck_status();
     page = PAGE_DECK;
+    LOG_INF("shortcut pad drawn in %u ms", k_uptime_get_32() - t);
 }
 
 /* --- status events -------------------------------------------------------- */
@@ -1241,6 +1259,8 @@ static void status_work_fn(struct k_work *work) {
     if (panel && page == PAGE_CC) {
         draw_status(C_BLACK);
         draw_tiles();
+    } else if (panel && page == PAGE_DECK) {
+        deck_status();
     } else if (!panel) {
         draw_pill(shown_mode); /* the low-battery warning comes and goes */
     }
@@ -1661,6 +1681,11 @@ static void deck_touch(enum ui_touch phase, int16_t x, int16_t y) {
                    abs(x - pt.x0) > abs(y - pt.y0)) {
             bool home_swipe = pt.target == T_HOME; /* in from the bar: any page */
 
+            if (pt.target == T_KEY) {
+                /* A flick: moves can arrive merged, so the key may still be
+                 * drawn pressed, and the last page doesn't turn. */
+                draw_key(pt.key, false);
+            }
             pt.target = T_DONE;
             if (home_swipe) {
                 deck = false;
