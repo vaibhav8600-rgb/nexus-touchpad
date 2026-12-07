@@ -451,10 +451,11 @@ int main(void) {
     CHECK("zone area", ui_zone_at(UI_STRIP_W, 200, false) == ZONE_PAD &&
                            ui_zone_at(UI_W - UI_EDGE_W - 1, UI_PULL_H, false) == ZONE_PAD &&
                            ui_zone_at(UI_PULL_X - 1, 0, false) == ZONE_PAD);
-    CHECK("zone edge", ui_zone_at(UI_W - UI_EDGE_W, UI_PULL_H, false) == ZONE_EDGE &&
-                           ui_zone_at(UI_W - 1, UI_H - 1, false) == ZONE_EDGE &&
-                           ui_zone_at(0, 200, true) == ZONE_EDGE &&
-                           ui_zone_at(UI_EDGE_W, 200, true) == ZONE_PAD);
+    CHECK("zone edge", ui_zone_at(UI_W - UI_EDGE_W, UI_EDGE_Y, false) == ZONE_EDGE &&
+                           ui_zone_at(UI_W - 1, UI_EDGE_Y + UI_EDGE_H - 1, false) == ZONE_EDGE &&
+                           ui_zone_at(UI_W - 1, UI_EDGE_Y + UI_EDGE_H, false) == ZONE_PAD &&
+                           ui_zone_at(0, UI_EDGE_Y, true) == ZONE_EDGE &&
+                           ui_zone_at(UI_EDGE_W, UI_EDGE_Y, true) == ZONE_PAD);
     CHECK("zone corner", ui_zone_at(UI_PULL_X, 0, false) == ZONE_PULL &&
                              ui_zone_at(UI_W - 1, UI_PULL_H - 1, false) == ZONE_PULL);
     /* Left-handed: the strip on the right edge, the corner still wins. */

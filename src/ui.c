@@ -15,7 +15,7 @@
  *   shortcut swiped in from the edge (or the control center's Shortcuts
  *   pad      button): pages of 12 keys (shortcuts.c) that send shortcuts or
  *            open apps. Swipe sideways for the next page; right from the
- *            first, or in from the bar on the left edge, back to the
+ *            first, or in from the bar at the top left, back to the
  *            trackpad. Pull the corner down for the control center, as on
  *            the trackpad. Bars on the edges show where to swipe.
  *
@@ -658,11 +658,12 @@ static void wall(int x, int y, struct rgb *c) {
 #define GRAB_Y 8
 
 /* A bar standing on the edge the shortcut pad swipes in from (the trackpad)
- * or back out to (the pad, the other edge): the corner bar, upright. */
+ * or back out to (the pad, the other edge): the corner bar, upright, just
+ * under the corner, in the swipe zone (layout.h). */
 #define EBAR_W 4
-#define EBAR_H 36
+#define EBAR_H 44
 #define EBAR_M 5 /* from the edge */
-#define EBAR_Y (UI_H / 2 - EBAR_H / 2)
+#define EBAR_Y (UI_EDGE_Y + 16)
 #define EBAR_PAD_X (nexus_left_handed ? EBAR_M : UI_W - EBAR_M - EBAR_W)
 #define EBAR_DECK_X (nexus_left_handed ? UI_W - EBAR_M - EBAR_W : EBAR_M)
 

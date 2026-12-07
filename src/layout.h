@@ -21,8 +21,9 @@
  * control center, which holds the connection, battery and brightness;
  * swipe it up or tap an empty spot to close it.
  *
- * Swipe in from the edge away from the strip (the right edge, the left when
- * left-handed) for the shortcut pad: pages of 12 buttons that send keys.
+ * Swipe in from the top of the edge away from the strip (right under the
+ * corner, or top left when left-handed; an upright bar marks it) for the
+ * shortcut pad: pages of 12 buttons that send keys.
  */
 #pragma once
 
@@ -34,8 +35,13 @@
 #define UI_PULL_X 200 /* top right corner, where the control center pulls down from */
 #define UI_PULL_H 40
 #define UI_PULL_OPEN 40 /* px pulled down to open it */
-#define UI_EDGE_W 14    /* the edge the shortcut pad swipes in from, ~2 mm */
-#define UI_EDGE_OPEN 60 /* px swiped in to open it */
+/* Where the shortcut pad swipes in from: the top of the edge away from the
+ * strip, below the corner. ~5 mm wide, so a thumb finds it; below it the
+ * edge points as usual. */
+#define UI_EDGE_W 32
+#define UI_EDGE_Y UI_PULL_H
+#define UI_EDGE_H 140
+#define UI_EDGE_OPEN 48 /* px swiped in to open it */
 
 /* PANEL: the finger landed while the UI had the glass (control center,
  * settings, shortcut pad). EDGE: where the shortcut pad swipes in from. */
@@ -55,5 +61,9 @@ static inline enum ui_zone ui_zone_at(int x, int y, bool strip_right) {
     if (x >= sx && x < sx + UI_STRIP_W) {
         return ZONE_STRIP;
     }
-    return (strip_right ? x < UI_EDGE_W : x >= UI_W - UI_EDGE_W) ? ZONE_EDGE : ZONE_PAD;
+    if (y >= UI_EDGE_Y && y < UI_EDGE_Y + UI_EDGE_H &&
+        (strip_right ? x < UI_EDGE_W : x >= UI_W - UI_EDGE_W)) {
+        return ZONE_EDGE;
+    }
+    return ZONE_PAD;
 }

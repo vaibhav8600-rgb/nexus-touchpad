@@ -96,7 +96,7 @@ check SDA (`020`) and SCL (`017`) aren't swapped. Chip answering but no
 | Tap two fingers | Right click |
 | Tap the scroll strip | Middle click (open a link in a new tab, close a tab) |
 | Pull down from the top right corner | Control center |
-| Swipe in from the right edge (left when left-handed) | Shortcut pad |
+| Swipe in from the top of the right edge, at the upright bar (left when left-handed) | Shortcut pad |
 
 **Scroll** goes out in the host's smooth-scroll units (16 per notch on
 Windows and Linux), so the page moves with the fingers instead of jumping a
@@ -220,9 +220,10 @@ Python copy of `src/ui.c`'s drawing: re-run it after changing a screen.
   `Battery 9%` whenever it isn't showing a gesture.
 - **Touch area**: all the gestures above, with the VAIBHAV TECH mark faint in
   the middle.
-- **Edge** (the 14 px ~ 2 mm opposite the strip, marked by a short upright
-  bar): a finger swiped in from it 60 px opens the shortcut pad; a finger
-  landing there doesn't point.
+- **Edge** (the top of the edge opposite the strip, just under the corner:
+  32 x 140 px, ~5 x 21 mm, marked by an upright bar): a finger swiped in
+  from it 48 px opens the shortcut pad; a finger landing there doesn't
+  point. Below it the edge points as usual.
 - **Strip** (left edge, 40 px ~ 6 mm touch zone, drawn as a thin capsule):
   one finger dragged up or down scrolls, in the same direction as
   two-finger scroll; its arrows and grip turn mint while you use it.
@@ -251,11 +252,11 @@ dims.
 
 ![The shortcut pad's four pages](docs/screens/shortcut_pad.png)
 
-A Stream Deck on the glass: swipe in from the right edge (left when
-left-handed), or tap Shortcuts in the control center. Pages of 12 keys;
+A Stream Deck on the glass: swipe in from the upright bar at the top right
+(top left when left-handed), or tap Shortcuts in the control center. Pages of 12 keys;
 swipe left for the next page, right for the one before, right from the
-first back to the trackpad. From any page, swipe right from the bar on the
-left edge (the right when left-handed) to go straight back. The dots at the bottom show where you are (the
+first back to the trackpad. From any page, swipe right from the bar at the
+top left (top right when left-handed) to go straight back. The dots at the bottom show where you are (the
 trackpad is the first). A key darkens while pressed and fires when the
 finger lifts, so sliding off cancels it. The corner still pulls the control
 center down, and the pad stays up when the screen dims.
