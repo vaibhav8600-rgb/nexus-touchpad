@@ -37,6 +37,7 @@
 #include <zephyr/drivers/display.h>
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/drivers/i2c.h>
+#include <zephyr/drivers/mipi_dbi.h>
 #include <zephyr/drivers/pwm.h>
 #include <zephyr/init.h>
 #include <zephyr/kernel.h>
@@ -145,6 +146,28 @@ static const struct gpio_dt_spec lcd_reset =
 #define UI_PRIO 10 /* drawing: below every ZMK thread and the trackpad */
 
 static const struct i2c_dt_spec touch_bus = I2C_DT_SPEC_GET(DT_NODELABEL(touch));
+
+/* The panel's own bus, for the sleep commands the display driver doesn't
+ * send: its blanking is only DISPOFF, which leaves the controller awake. */
+static const struct device *const dbi = DEVICE_DT_GET(DT_PARENT(DT_CHOSEN(zephyr_display)));
+static const struct mipi_dbi_config dbi_cfg =
+    MIPI_DBI_CONFIG_DT(DT_CHOSEN(zephyr_display), SPI_OP_MODE_MASTER | SPI_WORD_SET(8), 0);
+#define LCD_SLPIN 0x10
+#define LCD_SLPOUT 0x11
+
+/* Screen off: display off, then the controller to sleep (it keeps the
+ * picture). Back on: out of sleep, the 5 ms the datasheet asks before the
+ * next command, display on. */
+static void panel_sleep(bool sleep) {
+    if (sleep) {
+        display_blanking_on(disp);
+        mipi_dbi_command_write(dbi, &dbi_cfg, LCD_SLPIN, NULL, 0);
+    } else {
+        mipi_dbi_command_write(dbi, &dbi_cfg, LCD_SLPOUT, NULL, 0);
+        k_msleep(5);
+        display_blanking_off(disp);
+    }
+}
 
 static uint8_t bufs[2][BUF_SIZE];
 static uint8_t *buf = bufs[0]; /* the band being worked out */
@@ -1177,7 +1200,7 @@ static void idle_work_fn(struct k_work *work) {
     case BL_DIM:
         bl_state = BL_OFF;
         backlight(0);
-        display_blanking_on(disp); /* panel off too; it keeps the picture */
+        panel_sleep(true);
         if (CONFIG_NEXUS_TOUCHPAD_SLEEP_AFTER_S) {
             idle_in(K_SECONDS(CONFIG_NEXUS_TOUCHPAD_SLEEP_AFTER_S - dim_s - OFF_DELAY_S));
         }
@@ -1198,7 +1221,7 @@ static void idle_work_fn(struct k_work *work) {
 static void wake(void) {
     if (bl_state != BL_FULL) {
         if (bl_state == BL_OFF) {
-            display_blanking_off(disp);
+            panel_sleep(false);
         }
         bl_state = BL_FULL;
         backlight(level);

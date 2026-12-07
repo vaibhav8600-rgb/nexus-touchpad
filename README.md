@@ -274,6 +274,8 @@ no finger points. The zones and the drawing share one layout,
 - **Backlight**: at the control center's brightness (70% until set) while
   in use, dims to 10% (never above the brightness) after 15 s without a touch,
   off after 45 s, and the panel switches off with it (it keeps the picture).
+  The panel's controller goes to sleep with it (SLPIN), not just display
+  off; the touch chip drops to its slow monitor scan when nothing touches.
   Any touch brings both back; with the screen dark, that touch only wakes
   it (no click, no pointer movement), as on a phone.
 - **Deep sleep**, on battery only: after 10 minutes without a touch the
@@ -287,6 +289,18 @@ no finger points. The zones and the drawing share one layout,
   dongle's too, and the NEXUS companion would open the touchpad's port).
 - **Bluetooth**: works like any ZMK device: pair it as "NEXUS Touchpad",
   `BT1`-`BT5` profiles, USB preferred when plugged in.
+
+**Measuring battery life.** `tools/battery_log.ps1` reads the battery level
+the touchpad reports to Windows over Bluetooth every few minutes, logs it
+to a CSV and prints the drain rate and the hours a full charge would last:
+
+```
+powershell -ExecutionPolicy Bypass -File toolsattery_log.ps1
+```
+
+Run it with USB unplugged and use the touchpad as usual for a few hours
+(1% steps, read from the voltage). The backlight is by far the biggest
+draw while the screen is on, so brightness and the dim time matter most.
 
 Every number is a Kconfig setting: `CONFIG_NEXUS_TOUCHPAD_BL_FULL`,
 `_BL_DIM`, `_DIM_AFTER_S`, `_OFF_AFTER_S`, `_SLEEP_AFTER_S` (0 = never).

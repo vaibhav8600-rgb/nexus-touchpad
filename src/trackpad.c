@@ -44,6 +44,7 @@ LOG_MODULE_REGISTER(trackpad, CONFIG_NEXUS_TRACKPAD_LOG_LEVEL);
 #define REG_TD_STATUS 0x02
 #define REG_PERIOD_ACTIVE 0x88 /* report rate while touched, in 10 Hz */
 #define REG_G_MODE 0xA4        /* INT: 0 held low while touched, 1 a pulse per report */
+#define REG_G_CTRL 0x86        /* 1: drop to the slow monitor scan when nothing touches */
 #define MAX_ID 16      /* touch ID is 4 bits */
 #define MAX_ERRORS 5   /* failed reads in a row before a down finger counts as lifted */
 #define NO_ID 0xFF
@@ -171,7 +172,8 @@ static void configure(const struct device *dev) {
 
     if (i2c_reg_write_byte_dt(&cfg->bus, REG_PERIOD_ACTIVE,
                               CONFIG_NEXUS_TRACKPAD_REPORT_HZ / 10) ||
-        i2c_reg_write_byte_dt(&cfg->bus, REG_G_MODE, 1)) {
+        i2c_reg_write_byte_dt(&cfg->bus, REG_G_MODE, 1) ||
+        i2c_reg_write_byte_dt(&cfg->bus, REG_G_CTRL, 1)) {
         return;
     }
     i2c_reg_read_byte_dt(&cfg->bus, REG_PERIOD_ACTIVE, &rate);
