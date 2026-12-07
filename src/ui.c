@@ -15,7 +15,7 @@
  * gives each pixel's colour, with anti-aliased edges and text
  * (font_aa.h). Two band buffers: while one goes out over SPI (a blitter
  * thread), the next is being worked out, so a whole screen costs about its
- * SPI time (~0.3 s at 8 MHz). Screens are drawn whole only when they
+ * SPI time (~0.15 s at 16 MHz). Screens are drawn whole only when they
  * change; afterwards only the small parts that change are redrawn.
  *
  * All drawing runs on its own low-priority work queue. The trackpad's hooks
