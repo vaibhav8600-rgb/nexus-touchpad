@@ -181,7 +181,11 @@ static void blitter(void *a, void *b, void *c) {
     }
 }
 
-K_THREAD_DEFINE(ui_blitter, 1024, blitter, NULL, NULL, NULL, UI_PRIO - 1, 0, 0);
+/* Started in ui_init, not with K_THREAD_DEFINE: those threads only start
+ * after every APPLICATION-level init, and the first screen is drawn before
+ * that would be. */
+K_THREAD_STACK_DEFINE(blit_stack, 1536);
+static struct k_thread blit_thread;
 
 /* A free band buffer into buf. Bands finish in order, so with one free the
  * older of the two is it. */
@@ -1129,14 +1133,7 @@ static void ui_work_fn(struct k_work *work) {
 
 /* --- boot ----------------------------------------------------------------- */
 
-static int ui_init(void) {
-    if (!device_is_ready(disp) || !pwm_is_ready_dt(&bl)) {
-        LOG_ERR("display or backlight PWM not ready");
-        return 0;
-    }
-
-    k_work_queue_init(&ui_q);
-    k_work_queue_start(&ui_q, ui_stack, K_THREAD_STACK_SIZEOF(ui_stack), UI_PRIO, NULL);
+static void boot_work_fn(struct k_work *work) {
     wall_init();
     draw_home();
     display_blanking_off(disp);
@@ -1145,6 +1142,25 @@ static int ui_init(void) {
     ready = true;
     idle_in(K_SECONDS(CONFIG_NEXUS_TOUCHPAD_DIM_AFTER_S));
     LOG_INF("ui drawn");
+}
+
+static K_WORK_DEFINE(boot_work, boot_work_fn);
+
+static int ui_init(void) {
+    if (!device_is_ready(disp) || !pwm_is_ready_dt(&bl)) {
+        LOG_ERR("display or backlight PWM not ready");
+        return 0;
+    }
+
+    k_thread_create(&blit_thread, blit_stack, K_THREAD_STACK_SIZEOF(blit_stack), blitter, NULL,
+                    NULL, NULL, UI_PRIO - 1, 0, K_NO_WAIT);
+    k_thread_name_set(&blit_thread, "ui_blit");
+    k_work_queue_init(&ui_q);
+    k_work_queue_start(&ui_q, ui_stack, K_THREAD_STACK_SIZEOF(ui_stack), UI_PRIO, NULL);
+    k_thread_name_set(&ui_q.thread, "ui");
+    /* The first screen is drawn on the UI queue, so boot doesn't wait ~0.3 s
+     * for it. */
+    k_work_submit_to_queue(&ui_q, &boot_work);
     return 0;
 }
 
