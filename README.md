@@ -231,8 +231,8 @@ The text is Aileron Regular (public domain), rendered at 13, 17 and 34 px
 into `src/font_aa.h` by `tools/gen_font.py` (needs Pillow); no graphics
 library.
 
-**Speed.** The screen is on SPI at 16 MHz (spi3, the nRF52840's fast SPI), so
-a full screen takes ~0.15 s to send; the drawing keeps it at that. The wallpaper is worked out exactly
+**Speed.** The screen is on SPI at 32 MHz (spi3, the nRF52840's fast SPI), so
+a full screen takes ~0.08 s to send; the drawing keeps it at that. The wallpaper is worked out exactly
 only on an 8 px grid at boot and blended between grid points after, and
 each band of rows is worked out while the one before is being sent; rows
 of bare wallpaper take one blend per pixel. The probe log prints how long

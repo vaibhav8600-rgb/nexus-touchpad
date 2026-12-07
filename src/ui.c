@@ -15,7 +15,7 @@
  * gives each pixel's colour, with anti-aliased edges and text
  * (font_aa.h). Two band buffers: while one goes out over SPI (a blitter
  * thread), the next is being worked out, so a whole screen costs about its
- * SPI time (~0.15 s at 16 MHz). Screens are drawn whole only when they
+ * SPI time (~0.08 s at 32 MHz). Screens are drawn whole only when they
  * change; afterwards only the small parts that change are redrawn.
  *
  * All drawing runs on its own low-priority work queue. The trackpad's hooks
@@ -116,7 +116,7 @@ LOG_MODULE_REGISTER(nexus_ui, LOG_LEVEL_INF);
 
 #define LEVEL_MIN 15 /* brightness floor, percent: the slider can't black the screen out */
 #define TAP_PX 12   /* a tap moves less than this */
-#define SWIPE_PX 40 /* swipe up this far to close */
+#define SWIPE_PX 24 /* swipe up this far to close */
 
 BUILD_ASSERT(CONFIG_NEXUS_TOUCHPAD_OFF_AFTER_S > CONFIG_NEXUS_TOUCHPAD_DIM_AFTER_S,
              "the backlight must dim before it turns off");
