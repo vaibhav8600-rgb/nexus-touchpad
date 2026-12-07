@@ -15,8 +15,9 @@
  *   shortcut swiped in from the edge (or the control center's Shortcuts
  *   pad      button): pages of 12 keys (shortcuts.c) that send shortcuts or
  *            open apps. Swipe sideways for the next page; right from the
- *            first, back to the trackpad. Pull the corner down for the
- *            control center, as on the trackpad.
+ *            first, or in from the bar on the left edge, back to the
+ *            trackpad. Pull the corner down for the control center, as on
+ *            the trackpad. Bars on the edges show where to swipe.
  *
  * Every shape is painted a band of rows at a time from a function that
  * gives each pixel's colour, with anti-aliased edges and text
@@ -656,6 +657,15 @@ static void wall(int x, int y, struct rgb *c) {
 #define GRAB_X (UI_W - 16 - 36) /* the bar to pull the control center from */
 #define GRAB_Y 8
 
+/* A bar standing on the edge the shortcut pad swipes in from (the trackpad)
+ * or back out to (the pad, the other edge): the corner bar, upright. */
+#define EBAR_W 4
+#define EBAR_H 36
+#define EBAR_M 5 /* from the edge */
+#define EBAR_Y (UI_H / 2 - EBAR_H / 2)
+#define EBAR_PAD_X (nexus_left_handed ? EBAR_M : UI_W - EBAR_M - EBAR_W)
+#define EBAR_DECK_X (nexus_left_handed ? UI_W - EBAR_M - EBAR_W : EBAR_M)
+
 static struct {
     const char *pill;  /* what the pill says, or NULL: no pill */
     char pill_buf[16];
@@ -711,6 +721,9 @@ static uint16_t home_at(int x, int y) {
     /* The bar in the top right corner: pull the control center down from it. */
     if (x >= GRAB_X && x < GRAB_X + 36 && y >= GRAB_Y && y < GRAB_Y + 4) {
         over(&c, ON_WALL, rr_cover(x - GRAB_X, y - GRAB_Y, 36, 4, 32) * 110 / 16);
+    }
+    if (x >= EBAR_PAD_X && x < EBAR_PAD_X + EBAR_W && y >= EBAR_Y && y < EBAR_Y + EBAR_H) {
+        over(&c, ON_WALL, rr_cover(x - EBAR_PAD_X, y - EBAR_Y, EBAR_W, EBAR_H, 32) * 110 / 16);
     }
 
     /* The pill, while it has something to say. */
@@ -771,6 +784,7 @@ static void home_box(int x0, int y0, int w, int h) {
     } parts[] = {
         {STRIP_X, STRIP_TOP, STRIP_W, STRIP_BOTTOM - STRIP_TOP, true},
         {GRAB_X, GRAB_Y, 36, 4, true},
+        {EBAR_PAD_X, EBAR_Y, EBAR_W, EBAR_H, true},
         {PILL_X, PILL_Y, PILL_W, PILL_H, home.pill != NULL},
         {home.wm_x - 4, home.wm_y, home.wm_w + 8, font_l.height, true},
         {home.tech_x - 4, home.tech_y, home.tech_w + 8, font_s.height, true},
@@ -1209,6 +1223,7 @@ static void draw_deck(void) {
     text(20, text_y(&font_m, 22), 200, AL_LEFT, &font_m, deck_pages[deck_page].name, 0, C_WHITE,
          C_BLACK);
     rrect(UI_W - 16 - 36, 8, 36, 4, 32, C_GRAY, C_BLACK); /* pull the control center from here */
+    rrect(EBAR_DECK_X, EBAR_Y, EBAR_W, EBAR_H, 32, C_GRAY, C_BLACK); /* swipe home from here */
     for (int i = 0; i < deck_pages[deck_page].n; i++) {
         draw_key(i, false);
     }
@@ -1456,7 +1471,7 @@ enum target {
     /* the Settings page */
     T_BACK, T_SPEED, T_SCROLL, T_NATURAL, T_TAP, T_LEFT, T_DIM, T_PAGE,
     /* the shortcut pad */
-    T_KEY, T_PULL,
+    T_KEY, T_PULL, T_HOME,
 };
 
 /* The finger on the control center. */
@@ -1474,7 +1489,11 @@ static bool inside(int x, int y, int rx, int ry, int rw, int rh) {
 static enum target hit(int x, int y) {
     if (page == PAGE_DECK) {
         pt.key = key_hit(x, y);
+        /* T_HOME: the margin beside the keys on the bar's side. */
+        int hx = nexus_left_handed ? UI_W - DK_X : 0;
+
         return inside(x, y, UI_PULL_X, 0, UI_W - UI_PULL_X, UI_PULL_H) ? T_PULL
+               : inside(x, y, hx, UI_PULL_H, DK_X, UI_H - UI_PULL_H) ? T_HOME
                : pt.key >= 0                                          ? T_KEY
                                                                       : T_PAGE;
     }
@@ -1639,8 +1658,15 @@ static void deck_touch(enum ui_touch phase, int16_t x, int16_t y) {
             }
         } else if (pt.target != T_DONE && abs(x - pt.x0) >= DK_SWIPE &&
                    abs(x - pt.x0) > abs(y - pt.y0)) {
+            bool home_swipe = pt.target == T_HOME; /* in from the bar: any page */
+
             pt.target = T_DONE;
-            deck_turn(x < pt.x0 ? 1 : -1);
+            if (home_swipe) {
+                deck = false;
+                panel_close();
+            } else {
+                deck_turn(x < pt.x0 ? 1 : -1);
+            }
         } else if (pt.target == T_KEY && !still()) {
             draw_key(pt.key, false); /* slid off: not a press */
             pt.target = T_PAGE;

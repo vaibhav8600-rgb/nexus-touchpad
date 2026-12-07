@@ -220,8 +220,9 @@ Python copy of `src/ui.c`'s drawing: re-run it after changing a screen.
   `Battery 9%` whenever it isn't showing a gesture.
 - **Touch area**: all the gestures above, with the VAIBHAV TECH mark faint in
   the middle.
-- **Edge** (the 14 px ~ 2 mm opposite the strip): a finger swiped in from
-  it 60 px opens the shortcut pad; a finger landing there doesn't point.
+- **Edge** (the 14 px ~ 2 mm opposite the strip, marked by a short upright
+  bar): a finger swiped in from it 60 px opens the shortcut pad; a finger
+  landing there doesn't point.
 - **Strip** (left edge, 40 px ~ 6 mm touch zone, drawn as a thin capsule):
   one finger dragged up or down scrolls, in the same direction as
   two-finger scroll; its arrows and grip turn mint while you use it.
@@ -253,7 +254,8 @@ dims.
 A Stream Deck on the glass: swipe in from the right edge (left when
 left-handed), or tap Shortcuts in the control center. Pages of 12 keys;
 swipe left for the next page, right for the one before, right from the
-first back to the trackpad. The dots at the bottom show where you are (the
+first back to the trackpad. From any page, swipe right from the bar on the
+left edge (the right when left-handed) to go straight back. The dots at the bottom show where you are (the
 trackpad is the first). A key darkens while pressed and fires when the
 finger lifts, so sliding off cancels it. The corner still pulls the control
 center down, and the pad stays up when the screen dims.

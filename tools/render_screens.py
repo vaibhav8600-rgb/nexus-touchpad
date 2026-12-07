@@ -250,6 +250,7 @@ def home():
     tech_x = cx0 - text_w("font_s", "TECH", 9) // 2
     pill_x = W // 2 - text_w("font_s", mode, 0) // 2 if mode else 0
     scx, scy = STRIP_X + STRIP_W // 2, (STRIP_TOP + STRIP_BOTTOM) // 2
+    ebx = 5 if LEFT else W - 5 - 4  # the shortcut pad's edge bar
 
     def mark(x, y):
         up, down = y - (STRIP_TOP + 10), STRIP_BOTTOM - 10 - y
@@ -277,6 +278,8 @@ def home():
                     over(c, 255, 255, 255, 150)
             if GRAB_X <= x < GRAB_X + 36 and 8 <= y < 12:
                 over(c, 255, 255, 255, rr_cover(x - GRAB_X, y - 8, 36, 4, 32) * 110 // 16)
+            if ebx <= x < ebx + 4 and EBAR_Y <= y < EBAR_Y + 36:
+                over(c, 255, 255, 255, rr_cover(x - ebx, y - EBAR_Y, 4, 36, 32) * 110 // 16)
             if mode and PILL_X <= x < PILL_X + PILL_W and PILL_Y <= y < PILL_Y + PILL_H:
                 a = rr_cover(x - PILL_X, y - PILL_Y, PILL_W, PILL_H, PILL_H * 8) * 220 // 16
                 over(c, *((255, 69, 58) if WARN else (16, 16, 32)), a)
@@ -355,6 +358,7 @@ def panel():
 
 DK_KEY, DK_GAP, DK_Y, DK_R16, DK_ICON_Y, DK_LABEL_CY = 88, 12, 52, 18 * 16, 14, 70
 DK_X = (W - 3 * DK_KEY - 2 * DK_GAP) // 2
+EBAR_Y = H // 2 - 18
 
 
 def deck_pages():
@@ -381,6 +385,7 @@ def deck(n):
     fill(0, 0, W, H, C_BLACK)
     text(20, text_y("font_m", 22), 200, "L", "font_m", name, 0, C_WHITE, C_BLACK)
     rrect(W - 16 - 36, 8, 36, 4, 32, C_GRAY, C_BLACK)
+    rrect(5, EBAR_Y, 4, 36, 32, C_GRAY, C_BLACK)
     for i, (label, icon, colour) in enumerate(keys):
         x = DK_X + i % 3 * (DK_KEY + DK_GAP)
         y = DK_Y + i // 3 * (DK_KEY + DK_GAP)
