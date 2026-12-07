@@ -21,3 +21,7 @@ struct nexus_prefs {
 };
 
 extern struct nexus_prefs nexus_prefs;
+
+/* Left-handed: the scroll strip on the right edge. Kept apart from
+ * nexus_prefs so the saved preferences keep their size and meaning. */
+extern bool nexus_left_handed;

@@ -55,6 +55,8 @@ struct nexus_prefs nexus_prefs = {
     .tap_to_click = IS_ENABLED(CONFIG_NEXUS_TRACKPAD_TAP_TO_CLICK),
 };
 
+bool nexus_left_handed;
+
 static const char *const zone_name[] = {"area", "strip", "corner", "control center"};
 
 struct tp_config {
@@ -93,11 +95,13 @@ struct tp_data {
     uint8_t rate;          /* report rate the chip took, 10 Hz */
     uint32_t last_t;       /* when the last new frame came, ms */
     bool waking;           /* this touch woke a dark screen: it does nothing else */
+    bool strip_tap;        /* a lone finger on the strip that hasn't moved: maybe a tap */
+    uint32_t strip_t;      /* when it landed */
 };
 
 static enum ui_zone zone_at(int16_t x, int16_t y) {
 #ifdef CONFIG_NEXUS_TOUCHPAD_UI
-    return ui_panel_shown() ? ZONE_PANEL : ui_zone_at(x, y);
+    return ui_panel_shown() ? ZONE_PANEL : ui_zone_at(x, y, nexus_left_handed);
 #else
     return ZONE_PAD; /* no drawing, no zones: the whole glass is the area */
 #endif
@@ -330,6 +334,10 @@ static void tp_work(struct k_work *work) {
              * the time a USB log is open. */
             LOG_INF("down: x=%d y=%d w%u a%u, %s, rate setting %u0 Hz", p->x, p->y, p->weight,
                     p->area, zone_name[data->zone[p->id]], data->rate);
+            if (data->zone[p->id] == ZONE_STRIP) {
+                data->strip_tap = true;
+                data->strip_t = now;
+            }
             if (data->zone[p->id] == ZONE_PANEL && data->panel_id == NO_ID) {
                 data->panel_id = p->id;
                 ui_panel_touch(UI_DOWN, p->x, p->y);
@@ -350,6 +358,9 @@ static void tp_work(struct k_work *work) {
             }
         } else if (z == ZONE_STRIP && data->touch_max == 1) {
             strip_dy += p->y - data->last_y[p->id];
+            if (abs(p->y - data->start_y[p->id]) > GESTURE_SLOP_PX) {
+                data->strip_tap = false; /* it scrolls */
+            }
         } else {
             area[n_area++] = (struct gesture_point){p->x, p->y, p->id};
         }
@@ -358,6 +369,19 @@ static void tp_work(struct k_work *work) {
         data->last_y[p->id] = p->y;
     }
     data->present = present;
+
+    /* A quick tap on the strip is a middle click (open a link in a new tab,
+     * close a tab). Not if it moved, lingered, or a second finger came. */
+    if (data->touch_max > 1) {
+        data->strip_tap = false;
+    }
+    if (!n && data->strip_tap) {
+        data->strip_tap = false;
+        if (nexus_prefs.tap_to_click && now - data->strip_t < GESTURE_TAP_MS) {
+            buttons(dev, GESTURE_BTN_MIDDLE, 1);
+            buttons(dev, GESTURE_BTN_MIDDLE, 0);
+        }
+    }
     if (data->panel_id != NO_ID && !(present & BIT(data->panel_id))) {
         ui_panel_touch(UI_UP, 0, 0);
         data->panel_id = NO_ID;

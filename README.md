@@ -201,12 +201,16 @@ after that only the parts that change are redrawn.
   the control center. A short bar in the top right corner marks where to
   pull it down from, and a black pill at the top says `Scroll`, `Zoom` or
   `Drag` only while that's happening.
+- **Low battery**: at 10% or less on battery, the pill turns red and says
+  `Battery 9%` whenever it isn't showing a gesture.
 - **Touch area**: all the gestures above, with the VAIBHAV TECH mark faint in
   the middle.
 - **Strip** (left edge, 40 px ~ 6 mm touch zone, drawn as a thin capsule):
   one finger dragged up or down scrolls, in the same direction as
   two-finger scroll; its arrows and grip turn white while you use it.
-  Width and side are `UI_STRIP_W` / `UI_STRIP_X` in `src/layout.h`.
+  A quick tap on it is a middle click (open a link in a new tab, close a
+  tab). Settings' Left-handed switch puts it on the right edge. Width is
+  `UI_STRIP_W` in `src/layout.h`.
 
 ### Control center
 
@@ -234,7 +238,8 @@ survives restarts and deep sleep.
 | Pointer speed | 50-400 counts per 100 px (default `CONFIG_NEXUS_TRACKPAD_SPEED`, 200) |
 | Scroll speed | 40-8 px of finger per notch, right is faster (default `CONFIG_NEXUS_TRACKPAD_SCROLL_PX`, 20) |
 | Natural scrolling | on / off |
-| Tap to click | on / off |
+| Tap to click | on / off (the strip's middle click too) |
+| Left-handed | the scroll strip on the right edge |
 | Dim screen after | 15 s, 30 s, 1 min, 5 min; off 30 s later, deep sleep at 10 min on battery |
 
 The Kconfig values are only the starting point now; acceleration, zoom and

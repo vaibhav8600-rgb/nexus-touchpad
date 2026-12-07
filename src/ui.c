@@ -96,7 +96,7 @@ LOG_MODULE_REGISTER(nexus_ui, LOG_LEVEL_INF);
 
 /* Strip, a capsule centred in its touch zone. */
 #define STRIP_W 16
-#define STRIP_X (UI_STRIP_X + (UI_STRIP_W - STRIP_W) / 2)
+#define STRIP_X (ui_strip_x(nexus_left_handed) + (UI_STRIP_W - STRIP_W) / 2)
 #define STRIP_TOP 52
 #define STRIP_BOTTOM (UI_H - 12)
 
@@ -625,7 +625,9 @@ static void wall(int x, int y, struct rgb *c) {
 #define GRAB_Y 8
 
 static struct {
-    const char *pill;  /* Scroll / Zoom / Drag, or NULL: no pill */
+    const char *pill;  /* what the pill says, or NULL: no pill */
+    char pill_buf[16];
+    bool warn;         /* the pill is a low-battery warning: red */
     int pill_x;
     bool strip;        /* a finger is on the strip */
     int wm_x, tech_x;  /* VAIBHAV, TECH */
@@ -681,7 +683,12 @@ static uint16_t home_at(int x, int y) {
 
     /* The pill, while it has something to say. */
     if (home.pill && x >= PILL_X && x < PILL_X + PILL_W && y >= PILL_Y && y < PILL_Y + PILL_H) {
-        over(&c, BAR, rr_cover(x - PILL_X, y - PILL_Y, PILL_W, PILL_H, PILL_H * 8) * 220 / 16);
+        a = rr_cover(x - PILL_X, y - PILL_Y, PILL_W, PILL_H, PILL_H * 8) * 220 / 16;
+        if (home.warn) {
+            over(&c, 255, 69, 58, a); /* systemRed */
+        } else {
+            over(&c, BAR, a);
+        }
         a = text_ink(&font_s, home.pill, 0, home.pill_x, home.pill_y, x, y);
         over(&c, ON_WALL, a * 235 / 15);
     }
@@ -778,18 +785,52 @@ static const char *pill_label(enum gesture_mode mode) {
     return label[mode];
 }
 
-static void set_pill(enum gesture_mode mode) {
-    home.pill = pill_label(mode);
+#define LOW_BATTERY 10 /* percent: the pill warns at or below this, on battery */
+
+/* What the pill should say: the gesture, else a low battery, else nothing.
+ * Into buf; returns whether it is a warning. */
+static bool pill_now(enum gesture_mode mode, char *buf, size_t len) {
+    const char *s = pill_label(mode);
+
+    buf[0] = '\0';
+    if (s) {
+        strncpy(buf, s, len - 1);
+        buf[len - 1] = '\0';
+        return false;
+    }
+#if IS_ENABLED(CONFIG_ZMK_BATTERY_REPORTING)
+    int pct = zmk_battery_state_of_charge();
+
+    /* 0 is "not read yet" at boot. */
+    if (pct > 0 && pct <= LOW_BATTERY && !plugged()) {
+        snprintf(buf, len, "Battery %d%%", pct);
+        return true;
+    }
+#endif
+    return false;
+}
+
+/* Returns whether that changed what the pill shows. */
+static bool set_pill(enum gesture_mode mode) {
+    char now[sizeof(home.pill_buf)];
+    bool warn = pill_now(mode, now, sizeof(now));
+
+    if (!strcmp(now, home.pill_buf) && warn == home.warn) {
+        return false;
+    }
+    strcpy(home.pill_buf, now);
+    home.warn = warn;
+    home.pill = now[0] ? home.pill_buf : NULL;
     if (home.pill) {
         home.pill_x = UI_W / 2 - text_w(&font_s, home.pill, 0) / 2;
     }
+    return true;
 }
 
 /* Redrawn only when what it says changes: every touch goes idle -> point
  * -> idle, and none of those shows a pill. */
 static void draw_pill(enum gesture_mode mode) {
-    if (pill_label(mode) != home.pill) {
-        set_pill(mode);
+    if (set_pill(mode)) {
         home_box(PILL_X, PILL_Y, PILL_W, PILL_H);
     }
 }
@@ -800,7 +841,8 @@ static void draw_strip(bool active) {
 }
 
 static void draw_home(void) {
-    int cx = (UI_STRIP_X + UI_STRIP_W + UI_W) / 2; /* middle of the touch area */
+    /* Middle of the touch area, beside the strip. */
+    int cx = nexus_left_handed ? (UI_W - UI_STRIP_W) / 2 : (UI_STRIP_W + UI_W) / 2;
 
     home.wm_w = text_w(&font_l, "VAIBHAV", 6);
     home.tech_w = text_w(&font_s, "TECH", 9);
@@ -810,6 +852,9 @@ static void draw_home(void) {
     home.tech_y = text_y(&font_s, TECH_Y);
     home.pill_y = text_y(&font_s, ST_CY);
     home.strip = false;
+    home.pill_buf[0] = '\0'; /* forget the old pill, so set_pill fills it in */
+    home.warn = false;
+    home.pill = NULL;
     set_pill(shown_mode);
     home_box(0, 0, UI_W, UI_H);
 }
@@ -910,12 +955,12 @@ static void draw_panel(void) {
 #define SP_W (UI_W - 2 * SP_X)
 #define SP_IN 16
 #define SP_R16 (12 * 16)
-#define SROW_H 64                     /* a slider row */
+#define SROW_H 56                     /* a slider row */
 #define G1_Y 56
 #define G1_H (2 * SROW_H)
 #define SWROW_H 48                    /* a switch row */
 #define G2_Y (G1_Y + G1_H + 14)
-#define G2_H (2 * SWROW_H)
+#define G2_H (3 * SWROW_H)
 #define G3_Y (G2_Y + G2_H + 14)
 #define G3_H 80
 #define HS_W (SP_W - 2 * SP_IN)       /* slider track box */
@@ -959,7 +1004,7 @@ static uint16_t hslider_px(int px, int py, const void *p) {
 static void draw_hslider(int r) {
     int vx = KNOB + slider_value(r) * (HS_W - 2 * KNOB) / 1000;
 
-    paint(SP_X + SP_IN, G1_Y + r * SROW_H + 32, HS_W, HS_H, hslider_px, &vx);
+    paint(SP_X + SP_IN, G1_Y + r * SROW_H + 28, HS_W, HS_H, hslider_px, &vx);
 }
 
 /* An iOS switch: green with the knob right when on. */
@@ -972,7 +1017,8 @@ static uint16_t switch_px(int px, int py, const void *p) {
 }
 
 static void draw_switch(int r) {
-    bool on = r == 0 ? nexus_prefs.natural : nexus_prefs.tap_to_click;
+    bool on = r == 0 ? nexus_prefs.natural : r == 1 ? nexus_prefs.tap_to_click
+                                                    : nexus_left_handed;
 
     paint(SP_X + SP_W - SP_IN - SW_W, G2_Y + r * SWROW_H + (SWROW_H - SW_H) / 2, SW_W, SW_H,
           switch_px, &on);
@@ -1014,10 +1060,10 @@ static void draw_settings(void) {
          C_BLACK);
 
     rrect(SP_X, G1_Y, SP_W, G1_H, SP_R16, C_TILE, C_BLACK);
-    row_label(G1_Y, 20, "Pointer speed");
+    row_label(G1_Y, 18, "Pointer speed");
     draw_hslider(0);
     fill(SP_X + SP_IN, G1_Y + SROW_H, SP_W - SP_IN, 1, C_FILL);
-    row_label(G1_Y + SROW_H, 20, "Scroll speed");
+    row_label(G1_Y + SROW_H, 18, "Scroll speed");
     draw_hslider(1);
 
     rrect(SP_X, G2_Y, SP_W, G2_H, SP_R16, C_TILE, C_BLACK);
@@ -1026,15 +1072,16 @@ static void draw_settings(void) {
     fill(SP_X + SP_IN, G2_Y + SWROW_H, SP_W - SP_IN, 1, C_FILL);
     row_label(G2_Y + SWROW_H, SWROW_H / 2, "Tap to click");
     draw_switch(1);
+    fill(SP_X + SP_IN, G2_Y + 2 * SWROW_H, SP_W - SP_IN, 1, C_FILL);
+    row_label(G2_Y + 2 * SWROW_H, SWROW_H / 2, "Left-handed");
+    draw_switch(2);
 
     rrect(SP_X, G3_Y, SP_W, G3_H, SP_R16, C_TILE, C_BLACK);
     row_label(G3_Y, 20, "Dim screen after");
     draw_dim_choice();
 
-    text(0, text_y(&font_s, 412), UI_W, AL_CENTER, &font_s,
+    text(0, text_y(&font_s, 438), UI_W, AL_CENTER, &font_s,
          "Hold the Bluetooth tile to forget its device", 0, C_GRAY3, C_BLACK);
-    text(0, text_y(&font_s, 432), UI_W, AL_CENTER, &font_s, "Swipe up to close", 0, C_GRAY3,
-         C_BLACK);
     rrect(UI_W / 2 - 60, 458, 120, 5, 40, C_GRAY, C_BLACK); /* home indicator */
     page = PAGE_SETTINGS;
 }
@@ -1048,6 +1095,8 @@ static void status_work_fn(struct k_work *work) {
     if (panel && page == PAGE_CC) {
         draw_status(C_BLACK);
         draw_tiles();
+    } else if (!panel) {
+        draw_pill(shown_mode); /* the low-battery warning comes and goes */
     }
 }
 
@@ -1174,6 +1223,9 @@ static int ui_settings_set(const char *name, size_t len, settings_read_cb read_c
                p.speed <= PREF_SPEED_MAX && p.scroll_px >= PREF_SCROLL_MIN &&
                p.scroll_px <= PREF_SCROLL_MAX) {
         nexus_prefs = p;
+    } else if (settings_name_steq(name, "left", NULL) && len == sizeof(v) &&
+               read_cb(cb_arg, &v, sizeof(v)) == sizeof(v)) {
+        nexus_left_handed = v != 0;
     } else if (settings_name_steq(name, "dim", NULL) && len == sizeof(d) &&
                read_cb(cb_arg, &d, sizeof(d)) == sizeof(d)) {
         for (int i = 0; i < ARRAY_SIZE(dim_choices); i++) {
@@ -1258,7 +1310,7 @@ void ui_panel_touch(enum ui_touch phase, int16_t x, int16_t y) {
 enum target {
     T_NONE, T_BT, T_BATTERY, T_SLIDER, T_OUTPUT, T_SCREEN, T_SETTINGS, T_DONE,
     /* the Settings page */
-    T_BACK, T_SPEED, T_SCROLL, T_NATURAL, T_TAP, T_DIM, T_PAGE,
+    T_BACK, T_SPEED, T_SCROLL, T_NATURAL, T_TAP, T_LEFT, T_DIM, T_PAGE,
 };
 
 /* The finger on the control center. */
@@ -1280,6 +1332,7 @@ static enum target hit(int x, int y) {
                : inside(x, y, SP_X, G1_Y + SROW_H, SP_W, SROW_H)  ? T_SCROLL
                : inside(x, y, SP_X, G2_Y, SP_W, SWROW_H)          ? T_NATURAL
                : inside(x, y, SP_X, G2_Y + SWROW_H, SP_W, SWROW_H) ? T_TAP
+               : inside(x, y, SP_X, G2_Y + 2 * SWROW_H, SP_W, SWROW_H) ? T_LEFT
                : inside(x, y, SEG_X, SEG_Y - 8, SEG_W, SEG_H + 16) ? T_DIM
                                                                    : T_PAGE;
     }
@@ -1296,6 +1349,7 @@ static void save_prefs(void) {
 #if IS_ENABLED(CONFIG_SETTINGS)
     settings_save_one("nexus_ui/prefs", &nexus_prefs, sizeof(nexus_prefs));
     settings_save_one("nexus_ui/dim", &dim_s, sizeof(dim_s));
+    settings_save_one("nexus_ui/left", &nexus_left_handed, sizeof(nexus_left_handed));
 #endif
 }
 
@@ -1358,6 +1412,12 @@ static void tap(enum target t) {
     case T_TAP:
         nexus_prefs.tap_to_click = !nexus_prefs.tap_to_click;
         draw_switch(1);
+        save_prefs();
+        break;
+    case T_LEFT:
+        /* The strip moves when the home screen is next drawn. */
+        nexus_left_handed = !nexus_left_handed;
+        draw_switch(2);
         save_prefs();
         break;
     case T_DIM:

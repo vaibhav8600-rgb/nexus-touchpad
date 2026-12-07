@@ -446,13 +446,18 @@ int main(void) {
 
     /* Zones: the strip is the left edge, 40 px, full height; the control
      * center pulls down from the top right corner. */
-    CHECK("zone strip", ui_zone_at(0, 0) == ZONE_STRIP &&
-                            ui_zone_at(UI_STRIP_W - 1, UI_H - 1) == ZONE_STRIP);
-    CHECK("zone area", ui_zone_at(UI_STRIP_W, 200) == ZONE_PAD &&
-                           ui_zone_at(UI_W - 1, UI_PULL_H) == ZONE_PAD &&
-                           ui_zone_at(UI_PULL_X - 1, 0) == ZONE_PAD);
-    CHECK("zone corner", ui_zone_at(UI_PULL_X, 0) == ZONE_PULL &&
-                             ui_zone_at(UI_W - 1, UI_PULL_H - 1) == ZONE_PULL);
+    CHECK("zone strip", ui_zone_at(0, 0, false) == ZONE_STRIP &&
+                            ui_zone_at(UI_STRIP_W - 1, UI_H - 1, false) == ZONE_STRIP);
+    CHECK("zone area", ui_zone_at(UI_STRIP_W, 200, false) == ZONE_PAD &&
+                           ui_zone_at(UI_W - 1, UI_PULL_H, false) == ZONE_PAD &&
+                           ui_zone_at(UI_PULL_X - 1, 0, false) == ZONE_PAD);
+    CHECK("zone corner", ui_zone_at(UI_PULL_X, 0, false) == ZONE_PULL &&
+                             ui_zone_at(UI_W - 1, UI_PULL_H - 1, false) == ZONE_PULL);
+    /* Left-handed: the strip on the right edge, the corner still wins. */
+    CHECK("zone strip right", ui_zone_at(UI_W - 1, 200, true) == ZONE_STRIP &&
+                                  ui_zone_at(UI_W - UI_STRIP_W, UI_H - 1, true) == ZONE_STRIP &&
+                                  ui_zone_at(0, 200, true) == ZONE_PAD &&
+                                  ui_zone_at(UI_W - 1, 0, true) == ZONE_PULL);
 
     /* Scroll direction. Natural: fingers up (sy < 0) -> wheel down (< 0),
      * fingers down -> wheel up, fingers left (sx < 0) -> pan right (> 0). */
