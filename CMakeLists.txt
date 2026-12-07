@@ -7,5 +7,5 @@ if(CONFIG_NEXUS_TRACKPAD)
   # ZMK builds everything else for size (-Os).
   zephyr_library_compile_options(-O2)
   zephyr_library_sources(src/trackpad.c src/gestures.c)
-  zephyr_library_sources_ifdef(CONFIG_NEXUS_TOUCHPAD_UI src/ui.c)
+  zephyr_library_sources_ifdef(CONFIG_NEXUS_TOUCHPAD_UI src/ui.c src/shortcuts.c src/keys.c)
 endif()

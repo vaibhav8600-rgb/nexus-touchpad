@@ -63,7 +63,7 @@ struct nexus_prefs nexus_prefs = {
 
 bool nexus_left_handed;
 
-static const char *const zone_name[] = {"area", "strip", "corner", "control center"};
+static const char *const zone_name[] = {"area", "strip", "corner", "control center", "edge"};
 
 struct tp_config {
     struct i2c_dt_spec bus;
@@ -87,7 +87,7 @@ struct tp_data {
     uint16_t present;      /* touch IDs down last frame */
     uint8_t zone[MAX_ID];  /* zone each finger landed in */
     int16_t last_y[MAX_ID]; /* each finger's y last frame, for strip scroll */
-    int16_t start_y[MAX_ID]; /* where it landed, for the corner pull */
+    int16_t start_x[MAX_ID], start_y[MAX_ID]; /* where it landed: corner pull, edge swipe */
     uint8_t panel_id;      /* the finger working the control center, or NO_ID */
     /* This touch, for the strip rule and the log line when it ends. */
     uint8_t touch_max;     /* most fingers at once */
@@ -442,6 +442,7 @@ static void tp_work(struct k_work *work) {
         if (!(data->present & BIT(p->id))) {
             data->zone[p->id] = zone_at(p->x, p->y);
             data->last_y[p->id] = data->start_y[p->id] = p->y;
+            data->start_x[p->id] = p->x;
             /* The chip's rate setting rides along: the boot log is gone by
              * the time a USB log is open. */
             LOG_INF("down: x=%d y=%d w%u a%u, %s, rate setting %u0 Hz", p->x, p->y, p->weight,
@@ -459,7 +460,8 @@ static void tp_work(struct k_work *work) {
         /* The strip and the corner take a finger only while it has been
          * alone all touch: once a second finger lands, it's a two-finger
          * gesture until every finger lifts, wherever they landed. A finger
-         * on the control center never points. */
+         * on the control center or the shortcut pad never points; nor does
+         * one on the edge, which can only swipe in. */
         if (z == ZONE_PANEL) {
             if (p->id == data->panel_id) {
                 ui_panel_touch(UI_MOVE, p->x, p->y);
@@ -467,6 +469,13 @@ static void tp_work(struct k_work *work) {
         } else if (z == ZONE_PULL && data->touch_max == 1) {
             if (p->y - data->start_y[p->id] >= UI_PULL_OPEN) {
                 ui_panel_show();
+            }
+        } else if (z == ZONE_EDGE && data->touch_max == 1) {
+            /* In from the edge, sideways more than down: the shortcut pad. */
+            int in = abs(p->x - data->start_x[p->id]);
+
+            if (in >= UI_EDGE_OPEN && in > abs(p->y - data->start_y[p->id])) {
+                ui_deck_show();
             }
         } else if (z == ZONE_STRIP && data->touch_max == 1) {
             strip_dy += p->y - data->last_y[p->id];

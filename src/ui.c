@@ -12,6 +12,11 @@
  *            Settings button. Swipe up or tap an empty spot to close.
  *   settings pointer and scroll speed, natural scrolling, tap to click, and
  *            how soon the screen dims; kept in settings, applied at once.
+ *   shortcut swiped in from the edge (or the control center's Shortcuts
+ *   pad      button): pages of 12 keys (shortcuts.c) that send shortcuts or
+ *            open apps. Swipe sideways for the next page; right from the
+ *            first, back to the trackpad. Pull the corner down for the
+ *            control center, as on the trackpad.
  *
  * Every shape is painted a band of rows at a time from a function that
  * gives each pixel's colour, with anti-aliased edges and text
@@ -62,7 +67,9 @@
 #include <zmk/events/usb_conn_state_changed.h>
 #endif
 
+#include "deck.h"
 #include "font_aa.h"
+#include "icons_aa.h"
 #include "layout.h"
 #include "prefs.h"
 #include "ui.h"
@@ -122,7 +129,7 @@ LOG_MODULE_REGISTER(nexus_ui, LOG_LEVEL_INF);
 #define TAP_PX 12   /* a tap moves less than this */
 #define FORGET_MS 1000 /* hold the Bluetooth tile this long to forget its device */
 #define SWIPE_PX 24 /* swipe up this far to close */
-#define CC_SET_Y 414 /* the control center's Settings button */
+#define CC_SET_Y 414 /* the control center's Shortcuts and Settings buttons */
 #define CC_SET_H 34
 
 BUILD_ASSERT(CONFIG_NEXUS_TOUCHPAD_OFF_AFTER_S > CONFIG_NEXUS_TOUCHPAD_DIM_AFTER_S,
@@ -176,8 +183,10 @@ static volatile bool ready;
 static volatile bool panel;  /* the control center is up (or about to be drawn) */
 static uint8_t shown_mode;   /* enum gesture_mode in the pill */
 static uint8_t level = CONFIG_NEXUS_TOUCHPAD_BL_FULL; /* brightness, percent */
-enum page { PAGE_CC, PAGE_SETTINGS };
+enum page { PAGE_CC, PAGE_SETTINGS, PAGE_DECK };
 static uint8_t page;       /* which page of the panel is up */
+static bool deck;          /* the shortcut pad, not the trackpad, is underneath */
+static uint8_t deck_page;  /* its page last shown */
 
 /* How soon the screen dims, the Settings page's choices. */
 static const uint16_t dim_choices[] = {15, 30, 60, 300};
@@ -961,12 +970,19 @@ static void draw_panel(void) {
     paint(CC_X2 + CC_IN, CC_Y3 + 12, 36, 36, moon_px, NULL);
     labels(CC_X2, CC_Y3 + 64, "Screen off", "Touch to wake");
 
-    /* Settings: a row like iOS's, to its own page. */
-    rrect(CC_M, CC_SET_Y, UI_W - 2 * CC_M, CC_SET_H, 10 * 16, C_TILE, C_BLACK);
-    text(CC_M + CC_IN, text_y(&font_m, CC_SET_Y + CC_SET_H / 2), 120, AL_LEFT, &font_m,
-         "Settings", 0, C_WHITE, C_TILE);
-    text(UI_W - CC_M - CC_IN - 12, text_y(&font_m, CC_SET_Y + CC_SET_H / 2), 12, AL_RIGHT,
-         &font_m, ">", 0, C_GRAY, C_TILE);
+    /* The shortcut pad (or back to the trackpad from it) and Settings:
+     * buttons like iOS's rows. */
+    const char *const btn[] = {deck ? "Trackpad" : "Shortcuts", "Settings"};
+
+    for (int i = 0; i < 2; i++) {
+        int x = i ? CC_X2 : CC_X1;
+
+        rrect(x, CC_SET_Y, CC_COL, CC_SET_H, 10 * 16, C_TILE, C_BLACK);
+        text(x + CC_IN, text_y(&font_m, CC_SET_Y + CC_SET_H / 2), 100, AL_LEFT, &font_m, btn[i],
+             0, C_WHITE, C_TILE);
+        text(x + CC_COL - CC_IN - 12, text_y(&font_m, CC_SET_Y + CC_SET_H / 2), 12, AL_RIGHT,
+             &font_m, ">", 0, C_GRAY, C_TILE);
+    }
     rrect(UI_W / 2 - 60, 458, 120, 5, 40, C_GRAY, C_BLACK); /* home indicator */
     page = PAGE_CC;
 }
@@ -1109,6 +1125,97 @@ static void draw_settings(void) {
     page = PAGE_SETTINGS;
 }
 
+/* --- shortcut pad ---------------------------------------------------------- */
+
+/* 3 x 4 keys, Stream Deck style: a coloured key, its icon and label white. */
+#define DK_KEY 88
+#define DK_GAP 12
+#define DK_X ((UI_W - 3 * DK_KEY - 2 * DK_GAP) / 2) /* 16 */
+#define DK_Y 52
+#define DK_R16 (18 * 16)
+#define DK_ICON_Y 14
+#define DK_LABEL_CY 70
+#define DK_SWIPE 50 /* px sideways to turn the page */
+#define DOTS_Y 458
+
+struct key_look {
+    const struct shortcut *s;
+    uint16_t c;   /* the key, pressed darker */
+    int lx, ly;   /* label line */
+};
+
+static uint16_t key_px(int px, int py, const void *p) {
+    const struct key_look *k = p;
+    int ix = px - (DK_KEY - ICON_SIZE) / 2, iy = py - DK_ICON_Y;
+    uint16_t c = k->c;
+
+    if (ix >= 0 && ix < ICON_SIZE && iy >= 0 && iy < ICON_SIZE) {
+        uint8_t b = icon_bits[k->s->icon][iy * (ICON_SIZE / 2) + ix / 2];
+        int a = ix & 1 ? b & 0xF : b >> 4;
+
+        c = mix(C_WHITE, c, a + (a >> 3));
+    } else {
+        int a = text_ink(&font_s, k->s->label, 0, k->lx, k->ly, px, py);
+
+        c = mix(C_WHITE, c, a + (a >> 3));
+    }
+    return mix(c, C_BLACK, rr_cover(px, py, DK_KEY, DK_KEY, DK_R16));
+}
+
+static void key_at(int i, int *x, int *y) {
+    *x = DK_X + i % 3 * (DK_KEY + DK_GAP);
+    *y = DK_Y + i / 3 * (DK_KEY + DK_GAP);
+}
+
+static void draw_key(int i, bool pressed) {
+    const struct deck_page *pg = &deck_pages[deck_page];
+    int x, y;
+
+    if (i < 0 || i >= pg->n) {
+        return;
+    }
+    const struct key_look k = {
+        &pg->keys[i], pressed ? mix(C_BLACK, pg->keys[i].color, 6) : pg->keys[i].color,
+        (DK_KEY - text_w(&font_s, pg->keys[i].label, 0)) / 2, text_y(&font_s, DK_LABEL_CY)};
+
+    key_at(i, &x, &y);
+    paint(x, y, DK_KEY, DK_KEY, key_px, &k);
+}
+
+/* The key under (x, y), or -1. */
+static int key_hit(int x, int y) {
+    for (int i = 0; i < deck_pages[deck_page].n; i++) {
+        int kx, ky;
+
+        key_at(i, &kx, &ky);
+        if (x >= kx && x < kx + DK_KEY && y >= ky && y < ky + DK_KEY) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+/* One dot per page, the trackpad first, the one showing white. */
+static void draw_dots(void) {
+    int n = deck_page_count + 1, x0 = UI_W / 2 - (n - 1) * 7 - 4;
+
+    for (int i = 0; i < n; i++) {
+        rrect(x0 + i * 14, DOTS_Y - 4, 8, 8, 64, i == deck_page + 1 ? C_WHITE : C_GRAY3, C_BLACK);
+    }
+}
+
+static void draw_deck(void) {
+    fill(0, 0, UI_W, UI_H, C_BLACK);
+    text(20, text_y(&font_m, 22), 200, AL_LEFT, &font_m, deck_pages[deck_page].name, 0, C_WHITE,
+         C_BLACK);
+    rrect(UI_W - 16 - 36, 8, 36, 4, 32, C_GRAY, C_BLACK); /* pull the control center from here */
+    for (int i = 0; i < deck_pages[deck_page].n; i++) {
+        draw_key(i, false);
+    }
+    draw_dots();
+    page = PAGE_DECK;
+}
+
 /* --- status events -------------------------------------------------------- */
 
 static void status_work_fn(struct k_work *work) {
@@ -1168,9 +1275,14 @@ static void deep_sleep(void) {
     sys_poweroff();
 }
 
+/* Back to what's underneath: the shortcut pad, or the trackpad. */
 static void panel_close(void) {
     uint32_t t = k_uptime_get_32();
 
+    if (deck) {
+        draw_deck();
+        return;
+    }
     panel = false;
     draw_home();
     LOG_INF("home drawn in %u ms", k_uptime_get_32() - t);
@@ -1190,8 +1302,8 @@ static void idle_work_fn(struct k_work *work) {
     }
     switch (bl_state) {
     case BL_FULL:
-        if (panel) {
-            panel_close(); /* left open: back to the trackpad */
+        if (panel && page != PAGE_DECK) {
+            panel_close(); /* left open: back to the trackpad or shortcut pad */
         }
         bl_state = BL_DIM;
         backlight(MIN(CONFIG_NEXUS_TOUCHPAD_BL_DIM, level));
@@ -1266,7 +1378,7 @@ SETTINGS_STATIC_HANDLER_DEFINE(nexus_ui, "nexus_ui", NULL, ui_settings_set, NULL
 /* --- hooks from the trackpad -------------------------------------------- */
 
 /* What the trackpad asked for, done by ui_work on the UI queue. */
-enum { DO_WAKE, DO_MODE, DO_STRIP, DO_PANEL };
+enum { DO_WAKE, DO_MODE, DO_STRIP, DO_PANEL, DO_DECK };
 static atomic_t todo;
 static volatile uint8_t want_mode;
 static volatile bool want_strip;
@@ -1318,6 +1430,15 @@ void ui_panel_show(void) {
     }
 }
 
+/* Up at once, as far as touch zones go; drawn by ui_work. */
+void ui_deck_show(void) {
+    if (ready && !panel) {
+        panel = true;
+        deck = true;
+        ask(DO_DECK);
+    }
+}
+
 void ui_panel_touch(enum ui_touch phase, int16_t x, int16_t y) {
     const struct touch_msg m = {phase, x, y};
 
@@ -1331,15 +1452,18 @@ void ui_panel_touch(enum ui_touch phase, int16_t x, int16_t y) {
 
 /* T_DONE: a hold already acted; its lift does nothing. */
 enum target {
-    T_NONE, T_BT, T_BATTERY, T_SLIDER, T_OUTPUT, T_SCREEN, T_SETTINGS, T_DONE,
+    T_NONE, T_BT, T_BATTERY, T_SLIDER, T_OUTPUT, T_SCREEN, T_DECK, T_SETTINGS, T_DONE,
     /* the Settings page */
     T_BACK, T_SPEED, T_SCROLL, T_NATURAL, T_TAP, T_LEFT, T_DIM, T_PAGE,
+    /* the shortcut pad */
+    T_KEY, T_PULL,
 };
 
 /* The finger on the control center. */
 static struct {
     bool down;
     uint8_t target;
+    int8_t key;   /* T_KEY: which */
     int16_t x0, y0, x, y;
 } pt;
 
@@ -1348,6 +1472,12 @@ static bool inside(int x, int y, int rx, int ry, int rw, int rh) {
 }
 
 static enum target hit(int x, int y) {
+    if (page == PAGE_DECK) {
+        pt.key = key_hit(x, y);
+        return inside(x, y, UI_PULL_X, 0, UI_W - UI_PULL_X, UI_PULL_H) ? T_PULL
+               : pt.key >= 0                                          ? T_KEY
+                                                                      : T_PAGE;
+    }
     if (page == PAGE_SETTINGS) {
         /* T_PAGE: elsewhere on the page; a tap there doesn't close it. */
         return inside(x, y, 0, 0, 110, 44)                        ? T_BACK
@@ -1364,7 +1494,8 @@ static enum target hit(int x, int y) {
            : inside(x, y, CC_X1, CC_Y2, CC_COL, CC_H2)                ? T_SLIDER
            : inside(x, y, CC_X2, CC_Y2, CC_COL, CC_HS)                ? T_OUTPUT
            : inside(x, y, CC_X2, CC_Y3, CC_COL, CC_HS)                ? T_SCREEN
-           : inside(x, y, CC_M, CC_SET_Y, UI_W - 2 * CC_M, CC_SET_H) ? T_SETTINGS
+           : inside(x, y, CC_X1, CC_SET_Y, CC_COL, CC_SET_H)         ? T_DECK
+           : inside(x, y, CC_X2, CC_SET_Y, CC_COL, CC_SET_H)         ? T_SETTINGS
                                                                       : T_NONE;
 }
 
@@ -1421,6 +1552,10 @@ static void tap(enum target t) {
     case T_NONE:
         panel_close();
         break;
+    case T_DECK:
+        deck = !deck; /* then close onto it, or back onto the trackpad */
+        panel_close();
+        break;
     case T_SETTINGS:
         draw_settings();
         break;
@@ -1475,9 +1610,71 @@ static bool still(void) {
     return abs(pt.x - pt.x0) < TAP_PX && abs(pt.y - pt.y0) < TAP_PX;
 }
 
+/* Sideways on the shortcut pad: the next page (dir 1) or the one before;
+ * right from the first, back to the trackpad. */
+static void deck_turn(int dir) {
+    int next = deck_page + dir;
+
+    if (next < 0) {
+        deck = false;
+        panel_close();
+    } else if (next < deck_page_count) {
+        deck_page = next;
+        draw_deck();
+    }
+}
+
+static void deck_touch(enum ui_touch phase, int16_t x, int16_t y) {
+    switch (phase) {
+    case UI_DOWN:
+        if (pt.target == T_KEY) {
+            draw_key(pt.key, true);
+        }
+        break;
+    case UI_MOVE:
+        if (pt.target == T_PULL) {
+            if (y - pt.y0 >= UI_PULL_OPEN) {
+                pt.target = T_DONE;
+                draw_panel();
+            }
+        } else if (pt.target != T_DONE && abs(x - pt.x0) >= DK_SWIPE &&
+                   abs(x - pt.x0) > abs(y - pt.y0)) {
+            pt.target = T_DONE;
+            deck_turn(x < pt.x0 ? 1 : -1);
+        } else if (pt.target == T_KEY && !still()) {
+            draw_key(pt.key, false); /* slid off: not a press */
+            pt.target = T_PAGE;
+        }
+        break;
+    case UI_UP:
+        if (pt.target == T_KEY) {
+            draw_key(pt.key, false);
+            deck_send(&deck_pages[deck_page].keys[pt.key]);
+        }
+        break;
+    }
+}
+
 static void panel_touch(enum ui_touch phase, int16_t x, int16_t y) {
     if (!ready || !panel) {
         pt.down = false;
+        return;
+    }
+    if (page == PAGE_DECK) {
+        if (phase == UI_DOWN) {
+            pt.down = true;
+            pt.target = hit(x, y);
+            pt.x0 = pt.x = x;
+            pt.y0 = pt.y = y;
+        } else if (!pt.down) {
+            return;
+        } else if (phase == UI_MOVE) {
+            pt.x = x;
+            pt.y = y;
+        } else {
+            pt.down = false;
+        }
+        deck_touch(phase, x, y);
         return;
     }
     switch (phase) {
@@ -1538,6 +1735,9 @@ static void ui_work_fn(struct k_work *work) {
     }
     if (atomic_test_and_clear_bit(&todo, DO_WAKE)) {
         wake();
+    }
+    if (atomic_test_and_clear_bit(&todo, DO_DECK) && panel && deck) {
+        draw_deck();
     }
     if (atomic_test_and_clear_bit(&todo, DO_PANEL) && panel) {
         uint32_t t = k_uptime_get_32();

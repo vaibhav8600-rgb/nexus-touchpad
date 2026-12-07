@@ -19,6 +19,9 @@ void ui_strip(bool active);
 /* The control center: open it, and whether it is open. */
 void ui_panel_show(void);
 bool ui_panel_shown(void);
+/* The shortcut pad, swiped in from the edge. Its touches go through
+ * ui_panel_touch, as the control center's do. */
+void ui_deck_show(void);
 /* One finger that landed while it was open: taps and the brightness slider.
  * x and y are ignored on UI_UP. */
 void ui_panel_touch(enum ui_touch phase, int16_t x, int16_t y);
@@ -28,6 +31,7 @@ static inline void ui_mode(enum gesture_mode mode) { (void)mode; }
 static inline void ui_strip(bool active) { (void)active; }
 static inline void ui_panel_show(void) {}
 static inline bool ui_panel_shown(void) { return false; }
+static inline void ui_deck_show(void) {}
 static inline void ui_panel_touch(enum ui_touch phase, int16_t x, int16_t y) {
     (void)phase;
     (void)x;

@@ -6,8 +6,11 @@ A Python copy of src/ui.c's painting (same palette, fonts, geometry and
 integer maths, from the same font renderer as tools/gen_font.py), so the
 pictures match the glass to the pixel. Keep the two in step: a change to a
 screen in ui.c wants the same change here, then a re-run. Writes
-docs/screens/*.png and docs/screens/overview.png. Needs Pillow.
+docs/screens/*.png and docs/screens/overview.png. The shortcut pad's pages
+come straight from src/shortcuts.c and its icons from tools/gen_icons.py,
+so they need no copying. Needs Pillow.
 """
+import re
 import sys
 from math import isqrt
 from pathlib import Path
@@ -17,6 +20,7 @@ from PIL import Image, ImageFont
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 import gen_font  # noqa: E402
+import gen_icons  # noqa: E402
 
 W, H = 320, 480
 img = Image.new("RGB", (W, H))
@@ -339,10 +343,64 @@ def panel():
         return mix(mix(C_WHITE, C_FILL, a), C_TILE, disc(px, py, 288, 288, 288))
     paint(CC_X2 + CC_IN, CC_Y3 + 12, 36, 36, moon)
     labels(CC_X2, CC_Y3 + 64, "Screen off", "Touch to wake")
-    rrect(CC_M, 414, W - 2 * CC_M, 34, 160, C_TILE, C_BLACK)
-    text(CC_M + CC_IN, text_y("font_m", 431), 120, "L", "font_m", "Settings", 0, C_WHITE, C_TILE)
-    text(W - CC_M - CC_IN - 12, text_y("font_m", 431), 12, "R", "font_m", ">", 0, C_GRAY, C_TILE)
+    for x, t in ((CC_X1, "Shortcuts"), (CC_X2, "Settings")):
+        rrect(x, 414, CC_COL, 34, 160, C_TILE, C_BLACK)
+        text(x + CC_IN, text_y("font_m", 431), 100, "L", "font_m", t, 0, C_WHITE, C_TILE)
+        text(x + CC_COL - CC_IN - 12, text_y("font_m", 431), 12, "R", "font_m", ">", 0, C_GRAY,
+             C_TILE)
     rrect(W // 2 - 60, 458, 120, 5, 40, C_GRAY, C_BLACK)
+
+
+# --- shortcut pad, read from src/shortcuts.c and src/deck.h ----------------
+
+DK_KEY, DK_GAP, DK_Y, DK_R16, DK_ICON_Y, DK_LABEL_CY = 88, 12, 52, 18 * 16, 14, 70
+DK_X = (W - 3 * DK_KEY - 2 * DK_GAP) // 2
+
+
+def deck_pages():
+    """[(name, [(label, icon index, colour)])], as shortcuts.c lists them."""
+    deck_h = (ROOT / "src" / "deck.h").read_text()
+    colours = {m[0]: RGB(int(m[1]), int(m[2]), int(m[3])) for m in re.findall(
+        r"#define (K_\w+) DECK_RGB\((\d+), (\d+), (\d+)\)", deck_h)}
+    icons = {f"ICON_{f.__name__.upper()}": i for i, f in enumerate(gen_icons.ICONS)}
+    src = (ROOT / "src" / "shortcuts.c").read_text()
+    tables = {}
+    for name, body in re.findall(r"static const struct shortcut (\w+)\[\] = \{(.*?)\n\};",
+                                 src, re.S):
+        tables[name] = [(m[0], icons[m[1]], colours[m[2]]) for m in re.findall(
+            r'\{"([^"]*)", (ICON_\w+), (K_\w+),', body)]
+    return [(m[0], tables[m[1]]) for m in re.findall(r'PAGE\("([^"]*)", (\w+)\)', src)]
+
+
+ICON_BITS = [gen_icons.render(f).load() for f in gen_icons.ICONS]
+
+
+def deck(n):
+    pages = deck_pages()
+    name, keys = pages[n]
+    fill(0, 0, W, H, C_BLACK)
+    text(20, text_y("font_m", 22), 200, "L", "font_m", name, 0, C_WHITE, C_BLACK)
+    rrect(W - 16 - 36, 8, 36, 4, 32, C_GRAY, C_BLACK)
+    for i, (label, icon, colour) in enumerate(keys):
+        x = DK_X + i % 3 * (DK_KEY + DK_GAP)
+        y = DK_Y + i // 3 * (DK_KEY + DK_GAP)
+        lx = (DK_KEY - text_w("font_s", label, 0)) // 2
+        ly = text_y("font_s", DK_LABEL_CY)
+        ip = ICON_BITS[icon]
+
+        def fn(px, py, label=label, colour=colour, lx=lx, ly=ly, ip=ip):
+            ix, iy = px - (DK_KEY - gen_icons.SIZE) // 2, py - DK_ICON_Y
+            if 0 <= ix < gen_icons.SIZE and 0 <= iy < gen_icons.SIZE:
+                a = (ip[ix, iy] * 15 + 127) // 255
+            else:
+                a = text_ink("font_s", label, 0, lx, ly, px, py)
+            c = mix(C_WHITE, colour, a + (a >> 3))
+            return mix(c, C_BLACK, rr_cover(px, py, DK_KEY, DK_KEY, DK_R16))
+        paint(x, y, DK_KEY, DK_KEY, fn)
+    dots = len(pages) + 1
+    x0 = W // 2 - (dots - 1) * 7 - 4
+    for i in range(dots):
+        rrect(x0 + i * 14, 454, 8, 8, 64, C_WHITE if i == n + 1 else C_GRAY3, C_BLACK)
 
 
 SP_X, SP_IN, SROW_H, G1_Y = 20, 16, 56, 56
@@ -449,13 +507,23 @@ def main():
     save("control_center")
     settings()
     save("settings")
+    pads = []
+    for n, (name, _) in enumerate(deck_pages()):
+        deck(n)
+        save(f"shortcuts_{name.lower()}")
+        pads.append(shots.pop())
+    shots.append(pads[0])
 
-    gap = 24
-    sheet = Image.new("RGB", (len(shots) * (W + gap) - gap, H), (255, 255, 255))
-    for i, shot in enumerate(shots):
-        sheet.paste(shot, (i * (W + gap), 0))
-    sheet.save(out / "overview.png")
-    print(out / "overview.png")
+    def sheet(name, imgs):
+        gap = 24
+        out_img = Image.new("RGB", (len(imgs) * (W + gap) - gap, H), (255, 255, 255))
+        for i, shot in enumerate(imgs):
+            out_img.paste(shot, (i * (W + gap), 0))
+        out_img.save(out / f"{name}.png")
+        print(out / f"{name}.png")
+
+    sheet("overview", shots)
+    sheet("shortcut_pad", pads)
 
 
 if __name__ == "__main__":

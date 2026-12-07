@@ -7,7 +7,7 @@ battery, and it snaps onto the thumb side of either half.
 ZMK main, standalone for now: it connects straight to the computer, over
 Bluetooth or USB. Joining the NEXUS dongle as a third peripheral comes last.
 
-![The screens: trackpad, scrolling, left-handed with low battery, control center, settings](docs/screens/overview.png)
+![The screens: trackpad, scrolling, left-handed with low battery, control center, settings, shortcut pad](docs/screens/overview.png)
 
 ## Status
 
@@ -19,6 +19,7 @@ Bluetooth or USB. Joining the NEXUS dongle as a third peripheral comes last.
 | 3 | Pinch → Ctrl + wheel (zoom) | done on the glass |
 | 4 | Screen UI: trackpad, control center, settings, strip, brightness | done on the glass |
 | 4b | Middle click on the strip, left-handed strip, low-battery pill | done on the glass |
+| 4c | Shortcut pad: four pages of 12 keys, edge swipe | **this build** |
 | 5 | Bluetooth, battery level, screen and deep sleep | done on the glass |
 | 6 | NEXUS third peripheral (`zmk,input-split`) | last, on purpose |
 
@@ -95,6 +96,7 @@ check SDA (`020`) and SCL (`017`) aren't swapped. Chip answering but no
 | Tap two fingers | Right click |
 | Tap the scroll strip | Middle click (open a link in a new tab, close a tab) |
 | Pull down from the top right corner | Control center |
+| Swipe in from the right edge (left when left-handed) | Shortcut pad |
 
 **Scroll** goes out in the host's smooth-scroll units (16 per notch on
 Windows and Linux), so the page moves with the fingers instead of jumping a
@@ -218,6 +220,8 @@ Python copy of `src/ui.c`'s drawing: re-run it after changing a screen.
   `Battery 9%` whenever it isn't showing a gesture.
 - **Touch area**: all the gestures above, with the VAIBHAV TECH mark faint in
   the middle.
+- **Edge** (the 14 px ~ 2 mm opposite the strip): a finger swiped in from
+  it 60 px opens the shortcut pad; a finger landing there doesn't point.
 - **Strip** (left edge, 40 px ~ 6 mm touch zone, drawn as a thin capsule):
   one finger dragged up or down scrolls, in the same direction as
   two-finger scroll; its arrows and grip turn mint while you use it.
@@ -239,7 +243,37 @@ dims.
 | Brightness | slider, drag up or down | - |
 | Output | USB or Bluetooth | switch between them |
 | Screen off | | backlight and panel off now; a touch wakes it |
+| Shortcuts | | the shortcut pad (from it, `Trackpad`: back) |
 | Settings | | the Settings page |
+
+### Shortcut pad
+
+![The shortcut pad's four pages](docs/screens/shortcut_pad.png)
+
+A Stream Deck on the glass: swipe in from the right edge (left when
+left-handed), or tap Shortcuts in the control center. Pages of 12 keys;
+swipe left for the next page, right for the one before, right from the
+first back to the trackpad. The dots at the bottom show where you are (the
+trackpad is the first). A key darkens while pressed and fires when the
+finger lifts, so sliding off cancels it. The corner still pulls the control
+center down, and the pad stays up when the screen dims.
+
+| Page | Keys |
+|---|---|
+| Everyday | copy, paste, undo, redo, screenshot, clipboard history, emoji, task view, desktop, Explorer, lock, mute mic |
+| Media | play/pause, previous, next, volume -/+, mute, stop, Spotify, YouTube, Netflix, Media Player, sound settings |
+| Apps | Chrome, Edge, VS Code, Terminal, Notepad, Calculator, Mail, Slack, Teams, WhatsApp, Task Manager, Windows Settings |
+| Developer | VS Code: build, run, debug, stop, terminal, search, comment, format, Git, commands, go to file, rename |
+
+**Changing the keys**: edit `src/shortcuts.c`, push, flash the new build.
+A key is a label, an icon, a colour and either a ZMK key with modifiers, as
+in a keymap (`LC(C)` is Ctrl+C, `C_PP` play/pause), or a name typed into
+Windows' Run box (Win+R) and entered: a program (`"chrome"`), a link, or an
+app's link (`"spotify:"`). The comment at the top of the file explains it
+all. Apps open only if they're installed; typing assumes a US keyboard
+layout. Icons are drawn by `tools/gen_icons.py` into `src/icons_aa.h`
+(add one there and re-run); then re-run `tools/render_screens.py` for the
+pictures.
 
 ### Settings
 
@@ -279,8 +313,8 @@ redraw (closing the control center, say) never delays a touch report.
 
 A lone finger belongs to the zone it lands in, so sliding off the strip into
 the area keeps scrolling. Two fingers are always a two-finger gesture, even
-if one landed on the strip or the corner. While the control center is open
-no finger points. The zones and the drawing share one layout,
+if one landed on the strip or the corner. While the control center or the
+shortcut pad is up no finger points. The zones and the drawing share one layout,
 `src/layout.h`.
 
 ## Power
@@ -335,6 +369,9 @@ src/ft6336_frame.h                   touch frame parsing (tested too)
 src/ui.c, src/layout.h               screen, zones, backlight, deep sleep
 src/prefs.h                          Settings page values the trackpad reads
 src/font_aa.h                        fonts, from tools/gen_font.py
+src/shortcuts.c, src/deck.h          the shortcut pad's keys: edit these
+src/keys.c                           sends them (keys, or Win+R and a name)
+src/icons.h, src/icons_aa.h          its icons, from tools/gen_icons.py
 tools/render_screens.py              docs/screens/*.png, a copy of ui.c's drawing
 tools/battery_log.ps1                battery drain over Bluetooth, to a CSV
 config/.../nexus_touchpad.keymap     pinch -> Ctrl input processor
