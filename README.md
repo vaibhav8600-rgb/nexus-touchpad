@@ -1,5 +1,7 @@
 # NEXUS Touchpad
 
+![NEXUS Touchpad](docs/hero/hero.png)
+
 A magnetic clip-on trackpad for the Sofle. It's a Waveshare 3.5" capacitive touch
 LCD (ST7796S display, FT6336U two-finger touch) with its own nice!nano and
 battery, and it snaps onto the thumb side of either half.
@@ -8,6 +10,11 @@ ZMK main, standalone for now: it connects straight to the computer, over
 Bluetooth or USB. Joining the NEXUS dongle as a third peripheral comes last.
 
 ![The screens: trackpad, scrolling, left-handed with low battery, control center, settings, shortcut pad](docs/screens/overview.png)
+
+More in `docs/hero/`: every screen on the glass, the shortcut pad's pages,
+and the USB-C end. `tools/render_hero.py` renders them from the case STL
+(v7.4.1) and the screen pictures, no 3D package needed:
+`python tools/render_hero.py path/to/nexus_touchpad_case_v7_4_1_reset6x6x8.stl`.
 
 ## Status
 
@@ -377,6 +384,7 @@ src/shortcuts.c, src/deck.h          the shortcut pad's keys: edit these
 src/keys.c                           sends them (keys, or Win+R and a name)
 src/icons.h, src/icons_aa.h          its icons, from tools/gen_icons.py
 tools/render_screens.py              docs/screens/*.png, a copy of ui.c's drawing
+tools/render_hero.py                 docs/hero/*.png, product shots from the case STL
 tools/battery_log.ps1                battery drain over Bluetooth, to a CSV
 config/.../nexus_touchpad.keymap     pinch -> Ctrl input processor
 dts/bindings, Kconfig, zephyr/       this repo as a Zephyr module
