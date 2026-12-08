@@ -1,6 +1,6 @@
 # NEXUS Touchpad
 
-![NEXUS Touchpad](docs/hero/hero.png)
+![NEXUS Touchpad](docs/hero/graphite/hero.png)
 
 A magnetic clip-on trackpad for the Sofle. It's a Waveshare 3.5" capacitive touch
 LCD (ST7796S display, FT6336U two-finger touch) with its own nice!nano and
@@ -11,10 +11,13 @@ Bluetooth or USB. Joining the NEXUS dongle as a third peripheral comes last.
 
 ![The screens: trackpad, scrolling, left-handed with low battery, control center, settings, shortcut pad](docs/screens/overview.png)
 
-More in `docs/hero/`: every screen on the glass, the shortcut pad's pages,
-and the USB-C end. `tools/render_hero.py` renders them from the case STL
-(v7.4.1) and the screen pictures, no 3D package needed:
-`python tools/render_hero.py path/to/nexus_touchpad_case_v7_4_1_reset6x6x8.stl`.
+More in `docs/hero/graphite/` and `docs/hero/black/`, one set per case
+colour: every screen on the glass, the shortcut pad's pages, and the USB-C
+end with the port, reset button and power switch in place.
+`tools/render_hero.py` renders them from the case STL (v7.4.1) and the
+screen pictures, no 3D package needed:
+`python tools/render_hero.py hardware/case/nexus_touchpad_case_v7_4_1_reset6x6x8.stl`
+(add `black` or `graphite` for one colour only).
 
 ## Status
 
@@ -384,7 +387,7 @@ src/shortcuts.c, src/deck.h          the shortcut pad's keys: edit these
 src/keys.c                           sends them (keys, or Win+R and a name)
 src/icons.h, src/icons_aa.h          its icons, from tools/gen_icons.py
 tools/render_screens.py              docs/screens/*.png, a copy of ui.c's drawing
-tools/render_hero.py                 docs/hero/*.png, product shots from the case STL
+tools/render_hero.py                 docs/hero/*/*.png, product shots from the case STL
 tools/battery_log.ps1                battery drain over Bluetooth, to a CSV
 config/.../nexus_touchpad.keymap     pinch -> Ctrl input processor
 dts/bindings, Kconfig, zephyr/       this repo as a Zephyr module
@@ -395,9 +398,17 @@ both together, on purpose.
 
 ## Hardware
 
-- `hardware/case/`: case v7.2 for the KP-603048 battery (STL, STEP, the
-  generating script), Sofle shells with magnet pockets, magnet test coupons.
-  Its `README_v7_2.md` has the print and assembly notes.
+- `hardware/case/`: case v7.4.1, the one to print (STL and STEP, with the
+  generating script; `_reset6x6x8` is the variant for a 6x6x8 reset button
+  pressed with a fingernail, the plain one takes a 6x6x6 behind a pin hole).
+  21.3 mm tall, so the glass sits flush with the Sofle's rim; KP-603048
+  battery (48.4 x 29.8 x 7.4 mm) with 4 mm above it; M2.5 x 12 screws from
+  below; USB-C, a 10 mm slide switch and the reset at the USB end. Also the
+  Sofle shells with magnet pockets and magnet test coupons.
+  `README_v7_4_1.md` has the print notes and
+  `nexus_touchpad_v7_4_assembly_steps.png` the eight assembly steps;
+  `README_v7_2.md` the earlier notes that still hold (microSD recess, the
+  audit against Waveshare's drawing).
 - `hardware/display/`: Waveshare's 3D model and drawing for the display.
 - `hardware/sofle/`: the original Sofle right shell the magnet pockets were
   cut into.

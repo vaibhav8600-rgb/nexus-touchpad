@@ -1,4 +1,8 @@
-"""NEXUS Touchpad v7.2 - taller case for a 7.4 mm KP-603048 LiPo (48.4 x 29.8 x 7.4).
+"""NEXUS Touchpad v7.4.1 - v7.4 with the switch pocket resized for the 10 mm slide switch.
+v7.4 - v7.2.2 made 21.3 mm tall, top flush with the Sofle rim; M2.5 x 12 screws.
+v7.2.2 - v7.2.1 + nano centre rib (pin-row solder joints clear).
+v7.2.1 - v7.2 + pocket in the bottom end wall for the display plug + wire bend.
+v7.2 - taller case for a 7.4 mm KP-603048 LiPo (48.4 x 29.8 x 7.4).
 v6 notes follow. Vertical module for the inner side of either Sofle half.
 Magnets loaded from inside (round 4x2 mm pockets, 0.8 mm skin), slide-switch power, 6x6 tactile reset.
 Tolerances tuned for PLA. XY = the display STEP's own coordinates (PCB corner = 0,0).
@@ -29,10 +33,12 @@ COMP = 2.3             # tallest common back-side component
 STANDOFF = 4.0         # SMT standoffs below the PCB back
 HOLES = [(4.80, 4.80), (78.64, 4.80), (4.80, 50.36), (78.64, 50.36)]
 
-H = round(FLOOR + BATT_T + BATT_GAP + COMP + STACK, 2)   # total height
+KB_RIM_H = 21.3      # v7.4: Sofle shell, desk to rim (z -6.6 .. 14.7): touchpad top flush with the keyboard rim
+H = KB_RIM_H
+BATT_GAP = round(H - FLOOR - BATT_T - COMP - STACK, 2)   # = 4.1 mm of breathing room above the battery
 PCB_BACK = H - STACK
 STANDOFF_END = PCB_BACK - STANDOFF
-SCREW_L = 8.0                                   # M2.5 x 8 from below
+SCREW_L = 12.0                                   # M2.5 x 12 from below (CM 2.5x12 in your kit)
 SCREW_HOLE = 3.1                                # M2.5 clearance; absorbs the 0.2-0.26 mm hole-position mismatch between drawing and STEP
 CB_DEPTH = round(STANDOFF_END + 3.0 - SCREW_L, 2)  # head recess so ~3 mm of thread bites
 
@@ -77,9 +83,9 @@ body = body.union(rib)
 NX1 = GL_X1 - 1.35
 NX0 = NX1 - NANO_L
 NYC = (PCB_Y0 + PCB_Y1) / 2
-for dy in (-NANO_W / 2 + 1.2, NANO_W / 2 - 1.2):
-    rail = cq.Workplane("XY").workplane(offset=FLOOR).center((NX0 + NX1) / 2, NYC + dy).rect(NANO_L - 4, 1.6).extrude(1.0)
-    body = body.union(rail)
+# v7.2.2: one centre rib instead of two edge rails, so the solder joints of the 2 pin rows never sit on plastic
+rail = cq.Workplane("XY").workplane(offset=FLOOR).center((NX0 + NX1) / 2, NYC).rect(NANO_L - 6, 6.0).extrude(1.0)
+body = body.union(rail)
 stop = cq.Workplane("XY").workplane(offset=FLOOR).center(NX0 - 1.0, NYC).rect(1.2, NANO_W - 4).extrude(2.6)
 body = body.union(stop)
 for dy in (-NANO_W / 2 - 1.0, NANO_W / 2 + 0.2):
@@ -102,12 +108,12 @@ def tactile(y, z, total_h, tip_x, hole_d):
         body = body.union(cq.Workplane("XY").box(3.0, 0.8, z - FLOOR).translate((back + 1.6, y + dy, FLOOR + (z - FLOOR) / 2)))
 # power: SS12D00-type mini slide switch (body 8.6 x 3.6 x 3.5, 4 mm lever), lying on its side,
 # lever out through a slot in the top wall, tip 0.4 mm below the outside face
-SW_Y, SW_Z = 9.0, FLOOR + 1.8
-SW_L, SW_W, SW_H, SW_LEVER = 8.6, 3.6, 3.5, 4.0
+SW_Y, SW_Z = 9.0, FLOOR + 2.0
+SW_L, SW_W, SW_H, SW_LEVER = 10.0, 4.0, 4.5, 4.0   # v7.4.1: your switch: body up to 10 mm long, lever 4 mm long x 2.8 mm wide
 sw_front = OX1 - 0.4 - SW_LEVER
 sw_back = sw_front - SW_H
-body = body.cut(cq.Workplane("XY").box(OX1 - CX1 + 2, 4.6, 2.3).translate(((CX1 + OX1) / 2, SW_Y, SW_Z)))   # lever slot
-for dy in (-SW_L / 2 - 0.55, SW_L / 2 + 0.55):            # end blocks take the sliding force
+body = body.cut(cq.Workplane("XY").box(OX1 - CX1 + 2, 5.6, 3.0).translate(((CX1 + OX1) / 2, SW_Y, SW_Z)))   # lever slot: 2.8 lever + ~1.5 travel + clearance
+for dy in (-SW_L / 2 - 0.65, SW_L / 2 + 0.65):            # end blocks take the sliding force (10.3 mm gap)
     body = body.union(cq.Workplane("XY").box(SW_H, 1.0, SW_W).translate(((sw_front + sw_back) / 2, SW_Y + dy, FLOOR + SW_W / 2)))
 for dy in (-SW_L / 2 + 0.5, SW_L / 2 - 0.5):              # back posts, pins pass between them
     body = body.union(cq.Workplane("XY").box(1.0, 1.0, SW_W).translate((sw_back - 0.5, SW_Y + dy, FLOOR + SW_W / 2)))
@@ -146,13 +152,22 @@ SD_DEPTH = 1.5
 body = body.cut(cq.Workplane("XY").box(SD_X1 - SD_X0, SD_DEPTH + 0.5, SD_Z1 - SD_Z0)
                 .translate(((SD_X0 + SD_X1) / 2, CY1 + (SD_DEPTH - 0.5) / 2, (SD_Z0 + SD_Z1) / 2)))
 
+# Interface 2 plug: the mated 15-pin plug and its wire bend stick out past the display PCB edge (x = 0) at the
+# bottom (x-min) end. Pocket the INSIDE of that end wall: 2.0 mm deeper (to x = CX0 - 2.0), over the connector's
+# width, from the floor up to just under the glass ledge. Leaves ~0.85 mm of outer wall; nothing shows outside.
+PLUG_POCKET = 2.0
+PP_Y0, PP_Y1 = 55.15 - 38.44 - 1.5, 55.15 - 16.74 + 1.5          # connector span in case Y, +1.5 mm each side
+PP_Z0, PP_Z1 = FLOOR, H - GLASS_T - 1.2                            # keep a 1.2 mm ledge under the glass
+body = body.cut(cq.Workplane("XY").box(PLUG_POCKET + 0.5, PP_Y1 - PP_Y0, PP_Z1 - PP_Z0)
+                .translate((CX0 - PLUG_POCKET / 2 + 0.25, (PP_Y0 + PP_Y1) / 2, (PP_Z0 + PP_Z1) / 2)))
+
 case = body
 if __name__ == "__main__":
     import sys
     out = sys.argv[1] if len(sys.argv) > 1 else "."
     suf = "" if os.environ.get("RESET", "6x6x6") != "6x6x8" else "_reset6x6x8"
-    cq.exporters.export(case, f"{out}/nexus_touchpad_case_v7_2{suf}.step")
-    cq.exporters.export(case, f"{out}/nexus_touchpad_case_v7_2{suf}.stl", tolerance=0.02, angularTolerance=0.1)
+    cq.exporters.export(case, f"{out}/nexus_touchpad_case_v7_4_1{suf}.step")
+    cq.exporters.export(case, f"{out}/nexus_touchpad_case_v7_4_1{suf}.stl", tolerance=0.02, angularTolerance=0.1)
     bb = case.val().BoundingBox()
     print("H", H, "PCB_BACK", PCB_BACK, "STANDOFF_END", STANDOFF_END)
     print("size", round(bb.xlen, 2), round(bb.ylen, 2), round(bb.zlen, 2))

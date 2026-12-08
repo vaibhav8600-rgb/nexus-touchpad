@@ -1,13 +1,15 @@
 """Product hero images of the NEXUS Touchpad, from the case STL and the screens.
 
-    python tools/render_hero.py path/to/nexus_touchpad_case_v7_4_1_reset6x6x8.stl
+    python tools/render_hero.py path/to/nexus_touchpad_case_v7_4_1_reset6x6x8.stl [finish ...]
 
-Renders the printed case (any v7.x STL: same glass and outline) with its
-cover glass showing the real screens from docs/screens (run
-tools/render_screens.py first), and lays them out as hero images in
-docs/hero/. A small numpy rasteriser (no 3D package needed): smooth-shaded
-case, glossy glass with the screen glowing under it, soft shadow, on the
-NEXUS Remote wallpaper. Needs numpy, trimesh, Pillow.
+Renders the printed case (v7.4.1: glass, outline and end-wall openings)
+with its cover glass showing the real screens from docs/screens (run
+tools/render_screens.py first) and the parts that show through the end
+wall (the nice!nano's USB-C, the reset plunger, the power switch lever), in
+two finishes, and lays them out as hero images in docs/hero/<finish>/.
+A small numpy rasteriser (no 3D package needed): smooth-shaded case,
+glossy glass with the screen glowing under it, soft shadow, on the NEXUS
+Remote wallpaper. Needs numpy, trimesh, Pillow.
 """
 import math
 import sys
@@ -29,8 +31,23 @@ XC, YC = (GL_X0 + GL_X1) / 2, (GL_Y0 + GL_Y1) / 2
 GU, GV = (GL_Y1 - GL_Y0) / 2, (GL_X1 - GL_X0) / 2   # glass half sizes, across / along
 AU, AV = 48.96 / 2, 73.44 / 2                        # active area: 320 x 480 at 0.153 mm
 
-CASE = np.array([0.085, 0.088, 0.095])  # graphite PLA, linear
 OU, OV, OR = 32.355, 48.075, 7.85      # the case outline: half sizes, corner radius
+
+# Case finishes, linear RGB: base colour, specular strength.
+FINISHES = {
+    "graphite": (np.array([0.085, 0.088, 0.095]), 0.10),
+    "black": (np.array([0.011, 0.011, 0.012]), 0.16),
+}
+
+# Materials of the parts seen through the end wall: base, specular, shininess,
+# environment reflection. 0 is the case itself (its finish).
+METAL, PLASTIC, PCB, VOID = 1, 2, 3, 4
+MATS = {
+    METAL: (np.array([0.30, 0.31, 0.33]), 0.9, 60, 0.4),     # USB-C shell, switch frame
+    PLASTIC: (np.array([0.018, 0.018, 0.02]), 0.35, 50, 0.05),  # plunger, lever, tongue
+    PCB: (np.array([0.012, 0.012, 0.016]), 0.15, 30, 0.0),    # the nice!nano
+    VOID: (np.array([0.003, 0.003, 0.003]), 0.0, 10, 0.0),    # inside the receptacle
+}
 
 
 def srgb_to_lin(c):
@@ -46,14 +63,80 @@ def norm(v):
     return v / np.maximum(np.linalg.norm(v, axis=-1, keepdims=True), 1e-12)
 
 
+def _box(x0, x1, y0, y1, z0, z1):
+    m = trimesh.creation.box(extents=(x1 - x0, y1 - y0, z1 - z0))
+    m.apply_translation(((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2))
+    return m
+
+
+def _rod(x0, x1, y, z, r):
+    """A cylinder along x."""
+    m = trimesh.creation.cylinder(radius=r, height=x1 - x0, sections=48)
+    m.apply_transform(trimesh.transformations.rotation_matrix(math.pi / 2, (0, 1, 0)))
+    m.apply_translation(((x0 + x1) / 2, y, z))
+    return m
+
+
+def _stadium(w, h, n=16):
+    """A w x h stadium outline, (y, z) around 0, counter-clockwise."""
+    r, c = h / 2, w / 2 - h / 2
+    a = np.linspace(-math.pi / 2, math.pi / 2, n)
+    return np.r_[np.c_[c + r * np.cos(a), r * np.sin(a)],
+                 np.c_[-c - r * np.cos(a), -r * np.sin(a)]]
+
+
+def _usb_c(xf, depth, y, z):
+    """A USB-C receptacle, mouth at x = xf facing +x: the shell (a 0.3 mm
+    stadium tube), the dark inside, the tongue."""
+    o, i = _stadium(8.94, 3.26), _stadium(8.34, 2.66)
+    n, xb = len(o), xf - depth
+
+    def ring(loop, x):
+        return np.c_[np.full(n, x), y + loop[:, 0], z + loop[:, 1]]
+
+    verts = np.vstack([ring(o, xf), ring(i, xf), ring(o, xb), ring(i, xb)])
+    faces = []
+    for k in range(n):
+        k2 = (k + 1) % n
+        faces += [(k, k2, n + k2), (k, n + k2, n + k),                          # mouth
+                  (k, 2 * n + k, 2 * n + k2), (k, 2 * n + k2, k2),              # outside
+                  (n + k, n + k2, 3 * n + k2), (n + k, 3 * n + k2, 3 * n + k)]  # inside
+    shell = trimesh.Trimesh(verts, faces, process=False)
+    back = trimesh.Trimesh(np.vstack([[xb + 0.05, y, z], ring(i, xb + 0.05)]),
+                           [(0, 1 + k, 1 + (k + 1) % n) for k in range(n)], process=False)
+    tongue = _box(xb, xf - 0.6, y - 3.3, y + 3.3, z - 0.35, z + 0.35)
+    return [(shell, METAL), (back, VOID), (tongue, PLASTIC)]
+
+
+def end_wall_parts():
+    """What shows through the x-max end wall, in case coordinates, from
+    nexus_touchpad_case_v7_4_1.py: the nice!nano (board on its 1 mm rib,
+    USB-C mouth just inside the opening), the 6x6x8 reset plunger (tip
+    0.6 mm in), the slide switch (lever tip 0.4 mm in, switched on)."""
+    nano_x1, nano_y = 89.29, 27.58
+    return _usb_c(89.95, 7.35, nano_y, 4.8) + [
+        (_box(nano_x1 - 33.3, nano_x1, nano_y - 9, nano_y + 9, 2.2, 3.2), PCB),
+        (_rod(83.9, 91.89, 44.5, 4.2, 1.75), PLASTIC),
+        (_box(88.09, 92.09, 6.6, 9.4, 2.45, 3.95), PLASTIC),
+        (_box(83.59, 88.09, 4.0, 14.0, 1.2, 5.2), METAL),
+    ]
+
+
 def load_case(path):
-    """The case in the device frame: u right, v up the screen (USB-C at the
-    bottom), n out of the glass; glass centre at 0, glass top at n = 0.
-    Per-corner normals smoothed across edges under 30 degrees."""
-    m = trimesh.load(path)
-    v = m.vertices
+    """The case and the parts in the device frame: u right, v up the screen
+    (USB-C at the bottom), n out of the glass; glass centre at 0, glass top
+    at n = 0. Per-corner normals smoothed across edges under 30 degrees,
+    and a material per face (0: the case)."""
+    parts = [(trimesh.load(path), 0)] + end_wall_parts()
+    vs, fs, mats, base = [], [], [], 0
+    for m, mat in parts:
+        vs.append(m.vertices)
+        fs.append(m.faces + base)
+        mats.append(np.full(len(m.faces), mat))
+        base += len(m.vertices)
+    v = np.vstack(vs)
     verts = np.c_[v[:, 1] - YC, -(v[:, 0] - XC), v[:, 2] - H]
-    m = trimesh.Trimesh(verts, m.faces, process=True)
+    m = trimesh.Trimesh(verts, np.vstack(fs), process=False)
     fn, area = m.face_normals, m.area_faces
     vf = m.vertex_faces                         # (V, deg), -1 padded
     corners = m.faces.reshape(-1)               # (F*3,)
@@ -64,7 +147,7 @@ def load_case(path):
     close = (np.einsum("ijk,ik->ij", nbn, fn[own]) > math.cos(math.radians(30))) & valid
     w = close * area[np.where(valid, nb, 0)]
     cn = norm(np.einsum("ij,ijk->ik", w, nbn))
-    return m.vertices[m.faces], cn.reshape(-1, 3, 3), fn
+    return m.vertices[m.faces], cn.reshape(-1, 3, 3), fn, np.concatenate(mats)
 
 
 def rr_sdf(x, y, hx, hy, r):
@@ -92,9 +175,9 @@ class Camera:
         return (p - self.pos) @ self.R.T
 
 
-def render(case, cam, screen, size):
+def render(case, cam, screen, size, finish):
     """The device filling a size (w, h) box: linear RGB and coverage, at SS."""
-    tri, cn, fn = case
+    tri, cn, fn, fmat = case
     W, Hh = size[0] * SS, size[1] * SS
     tc = cam.to_cam(tri.reshape(-1, 3)).reshape(-1, 3, 3)
     ncam = cn @ cam.R.T
@@ -105,10 +188,12 @@ def render(case, cam, screen, size):
     off = np.array([W, Hh]) / 2 - focal * (lo + hi) / 2
     p2 = pr * focal + off
 
-    front = np.einsum("ij,ij->i", fn @ cam.R.T, tc.mean(1)) < 0
+    # the case is closed: cull its back faces; parts are drawn two-sided
+    front = (np.einsum("ij,ij->i", fn @ cam.R.T, tc.mean(1)) < 0) | (fmat > 0)
     depth = np.full((Hh, W), np.inf, np.float32)
     nbuf = np.zeros((Hh, W, 3), np.float32)
     pbuf = np.zeros((Hh, W, 3), np.float32)
+    mbuf = np.zeros((Hh, W), np.int8)
     for k in np.nonzero(front)[0]:
         (x0, y0), (x1, y1), (x2, y2) = p2[k]
         xa, xb = max(int(min(x0, x1, x2)), 0), min(int(max(x0, x1, x2)) + 1, W - 1)
@@ -136,30 +221,45 @@ def render(case, cam, screen, size):
         reg[upd] = zz[upd]
         nbuf[ya:yb + 1, xa:xb + 1][upd] = w @ ncam[k]
         pbuf[ya:yb + 1, xa:xb + 1][upd] = w @ tc[k]
+        mbuf[ya:yb + 1, xa:xb + 1][upd] = fmat[k]
 
     hit = np.isfinite(depth)
     col = np.zeros((Hh, W, 3), np.float32)
     n = norm(nbuf[hit])
     v = -norm(pbuf[hit])
+    mat = mbuf[hit]
+    part = mat > 0
+    n[part] *= np.where(np.einsum("ij,ij->i", n[part], v[part]) < 0, -1, 1)[:, None]
+    case_base, case_spec = FINISHES[finish]
+    base = np.tile(case_base, (len(n), 1))
+    ks, shin, kenv = np.full(len(n), case_spec), np.full(len(n), 24.0), np.zeros(len(n))
+    for k, (b, sp, sh, ev) in MATS.items():
+        sel = mat == k
+        base[sel], ks[sel], shin[sel], kenv[sel] = b, sp, sh, ev
     lights = [  # direction to the light (camera space), colour
         (norm(np.array([-0.55, -0.75, -0.45])), np.array([2.1, 2.0, 1.9])),   # key, top left
         (norm(np.array([0.85, -0.1, -0.5])), np.array([0.35, 0.40, 0.55])),    # fill, right, cool
         (norm(np.array([0.2, -0.7, 0.7])), np.array([1.4, 1.5, 1.8])),         # rim, behind
     ]
-    c = CASE * 0.10
+    c = base * 0.10
     for ldir, lc in lights:
         nd = np.clip(n @ ldir, 0, None)[:, None]
-        hv = norm(ldir + v)
-        spec = np.clip(n @ hv.T if hv.ndim == 1 else np.einsum("ij,ij->i", n, hv), 0, None)
-        c = c + CASE * nd * lc + 0.10 * (spec ** 24)[:, None] * lc * (nd > 0)
-    fres = (1 - np.clip(np.einsum("ij,ij->i", n, v), 0, 1)) ** 4
+        spec = np.clip(np.einsum("ij,ij->i", n, norm(ldir + v)), 0, None)
+        c = c + base * nd * lc + (ks * spec ** shin)[:, None] * lc * (nd > 0)
+    ndv = np.einsum("ij,ij->i", n, v)
+    fres = (1 - np.clip(ndv, 0, 1)) ** 4
     c = c + 0.10 * fres[:, None] * np.array([0.7, 0.8, 1.0])
+    refl = 2 * ndv[:, None] * n - v                     # metal: a sky above, dark below
+    c = c + (kenv * (0.03 + 0.5 * np.clip(-refl[:, 1], 0, 1) ** 2))[:, None] * base * 2
     # No ray-traced shadows: darken what lies inside the walls instead (the
-    # USB-C, switch and reset openings, the cavity), by how far in it is.
+    # cavity, the backs of the openings), by how far in it is. The parts
+    # sit in the openings, so only their far insides darken.
     pw = pbuf[hit] @ cam.R + cam.pos
     inset = -rr_sdf(pw[:, 0], pw[:, 1], OU, OV, OR)
-    occl = np.clip((inset - 0.5) / 1.2, 0, 1) * (pw[:, 2] < -1.3) * (pw[:, 2] > -20.5)
-    col[hit] = c * (1 - 0.9 * occl)[:, None]
+    occl = np.where(part, 0.8 * np.clip((inset - 3.0) / 2.0, 0, 1),
+                    0.9 * np.clip((inset - 0.5) / 1.2, 0, 1)
+                    * (pw[:, 2] < -1.3) * (pw[:, 2] > -20.5))
+    col[hit] = c * (1 - occl)[:, None]
 
     # The cover glass: a rounded rectangle flush with the rim at n = 0.
     ys, xs = np.mgrid[0:Hh, 0:W]
@@ -214,9 +314,9 @@ def wallpaper(w, h, glows=True):
     return Image.fromarray((np.clip(c, 0, 1) * 255).astype(np.uint8))
 
 
-def device(case, cam, screen, size):
+def device(case, cam, screen, size, finish):
     """RGBA of the device at size."""
-    col, cover = render(case, cam, screen_tex(screen), size)
+    col, cover = render(case, cam, screen_tex(screen), size, finish)
     rgb = Image.fromarray((lin_to_srgb(col) * 255).astype(np.uint8))
     a = Image.fromarray((cover * 255).astype(np.uint8))
     out = rgb.convert("RGBA")
@@ -255,10 +355,10 @@ def tracked(draw, xy, s, f, fill, track, anchor_center=False):
 MINT, WHITE, GREY = (92, 255, 192), (255, 255, 255), (160, 164, 184)
 
 
-def hero_main(case):
+def hero_main(case, finish):
     W, Hh = 2400, 1350
     bg = wallpaper(W, Hh)
-    dev = device(case, Camera(-24, 40), "home", (1000, 1150))
+    dev = device(case, Camera(-24, 40), "home", (1000, 1150), finish)
     place(bg, dev, (1260, 110))
     d = ImageDraw.Draw(bg)
     tracked(d, (150, 330), "NEXUS", font("segoeuib.ttf", 40), MINT, 14)
@@ -277,7 +377,7 @@ def hero_main(case):
     return bg
 
 
-def lineup(case, shots, title, subtitle, name):
+def lineup(case, finish, shots, title, subtitle):
     W, Hh = 2400, 1500
     bg = wallpaper(W, Hh)
     d = ImageDraw.Draw(bg)
@@ -291,17 +391,16 @@ def lineup(case, shots, title, subtitle, name):
     cap = font("segoeui.ttf", 34)
     for i, (screen, label) in enumerate(shots):
         x = gap + i * (cw + gap)
-        dev = device(case, Camera(0, 74), screen, (cw, 940))
+        dev = device(case, Camera(0, 74), screen, (cw, 940), finish)
         place(bg, dev, (x, 360))
         d.text((x + cw / 2, 1250), label, font=cap, fill=(225, 228, 240), anchor="mt")
-    bg.save(OUT / f"{name}.png")
-    print(OUT / f"{name}.png")
+    return bg
 
 
-def detail(case):
+def detail(case, finish):
     W, Hh = 2400, 1350
     bg = wallpaper(W, Hh)
-    dev = device(case, Camera(28, 20, dist=260), "control_center", (1400, 1030))
+    dev = device(case, Camera(28, 20, dist=260), "control_center", (1400, 1030), finish)
     place(bg, dev, (930, 190))
     d = ImageDraw.Draw(bg)
     tracked(d, (150, 360), "NEXUS TOUCHPAD", font("segoeuib.ttf", 30), MINT, 12)
@@ -320,23 +419,29 @@ def main():
     if len(sys.argv) < 2:
         sys.exit(__doc__)
     case = load_case(sys.argv[1])
-    OUT.mkdir(parents=True, exist_ok=True)
-    img = hero_main(case)
-    img.save(OUT / "hero.png")
-    print(OUT / "hero.png")
-    lineup(case, [("home", "Trackpad"), ("control_center", "Control center"),
-                  ("shortcuts_everyday", "Shortcut pad"), ("settings", "Settings")],
-           "Every screen, on the glass.",
-           "Pull the top right corner for the control center, the top left for shortcuts.",
-           "hero_screens")
-    lineup(case, [("shortcuts_everyday", "Everyday"), ("shortcuts_media", "Media"),
-                  ("shortcuts_apps", "Apps"), ("shortcuts_developer", "Developer")],
-           "A shortcut pad, built in.",
-           "Four pages of twelve keys. Swipe between them; edit one file to change them.",
-           "hero_shortcuts")
-    img = detail(case)
-    img.save(OUT / "hero_detail.png")
-    print(OUT / "hero_detail.png")
+    finishes = sys.argv[2:] or list(FINISHES)
+    for finish in finishes:
+        out = OUT / finish
+        out.mkdir(parents=True, exist_ok=True)
+        shots = {
+            "hero": lambda: hero_main(case, finish),
+            "hero_screens": lambda: lineup(
+                case, finish,
+                [("home", "Trackpad"), ("control_center", "Control center"),
+                 ("shortcuts_everyday", "Shortcut pad"), ("settings", "Settings")],
+                "Every screen, on the glass.",
+                "Pull the top right corner for the control center, the top left for shortcuts."),
+            "hero_shortcuts": lambda: lineup(
+                case, finish,
+                [("shortcuts_everyday", "Everyday"), ("shortcuts_media", "Media"),
+                 ("shortcuts_apps", "Apps"), ("shortcuts_developer", "Developer")],
+                "A shortcut pad, built in.",
+                "Four pages of twelve keys. Swipe between them; edit one file to change them."),
+            "hero_detail": lambda: detail(case, finish),
+        }
+        for name, make in shots.items():
+            make().save(out / f"{name}.png")
+            print(out / f"{name}.png")
 
 
 if __name__ == "__main__":
