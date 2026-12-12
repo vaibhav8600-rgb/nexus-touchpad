@@ -8,6 +8,17 @@ config NEXUS_TRACKPAD
 
 if NEXUS_TRACKPAD
 
+# Inside NEXUS_TRACKPAD: a config that pulls this module in only for the
+# dongle side (zmk-sofle-main) also builds keyboard halves, which are split
+# peripherals too and must not read as a touchpad.
+config NEXUS_TOUCHPAD_DONGLE
+    def_bool ZMK_SPLIT && !ZMK_SPLIT_ROLE_CENTRAL
+    help
+      Set when built with the nexus_touchpad_dongle shield: the touchpad is a
+      peripheral of the NEXUS dongle (zmk,input-split) instead of talking to
+      the computer itself. The dongle is then the only host link, so the
+      control center shows it in place of Bluetooth profiles and output.
+
 # CONFIG_NEXUS_TRACKPAD_LOG_LEVEL_*: DBG logs every touch report (the probe
 # build turns it on).
 module = NEXUS_TRACKPAD
@@ -53,11 +64,14 @@ config NEXUS_TRACKPAD_SCROLL_PX
 
 config NEXUS_TRACKPAD_WHEEL_UNITS
     int "Wheel units per notch without smooth scrolling"
+    default 16 if NEXUS_TOUCHPAD_DONGLE
     default 1
     range 1 16
     help
       Only used when ZMK_POINTING_SMOOTH_SCROLLING is off. With it on, the
-      driver uses the multiplier the host negotiated instead.
+      driver uses the multiplier the host negotiated instead. As a NEXUS
+      dongle peripheral it can't see the host's: 16 matches a dongle built
+      with smooth scrolling and Windows or Linux on the other end.
 
 config NEXUS_TRACKPAD_MOMENTUM
     bool "Scroll keeps gliding after a flick, slowing down"
@@ -78,6 +92,16 @@ config NEXUS_TRACKPAD_TAP_TO_CLICK
 config NEXUS_TRACKPAD_LONG_PRESS_RIGHT
     bool "Hold still 550 ms to right click"
     default y
+
+config NEXUS_TRACKPAD_DONGLE_PACE_MS
+    int "As a dongle peripheral: send movement at most this often, ms"
+    depends on NEXUS_TOUCHPAD_DONGLE
+    default 15
+    range 8 40
+    help
+      Movement and scroll add up between sends. 15 matches the dongle's
+      split connection interval (nexus_touchpad_central: 15 ms), so every
+      connection event carries one report instead of a growing backlog.
 
 config NEXUS_TRACKPAD_POLL_MS
     int "Backup read interval while a finger is down, ms"

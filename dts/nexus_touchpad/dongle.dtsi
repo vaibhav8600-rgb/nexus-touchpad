@@ -1,0 +1,354 @@
+/*
+ * The NEXUS dongle's side of the NEXUS Touchpad, from tools/gen_deck_dtsi.py
+ * (src/shortcuts.c): don't edit, re-run the tool.
+ *
+ * The nexus_touchpad_central shield includes it: add that shield to the
+ * dongle's build (the touchpad's repo is a Zephyr module in the dongle
+ * config's west.yml). The touchpad runs the nexus_touchpad_dongle firmware;
+ * reg below matches its input-split.
+ *
+ * Movement, scroll and buttons pass straight through the listener. Key codes
+ * 0x2c0 and up are the shortcut pad's keys (page * 12 + key), bound
+ * to the same keys as on the touchpad on its own; a key that opens an app is
+ * a macro typing Win+R, its name and Enter (US layout). INPUT_BTN_5 is the
+ * pinch, held as Ctrl so the wheel zooms.
+ */
+#include <dt-bindings/zmk/keys.h>
+#include <zephyr/dt-bindings/input/input-event-codes.h>
+
+/ {
+    split_inputs {
+        #address-cells = <1>;
+        #size-cells = <0>;
+
+        nexus_touchpad_split: nexus_touchpad_split@0 {
+            compatible = "zmk,input-split";
+            reg = <0>;
+        };
+    };
+
+    macros {
+        /* Spotify: spotify: */
+        tpm2d3: tpm2d3 {
+            compatible = "zmk,behavior-macro";
+            #binding-cells = <0>;
+            tap-ms = <20>;
+            wait-ms = <20>;
+            bindings
+                = <&macro_wait_time 400>, <&macro_tap &kp LG(R)>
+                , <&macro_wait_time 20>, <&macro_tap &kp S &kp P &kp O &kp T &kp I &kp F &kp Y &kp LS(SEMI)>
+                , <&macro_tap &kp RET>
+                ;
+        };
+
+        /* YouTube: https://www.youtube.com */
+        tpm2d4: tpm2d4 {
+            compatible = "zmk,behavior-macro";
+            #binding-cells = <0>;
+            tap-ms = <20>;
+            wait-ms = <20>;
+            bindings
+                = <&macro_wait_time 400>, <&macro_tap &kp LG(R)>
+                , <&macro_wait_time 20>, <&macro_tap &kp H &kp T &kp T &kp P &kp S &kp LS(SEMI) &kp SLASH &kp SLASH &kp W &kp W &kp W &kp DOT &kp Y &kp O &kp U &kp T &kp U &kp B &kp E &kp DOT &kp C &kp O &kp M>
+                , <&macro_tap &kp RET>
+                ;
+        };
+
+        /* Netflix: https://www.netflix.com */
+        tpm2d5: tpm2d5 {
+            compatible = "zmk,behavior-macro";
+            #binding-cells = <0>;
+            tap-ms = <20>;
+            wait-ms = <20>;
+            bindings
+                = <&macro_wait_time 400>, <&macro_tap &kp LG(R)>
+                , <&macro_wait_time 20>, <&macro_tap &kp H &kp T &kp T &kp P &kp S &kp LS(SEMI) &kp SLASH &kp SLASH &kp W &kp W &kp W &kp DOT &kp N &kp E &kp T &kp F &kp L &kp I &kp X &kp DOT &kp C &kp O &kp M>
+                , <&macro_tap &kp RET>
+                ;
+        };
+
+        /* Player: mswindowsmusic: */
+        tpm2d6: tpm2d6 {
+            compatible = "zmk,behavior-macro";
+            #binding-cells = <0>;
+            tap-ms = <20>;
+            wait-ms = <20>;
+            bindings
+                = <&macro_wait_time 400>, <&macro_tap &kp LG(R)>
+                , <&macro_wait_time 20>, <&macro_tap &kp M &kp S &kp W &kp I &kp N &kp D &kp O &kp W &kp S &kp M &kp U &kp S &kp I &kp C &kp LS(SEMI)>
+                , <&macro_tap &kp RET>
+                ;
+        };
+
+        /* Sound: ms-settings:sound */
+        tpm2d7: tpm2d7 {
+            compatible = "zmk,behavior-macro";
+            #binding-cells = <0>;
+            tap-ms = <20>;
+            wait-ms = <20>;
+            bindings
+                = <&macro_wait_time 400>, <&macro_tap &kp LG(R)>
+                , <&macro_wait_time 20>, <&macro_tap &kp M &kp S &kp MINUS &kp S &kp E &kp T &kp T &kp I &kp N &kp G &kp S &kp LS(SEMI) &kp S &kp O &kp U &kp N &kp D>
+                , <&macro_tap &kp RET>
+                ;
+        };
+
+        /* Chrome: chrome */
+        tpm2d8: tpm2d8 {
+            compatible = "zmk,behavior-macro";
+            #binding-cells = <0>;
+            tap-ms = <20>;
+            wait-ms = <20>;
+            bindings
+                = <&macro_wait_time 400>, <&macro_tap &kp LG(R)>
+                , <&macro_wait_time 20>, <&macro_tap &kp C &kp H &kp R &kp O &kp M &kp E>
+                , <&macro_tap &kp RET>
+                ;
+        };
+
+        /* Edge: msedge */
+        tpm2d9: tpm2d9 {
+            compatible = "zmk,behavior-macro";
+            #binding-cells = <0>;
+            tap-ms = <20>;
+            wait-ms = <20>;
+            bindings
+                = <&macro_wait_time 400>, <&macro_tap &kp LG(R)>
+                , <&macro_wait_time 20>, <&macro_tap &kp M &kp S &kp E &kp D &kp G &kp E>
+                , <&macro_tap &kp RET>
+                ;
+        };
+
+        /* VS Code: code */
+        tpm2da: tpm2da {
+            compatible = "zmk,behavior-macro";
+            #binding-cells = <0>;
+            tap-ms = <20>;
+            wait-ms = <20>;
+            bindings
+                = <&macro_wait_time 400>, <&macro_tap &kp LG(R)>
+                , <&macro_wait_time 20>, <&macro_tap &kp C &kp O &kp D &kp E>
+                , <&macro_tap &kp RET>
+                ;
+        };
+
+        /* Terminal: wt */
+        tpm2db: tpm2db {
+            compatible = "zmk,behavior-macro";
+            #binding-cells = <0>;
+            tap-ms = <20>;
+            wait-ms = <20>;
+            bindings
+                = <&macro_wait_time 400>, <&macro_tap &kp LG(R)>
+                , <&macro_wait_time 20>, <&macro_tap &kp W &kp T>
+                , <&macro_tap &kp RET>
+                ;
+        };
+
+        /* Notepad: notepad */
+        tpm2dc: tpm2dc {
+            compatible = "zmk,behavior-macro";
+            #binding-cells = <0>;
+            tap-ms = <20>;
+            wait-ms = <20>;
+            bindings
+                = <&macro_wait_time 400>, <&macro_tap &kp LG(R)>
+                , <&macro_wait_time 20>, <&macro_tap &kp N &kp O &kp T &kp E &kp P &kp A &kp D>
+                , <&macro_tap &kp RET>
+                ;
+        };
+
+        /* Calculator: calc */
+        tpm2dd: tpm2dd {
+            compatible = "zmk,behavior-macro";
+            #binding-cells = <0>;
+            tap-ms = <20>;
+            wait-ms = <20>;
+            bindings
+                = <&macro_wait_time 400>, <&macro_tap &kp LG(R)>
+                , <&macro_wait_time 20>, <&macro_tap &kp C &kp A &kp L &kp C>
+                , <&macro_tap &kp RET>
+                ;
+        };
+
+        /* Mail: mailto: */
+        tpm2de: tpm2de {
+            compatible = "zmk,behavior-macro";
+            #binding-cells = <0>;
+            tap-ms = <20>;
+            wait-ms = <20>;
+            bindings
+                = <&macro_wait_time 400>, <&macro_tap &kp LG(R)>
+                , <&macro_wait_time 20>, <&macro_tap &kp M &kp A &kp I &kp L &kp T &kp O &kp LS(SEMI)>
+                , <&macro_tap &kp RET>
+                ;
+        };
+
+        /* Slack: slack://open */
+        tpm2df: tpm2df {
+            compatible = "zmk,behavior-macro";
+            #binding-cells = <0>;
+            tap-ms = <20>;
+            wait-ms = <20>;
+            bindings
+                = <&macro_wait_time 400>, <&macro_tap &kp LG(R)>
+                , <&macro_wait_time 20>, <&macro_tap &kp S &kp L &kp A &kp C &kp K &kp LS(SEMI) &kp SLASH &kp SLASH &kp O &kp P &kp E &kp N>
+                , <&macro_tap &kp RET>
+                ;
+        };
+
+        /* Teams: msteams: */
+        tpm2e0: tpm2e0 {
+            compatible = "zmk,behavior-macro";
+            #binding-cells = <0>;
+            tap-ms = <20>;
+            wait-ms = <20>;
+            bindings
+                = <&macro_wait_time 400>, <&macro_tap &kp LG(R)>
+                , <&macro_wait_time 20>, <&macro_tap &kp M &kp S &kp T &kp E &kp A &kp M &kp S &kp LS(SEMI)>
+                , <&macro_tap &kp RET>
+                ;
+        };
+
+        /* WhatsApp: whatsapp: */
+        tpm2e1: tpm2e1 {
+            compatible = "zmk,behavior-macro";
+            #binding-cells = <0>;
+            tap-ms = <20>;
+            wait-ms = <20>;
+            bindings
+                = <&macro_wait_time 400>, <&macro_tap &kp LG(R)>
+                , <&macro_wait_time 20>, <&macro_tap &kp W &kp H &kp A &kp T &kp S &kp A &kp P &kp P &kp LS(SEMI)>
+                , <&macro_tap &kp RET>
+                ;
+        };
+
+        /* Settings: ms-settings: */
+        tpm2e3: tpm2e3 {
+            compatible = "zmk,behavior-macro";
+            #binding-cells = <0>;
+            tap-ms = <20>;
+            wait-ms = <20>;
+            bindings
+                = <&macro_wait_time 400>, <&macro_tap &kp LG(R)>
+                , <&macro_wait_time 20>, <&macro_tap &kp M &kp S &kp MINUS &kp S &kp E &kp T &kp T &kp I &kp N &kp G &kp S &kp LS(SEMI)>
+                , <&macro_tap &kp RET>
+                ;
+        };
+    };
+
+    nexus_touchpad_listener: nexus_touchpad_listener {
+        compatible = "zmk,input-listener";
+        device = <&nexus_touchpad_split>;
+        input-processors = <&nexus_touchpad_keys>;
+    };
+
+    input_processors {
+        nexus_touchpad_keys: nexus_touchpad_keys {
+            compatible = "zmk,input-processor-behaviors";
+            #input-processor-cells = <0>;
+            type = <INPUT_EV_KEY>;
+            codes = <
+            0x105  /* pinch: Ctrl */
+            0x2c0  /* Everyday: Copy */
+            0x2c1  /* Everyday: Paste */
+            0x2c2  /* Everyday: Undo */
+            0x2c3  /* Everyday: Redo */
+            0x2c4  /* Everyday: Screenshot */
+            0x2c5  /* Everyday: Clipboard */
+            0x2c6  /* Everyday: Emoji */
+            0x2c7  /* Everyday: Task view */
+            0x2c8  /* Everyday: Desktop */
+            0x2c9  /* Everyday: Explorer */
+            0x2ca  /* Everyday: Lock */
+            0x2cb  /* Everyday: Mute mic */
+            0x2cc  /* Media: Play */
+            0x2cd  /* Media: Previous */
+            0x2ce  /* Media: Next */
+            0x2cf  /* Media: Volume - */
+            0x2d0  /* Media: Volume + */
+            0x2d1  /* Media: Mute */
+            0x2d2  /* Media: Stop */
+            0x2d3  /* Media: Spotify */
+            0x2d4  /* Media: YouTube */
+            0x2d5  /* Media: Netflix */
+            0x2d6  /* Media: Player */
+            0x2d7  /* Media: Sound */
+            0x2d8  /* Apps: Chrome */
+            0x2d9  /* Apps: Edge */
+            0x2da  /* Apps: VS Code */
+            0x2db  /* Apps: Terminal */
+            0x2dc  /* Apps: Notepad */
+            0x2dd  /* Apps: Calculator */
+            0x2de  /* Apps: Mail */
+            0x2df  /* Apps: Slack */
+            0x2e0  /* Apps: Teams */
+            0x2e1  /* Apps: WhatsApp */
+            0x2e2  /* Apps: Tasks */
+            0x2e3  /* Apps: Settings */
+            0x2e4  /* Developer: Build */
+            0x2e5  /* Developer: Run */
+            0x2e6  /* Developer: Debug */
+            0x2e7  /* Developer: Stop */
+            0x2e8  /* Developer: Terminal */
+            0x2e9  /* Developer: Search */
+            0x2ea  /* Developer: Comment */
+            0x2eb  /* Developer: Format */
+            0x2ec  /* Developer: Git */
+            0x2ed  /* Developer: Commands */
+            0x2ee  /* Developer: Go to file */
+            0x2ef  /* Developer: Rename */
+            >;
+            bindings =
+            <&kp LCTRL>,
+            <&kp LC(C)>,
+            <&kp LC(V)>,
+            <&kp LC(Z)>,
+            <&kp LC(Y)>,
+            <&kp LG(LS(S))>,
+            <&kp LG(V)>,
+            <&kp LG(DOT)>,
+            <&kp LG(TAB)>,
+            <&kp LG(D)>,
+            <&kp LG(E)>,
+            <&kp LG(L)>,
+            <&kp LG(LA(K))>,
+            <&kp C_PP>,
+            <&kp C_PREV>,
+            <&kp C_NEXT>,
+            <&kp C_VOL_DN>,
+            <&kp C_VOL_UP>,
+            <&kp C_MUTE>,
+            <&kp C_STOP>,
+            <&tpm2d3>,
+            <&tpm2d4>,
+            <&tpm2d5>,
+            <&tpm2d6>,
+            <&tpm2d7>,
+            <&tpm2d8>,
+            <&tpm2d9>,
+            <&tpm2da>,
+            <&tpm2db>,
+            <&tpm2dc>,
+            <&tpm2dd>,
+            <&tpm2de>,
+            <&tpm2df>,
+            <&tpm2e0>,
+            <&tpm2e1>,
+            <&kp LC(LS(ESC))>,
+            <&tpm2e3>,
+            <&kp LC(LS(B))>,
+            <&kp LC(F5)>,
+            <&kp F5>,
+            <&kp LS(F5)>,
+            <&kp LC(GRAVE)>,
+            <&kp LC(LS(F))>,
+            <&kp LC(SLASH)>,
+            <&kp LS(LA(F))>,
+            <&kp LC(LS(G))>,
+            <&kp LC(LS(P))>,
+            <&kp LC(P)>,
+            <&kp F2>;
+        };
+    };
+};

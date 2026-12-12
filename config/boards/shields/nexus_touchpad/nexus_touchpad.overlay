@@ -17,6 +17,8 @@
 
 #include <zephyr/dt-bindings/i2c/i2c.h>
 #include <zephyr/dt-bindings/pwm/pwm.h>
+#include <zephyr/dt-bindings/input/input-event-codes.h>
+#include <dt-bindings/zmk/keys.h>
 
 / {
     chosen {
@@ -60,6 +62,18 @@
     trackpad_listener: trackpad_listener {
         compatible = "zmk,input-listener";
         device = <&touch>;
+        input-processors = <&pinch_ctrl>;
+    };
+
+    input_processors {
+        /* A pinch holds INPUT_BTN_5 (src/trackpad.c): it becomes Ctrl, so the
+         * wheel notches the pinch sends are Ctrl + wheel, which is zoom. */
+        pinch_ctrl: pinch_ctrl {
+            compatible = "zmk,input-processor-behaviors";
+            #input-processor-cells = <0>;
+            codes = <INPUT_BTN_5>;
+            bindings = <&kp LCTRL>;
+        };
     };
 
     /* LCD_BL on PWM so the UI can dim it. 10 kHz: no visible flicker. */

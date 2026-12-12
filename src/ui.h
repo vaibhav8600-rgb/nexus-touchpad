@@ -6,6 +6,13 @@
 
 #include "gestures.h"
 
+/* Who the touchpad talks to. On its own it is the computer's Bluetooth or
+ * USB device (ZMK's endpoints, profiles, HID). As a NEXUS dongle peripheral
+ * (CONFIG_NEXUS_TOUCHPAD_DONGLE) the dongle is its only link, and none of
+ * that is built. */
+#define NEXUS_DONGLE IS_ENABLED(CONFIG_NEXUS_TOUCHPAD_DONGLE)
+#define NEXUS_HOST_BLE (IS_ENABLED(CONFIG_ZMK_BLE) && !NEXUS_DONGLE)
+
 enum ui_touch { UI_DOWN, UI_MOVE, UI_UP };
 
 #ifdef CONFIG_NEXUS_TOUCHPAD_UI

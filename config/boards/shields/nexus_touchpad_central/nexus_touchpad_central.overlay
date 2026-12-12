@@ -1,0 +1,21 @@
+/*
+ * The dongle's side of the NEXUS Touchpad (see nexus_touchpad_central.conf):
+ * its input-split, a listener that turns its events into the dongle's HID,
+ * and its shortcut pad keys bound to the same keys as on the touchpad alone
+ * (dts/nexus_touchpad/dongle.dtsi, written from src/shortcuts.c).
+ */
+#include <nexus_touchpad/dongle.dtsi>
+#include <input/processors.dtsi>
+
+/*
+ * Smooth scrolling reports scroll in 1/16 notches, so mouse keys and the
+ * encoders' &inc_dec_msc, which send whole notches, would scroll 16x slower.
+ * x16 puts them back where they were. By path, not &msc_input_listener: that
+ * label is only defined later, by behaviors.dtsi in the keymap, and the two
+ * merge into one node.
+ */
+/ {
+    msc_input_listener {
+        input-processors = <&zip_scroll_scaler 16 1>;
+    };
+};

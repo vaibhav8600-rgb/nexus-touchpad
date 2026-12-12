@@ -6,8 +6,10 @@ A magnetic clip-on trackpad for the Sofle. It's a Waveshare 3.5" capacitive touc
 LCD (ST7796S display, FT6336U two-finger touch) with its own nice!nano and
 battery, and it snaps onto the thumb side of either half.
 
-ZMK main, standalone for now: it connects straight to the computer, over
-Bluetooth or USB. Joining the NEXUS dongle as a third peripheral comes last.
+ZMK main. On its own it connects straight to the computer, over Bluetooth
+or USB; or it joins the NEXUS dongle as a third peripheral beside the
+halves ("With the NEXUS dongle (optional)" below). One firmware each:
+switch by flashing the other and holding the Bluetooth or Dongle tile 1 s.
 
 ![The screens: trackpad, scrolling, left-handed with low battery, control center, settings, shortcut pad](docs/screens/overview.png)
 
@@ -31,10 +33,9 @@ screen pictures, no 3D package needed:
 | 4b | Middle click on the strip, left-handed strip, low-battery pill | done on the glass |
 | 4c | Shortcut pad: four pages of 12 keys, top left pull | **this build** |
 | 5 | Bluetooth, battery level, screen and deep sleep | done on the glass |
-| 6 | NEXUS third peripheral (`zmk,input-split`) | last, on purpose |
+| 6 | NEXUS dongle third peripheral (`zmk,input-split`), optional | **this build** |
 
-Phase 6 is held back for now. The pinch already sends a spare button that a
-processor turns into Ctrl, which is how it has to work through a split.
+Standalone is the default; the dongle is opt-in on both sides (below).
 
 ## Wiring
 
@@ -331,6 +332,74 @@ if one landed on the strip or the corner. While the control center or the
 shortcut pad is up no finger points. The zones and the drawing share one layout,
 `src/layout.h`.
 
+## With the NEXUS dongle (optional)
+
+By default the touchpad is its own Bluetooth/USB device. With a NEXUS
+dongle it can instead join the keyboard halves as a third peripheral: the
+dongle sends its pointer, scroll, clicks and shortcut keys to the computer
+over its own USB cable, so there is no Windows Bluetooth lag. Nothing here
+changes the default build; skip this section if you don't have a dongle.
+
+**The touchpad** runs a different firmware: `nexus_touchpad_dongle` from the
+same CI run, instead of `nexus_touchpad` (`build.yaml`: shields
+`nexus_touchpad nexus_touchpad_dongle`). ZMK fixes a board's role when it is
+built, so switching is a reflash, either way. In that firmware:
+
+- The control center's first tile is **Dongle** (connected, not connected,
+  or ready to pair) and Output says **NEXUS**, as the dongle is the only
+  link. Hold the Dongle tile 1 s to forget the dongle and pair again (another
+  dongle, or after a reset on either side). The top row shows `Dongle`.
+- The shortcut pad's keys go to the dongle as input key codes and the
+  dongle presses the same keys. A key that opens an app by name is a macro
+  on the dongle that types Win+R, the name and Enter, as the touchpad does
+  on its own (US layout). Both come from `src/shortcuts.c` through
+  `tools/gen_deck_dtsi.py`: after editing a key, re-run it and rebuild the
+  dongle too.
+- Scrolling stays smooth: the touchpad sends 1/16 notches
+  (`CONFIG_NEXUS_TRACKPAD_WHEEL_UNITS`, 16 here) and the dongle tells the
+  host so.
+- Battery, screen, sleep and every gesture work as on its own.
+
+**The dongle** needs one shield and one setting:
+
+1. This repo in its config's `west.yml`, as a module.
+2. The shield **`nexus_touchpad_central`** added to the dongle's build in
+   `build.yaml` (e.g. `central_dongle nexus_dongle nexus_touchpad_central`).
+   It brings everything else: the third split slot, the input-split and
+   every shortcut key bound to the same key (`dts/nexus_touchpad/dongle.dtsi`,
+   written by `tools/gen_deck_dtsi.py` from `src/shortcuts.c`), smooth
+   scrolling with mouse keys and encoder scroll scaled x16 to stay as fast,
+   and split links at 15 ms with an 8 s timeout. Take it out and the dongle
+   is a two-half dongle again.
+3. In the dongle's own `.conf`: `CONFIG_BT_MAX_CONN` and
+   `CONFIG_BT_MAX_PAIRED` one higher (a config file loads after the shield).
+
+Why 15 ms: three split links at ZMK's 7.5 ms, plus the computer's link and
+scanning, overloaded the dongle's radio. The touchpad's link kept timing
+out and the computer's Bluetooth link dropped every few minutes. The NEXUS
+module now holds split links to the configured timing when a peripheral
+asks for tighter. In dongle mode the touchpad also sends movement at most
+every 15 ms (`CONFIG_NEXUS_TRACKPAD_DONGLE_PACE_MS`), stays on the 1M radio
+mode, transmits at +8 dBm and runs its display bus at 16 MHz on standard
+drive, all to keep its radio link clean. It also never sleeps through the
+dongle's connection events (latency 0) and listens over wider windows
+(500 ppm sleep clock): before that, every link died exactly one timeout
+after connecting, when the touchpad first dozed and woke off-time.
+
+Latency: the pointer makes two trips, touchpad to dongle (15 ms) and dongle
+to computer. With the dongle on USB the second trip is ~1 ms; on Bluetooth
+it is another 7.5-15 ms, so plug the dongle in for the quickest pointer.
+
+**Pairing**: ZMK numbers peripherals in the order they first pair, and the
+NEXUS dashboard shows numbers 0 and 1 as the halves. With the halves already
+paired, power the touchpad on near the dongle and it becomes number 2 by
+itself. After a `settings_reset`, pair the halves first. Back to standalone:
+flash `nexus_touchpad`, then `settings_reset` on the touchpad if it won't
+pair with the computer.
+
+Edited `src/shortcuts.c`? Re-run `python tools/gen_deck_dtsi.py` and update
+the dongle's `nexus-touchpad` revision too (CI fails if the two differ).
+
 ## Power
 
 - **Backlight**: at the control center's brightness (70% until set) while
@@ -386,6 +455,8 @@ src/font_aa.h                        fonts, from tools/gen_font.py
 src/shortcuts.c, src/deck.h          the shortcut pad's keys: edit these
 src/keys.c                           sends them (keys, or Win+R and a name)
 src/icons.h, src/icons_aa.h          its icons, from tools/gen_icons.py
+config/.../nexus_touchpad_dongle     the NEXUS dongle peripheral build (optional)
+dts/nexus_touchpad/dongle.dtsi       the dongle's side, from tools/gen_deck_dtsi.py
 tools/render_screens.py              docs/screens/*.png, a copy of ui.c's drawing
 tools/render_hero.py                 docs/hero/*/*.png, product shots from the case STL
 tools/battery_log.ps1                battery drain over Bluetooth, to a CSV

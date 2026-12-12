@@ -29,10 +29,12 @@
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 
+#include "ui.h" /* first: NEXUS_HOST_BLE picks the headers below */
+
 #if IS_ENABLED(CONFIG_ZMK_POINTING_SMOOTH_SCROLLING)
 #include <zmk/pointing/resolution_multipliers.h>
 #endif
-#if IS_ENABLED(CONFIG_ZMK_BLE)
+#if NEXUS_HOST_BLE
 #include <zephyr/bluetooth/conn.h>
 #include <zmk/ble.h>
 #include <zmk/endpoints.h>
@@ -42,7 +44,6 @@
 #include "gestures.h"
 #include "layout.h"
 #include "prefs.h"
-#include "ui.h"
 
 LOG_MODULE_REGISTER(trackpad, CONFIG_NEXUS_TRACKPAD_LOG_LEVEL);
 
@@ -173,7 +174,7 @@ static const uint16_t button_code[] = {INPUT_BTN_0, INPUT_BTN_1, INPUT_BTN_2, IN
  * connection interval, and not while ZMK still has one waiting: nothing
  * piles up anywhere. USB keeps up, so nothing waits there.
  */
-#if IS_ENABLED(CONFIG_ZMK_BLE)
+#if NEXUS_HOST_BLE
 extern struct k_msgq zmk_hog_mouse_msgq; /* ZMK's Bluetooth mouse queue, hog.c */
 #endif
 
@@ -183,7 +184,7 @@ static const uint16_t rel_code[] = {INPUT_REL_X, INPUT_REL_Y, INPUT_REL_WHEEL, I
 
 /* Connection interval in ms, rounded down; 0 if not on Bluetooth. */
 static uint32_t ble_interval_ms(void) {
-#if IS_ENABLED(CONFIG_ZMK_BLE)
+#if NEXUS_HOST_BLE
     static uint16_t logged;
     struct bt_conn *conn;
     struct bt_conn_info info;
@@ -210,14 +211,31 @@ static uint32_t ble_interval_ms(void) {
 #endif
 }
 
-static bool ble_busy(struct tp_data *data, uint32_t now) {
-#if IS_ENABLED(CONFIG_ZMK_BLE)
+/* How long movement must still wait, ms; 0 = send now. */
+static uint32_t ble_wait_ms(struct tp_data *data, uint32_t now) {
+    uint32_t since = now - data->sent_t;
+#if NEXUS_HOST_BLE
     uint32_t interval = ble_interval_ms();
 
-    return interval && (now - data->sent_t < interval ||
-                        k_msgq_num_used_get(&zmk_hog_mouse_msgq) > 0);
+    if (!interval) {
+        return 0;
+    }
+    if (since < interval) {
+        return interval - since;
+    }
+    return k_msgq_num_used_get(&zmk_hog_mouse_msgq) > 0 ? 1 : 0; /* drains soon */
+#elif NEXUS_DONGLE
+    /* To the dongle every axis is its own split notification, and ZMK's
+     * split queue can't be seen from here: sent every frame (~150 a second)
+     * it overflowed whenever the link slowed, and the backlog helped drop
+     * the link. So movement goes at the dongle's own pace, adding up in
+     * between. */
+    return since < CONFIG_NEXUS_TRACKPAD_DONGLE_PACE_MS
+               ? CONFIG_NEXUS_TRACKPAD_DONGLE_PACE_MS - since
+               : 0;
 #else
-    return false;
+    ARG_UNUSED(since);
+    return 0;
 #endif
 }
 
@@ -235,9 +253,11 @@ static void send_rel(struct tp_data *data, bool now) {
         return;
     }
     uint32_t t = k_uptime_get_32();
+    uint32_t wait = now ? 0 : ble_wait_ms(data, t);
 
-    if (!now && ble_busy(data, t) && t - data->held_t < HOLD_MAX_MS) {
-        k_work_reschedule(&data->send_work, K_MSEC(1));
+    /* Wake once when it may go, not every millisecond until then. */
+    if (wait && t - data->held_t < HOLD_MAX_MS) {
+        k_work_reschedule(&data->send_work, K_MSEC(MIN(wait, HOLD_MAX_MS - (t - data->held_t))));
         return;
     }
     data->sent_t = t;

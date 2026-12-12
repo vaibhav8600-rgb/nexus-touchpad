@@ -53,15 +53,25 @@
 #include <zephyr/sys/poweroff.h>
 
 #include <zmk/event_manager.h>
+
+#include "ui.h" /* first: NEXUS_DONGLE and NEXUS_HOST_BLE pick the headers below */
+
 #if IS_ENABLED(CONFIG_ZMK_BATTERY_REPORTING)
 #include <zmk/battery.h>
 #include <zmk/events/battery_state_changed.h>
 #endif
+#if !NEXUS_DONGLE
 #include <zmk/endpoints.h>
 #include <zmk/events/endpoint_changed.h>
-#if IS_ENABLED(CONFIG_ZMK_BLE)
+#endif
+#if NEXUS_HOST_BLE
 #include <zmk/ble.h>
 #include <zmk/events/ble_active_profile_changed.h>
+#endif
+#if NEXUS_DONGLE
+#include <zephyr/bluetooth/bluetooth.h>
+#include <zmk/split/bluetooth/peripheral.h>
+#include <zmk/events/split_peripheral_status_changed.h>
 #endif
 #if IS_ENABLED(CONFIG_ZMK_USB)
 #include <zmk/usb.h>
@@ -98,8 +108,8 @@ LOG_MODULE_REGISTER(nexus_ui, LOG_LEVEL_INF);
 #define BATT_X 281
 #define PCT_X 242
 #define PCT_W 35
-#define CONN_X 206
-#define CONN_W 33
+#define CONN_X 179 /* right-aligned up to 239: room for "Dongle" */
+#define CONN_W 60
 #define PILL_W 88
 #define PILL_H 24
 
@@ -504,8 +514,12 @@ static void wordmark(uint16_t bg) {
 
 /* Top right: connection (white when connected), battery percent and icon. */
 static void draw_status(uint16_t bg) {
-    char s[6] = "--";
+    char s[8] = "--";
     bool up = false;
+#if NEXUS_DONGLE
+    strcpy(s, "Dongle");
+    up = zmk_split_bt_peripheral_is_connected();
+#else
     struct zmk_endpoint_instance ep = zmk_endpoint_get_selected();
 
     if (ep.transport == ZMK_TRANSPORT_USB) {
@@ -514,11 +528,12 @@ static void draw_status(uint16_t bg) {
         up = zmk_usb_is_hid_ready();
 #endif
     }
-#if IS_ENABLED(CONFIG_ZMK_BLE)
+#if NEXUS_HOST_BLE
     else if (ep.transport == ZMK_TRANSPORT_BLE) {
         snprintf(s, sizeof(s), "BT%d", ep.ble.profile_index + 1);
         up = zmk_ble_active_profile_is_connected();
     }
+#endif
 #endif
     text(CONN_X, text_y(&font_s, ST_CY), CONN_W, AL_RIGHT, &font_s, s, 0, up ? C_WHITE : C_GRAY,
          bg);
@@ -927,22 +942,47 @@ static void slider_rows(int a, int b) {
     }
 }
 
-/* The tiles that show live state. */
+#if NEXUS_DONGLE
+static void count_bond(const struct bt_bond_info *info, void *n) {
+    ARG_UNUSED(info);
+    (*(int *)n)++;
+}
+
+/* No dongle bond: it pairs with the next NEXUS dongle that sees it. Asked of
+ * the stack, not ZMK's flag, which only updates when advertising restarts:
+ * right after "pair again" that still said bonded ("Not connected"). */
+static bool dongle_unpaired(void) {
+    int n = 0;
+
+    bt_foreach_bond(BT_ID_DEFAULT, count_bond, &n);
+    return n == 0;
+}
+#endif
+
+/* The tiles that show live state. As a dongle peripheral, the first is the
+ * link to the dongle and the output tile says where everything goes. */
 static void draw_tiles(void) {
     char s[6];
     int prof = 0;
     bool up = false, open = false;
 
-#if IS_ENABLED(CONFIG_ZMK_BLE)
+#if NEXUS_HOST_BLE
     prof = zmk_ble_active_profile_index();
     up = zmk_ble_active_profile_is_connected();
     open = zmk_ble_active_profile_is_open();
+#elif NEXUS_DONGLE
+    up = zmk_split_bt_peripheral_is_connected();
+    open = dongle_unpaired();
 #endif
     tile(CC_X1, CC_Y1, CC_H1);
-    snprintf(s, sizeof(s), "%d", prof + 1);
-    badge(CC_X1 + CC_IN, CC_Y1 + CC_IN, 44, up ? C_BLUE : C_FILL, &font_m, s);
-    labels(CC_X1, CC_Y1 + 90,
-           "Bluetooth", up ? "Connected" : open ? "Ready to pair" : "Not connected");
+    if (NEXUS_DONGLE) {
+        badge(CC_X1 + CC_IN, CC_Y1 + CC_IN, 44, up ? C_BLUE : C_FILL, &font_m, "N");
+    } else {
+        snprintf(s, sizeof(s), "%d", prof + 1);
+        badge(CC_X1 + CC_IN, CC_Y1 + CC_IN, 44, up ? C_BLUE : C_FILL, &font_m, s);
+    }
+    labels(CC_X1, CC_Y1 + 90, NEXUS_DONGLE ? "Dongle" : "Bluetooth",
+           up ? "Connected" : open ? "Ready to pair" : "Not connected");
 
     tile(CC_X2, CC_Y1, CC_H1);
 #if IS_ENABLED(CONFIG_ZMK_BATTERY_REPORTING)
@@ -958,11 +998,16 @@ static void draw_tiles(void) {
 #endif
     labels(CC_X2, CC_Y1 + 90, "Battery", plugged() ? "Plugged in" : "On battery");
 
+    tile(CC_X2, CC_Y2, CC_HS);
+#if NEXUS_DONGLE
+    badge(CC_X2 + CC_IN, CC_Y2 + 12, 36, C_BLUE, &font_s, "N");
+    labels(CC_X2, CC_Y2 + 64, "NEXUS", "Output");
+#else
     bool usb = zmk_endpoint_get_preferred_transport() == ZMK_TRANSPORT_USB;
 
-    tile(CC_X2, CC_Y2, CC_HS);
     badge(CC_X2 + CC_IN, CC_Y2 + 12, 36, C_BLUE, &font_s, usb ? "USB" : "BT");
     labels(CC_X2, CC_Y2 + 64, usb ? "USB" : "Bluetooth", "Output");
+#endif
 }
 
 static void draw_panel(void) {
@@ -1126,7 +1171,9 @@ static void draw_settings(void) {
     draw_dim_choice();
 
     text(0, text_y(&font_s, 438), UI_W, AL_CENTER, &font_s,
-         "Hold the Bluetooth tile to forget its device", 0, C_GRAY3, C_BLACK);
+         NEXUS_DONGLE ? "Hold the Dongle tile to pair again"
+                      : "Hold the Bluetooth tile to forget its device",
+         0, C_GRAY3, C_BLACK);
     rrect(UI_W / 2 - 60, 458, 120, 5, 40, C_GRAY, C_BLACK); /* home indicator */
     page = PAGE_SETTINGS;
 }
@@ -1180,8 +1227,9 @@ static void draw_key(int i, bool pressed) {
     if (i < 0 || i >= pg->n) {
         return;
     }
+    uint16_t c = pg->keys[i].color;
     const struct key_look k = {
-        &pg->keys[i], pressed ? mix(C_BLACK, pg->keys[i].color, 6) : pg->keys[i].color,
+        &pg->keys[i], pressed ? mix(C_BLACK, c, 6) : c,
         (DK_KEY - text_w(&font_s, pg->keys[i].label, 0)) / 2, text_y(&font_s, DK_LABEL_CY)};
 
     key_at(i, &x, &y);
@@ -1267,11 +1315,15 @@ static int ui_event(const zmk_event_t *eh) {
 }
 
 ZMK_LISTENER(nexus_touchpad_ui, ui_event);
+#if NEXUS_DONGLE
+ZMK_SUBSCRIPTION(nexus_touchpad_ui, zmk_split_peripheral_status_changed);
+#else
 ZMK_SUBSCRIPTION(nexus_touchpad_ui, zmk_endpoint_changed);
+#endif
 #if IS_ENABLED(CONFIG_ZMK_BATTERY_REPORTING)
 ZMK_SUBSCRIPTION(nexus_touchpad_ui, zmk_battery_state_changed);
 #endif
-#if IS_ENABLED(CONFIG_ZMK_BLE)
+#if NEXUS_HOST_BLE
 ZMK_SUBSCRIPTION(nexus_touchpad_ui, zmk_ble_active_profile_changed);
 #endif
 #if IS_ENABLED(CONFIG_ZMK_USB)
@@ -1563,12 +1615,14 @@ static void slide(int y) {
 static void tap(enum target t) {
     switch (t) {
     case T_BT:
-#if IS_ENABLED(CONFIG_ZMK_BLE)
+#if NEXUS_HOST_BLE
         zmk_ble_prof_next(); /* redrawn by the profile event */
 #endif
         break;
     case T_OUTPUT:
-        zmk_endpoint_toggle_preferred_transport();
+#if !NEXUS_DONGLE
+        zmk_endpoint_toggle_preferred_transport(); /* the dongle is the only output */
+#endif
         break;
     case T_SCREEN:
         panel_close();
@@ -1623,9 +1677,15 @@ static void forget_work_fn(struct k_work *work) {
         return;
     }
     pt.target = T_DONE;
-#if IS_ENABLED(CONFIG_ZMK_BLE)
+#if NEXUS_HOST_BLE
     LOG_INF("forgetting the device on BT%d", zmk_ble_active_profile_index() + 1);
     zmk_ble_clear_bonds();
+#elif NEXUS_DONGLE
+    /* Forget the dongle: the link drops and the touchpad advertises to any
+     * NEXUS dongle, which pairs it afresh (and drops its own stale key for
+     * it). For moving to another dongle, or after a reset on either side. */
+    LOG_INF("forgetting the dongle");
+    bt_unpair(BT_ID_DEFAULT, NULL);
 #endif
     draw_tiles(); /* clearing raises no event; show "Ready to pair" now */
 }

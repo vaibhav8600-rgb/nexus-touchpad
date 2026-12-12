@@ -1,0 +1,48 @@
+/*
+ * NEXUS Touchpad as a peripheral of the NEXUS dongle. Add this shield after
+ * nexus_touchpad: "nexus_touchpad nexus_touchpad_dongle".
+ *
+ * Everything the trackpad reports (movement, scroll, buttons, the pinch's
+ * INPUT_BTN_5 and the shortcut pad's keys) goes over the split link to the
+ * dongle, which turns it into USB/Bluetooth HID for the computer: the
+ * dongle includes dts/nexus_touchpad/dongle.dtsi from this module for its
+ * side. reg must match that file's.
+ */
+/ {
+    split_inputs {
+        #address-cells = <1>;
+        #size-cells = <0>;
+
+        trackpad_split: trackpad_split@0 {
+            compatible = "zmk,input-split";
+            reg = <0>;
+            device = <&touch>;
+        };
+    };
+};
+
+/* The dongle turns events into HID; nothing on this side does. */
+&trackpad_listener {
+    status = "disabled";
+};
+
+&pinch_ctrl {
+    status = "disabled";
+};
+
+/*
+ * A quieter display bus for the radio. SCK and MOSI sit on pins Nordic marks
+ * "low frequency I/O only", next to the antenna; at 32 MHz on high drive
+ * their edges were enough to break the link to the dongle (the computer's
+ * stronger receiver coped, standalone). 16 MHz on standard drive was clean
+ * on the glass before: a full screen takes ~0.15 s instead of ~0.08 s.
+ */
+&lcd {
+    mipi-max-frequency = <16000000>;
+};
+
+&lcd_spi_default {
+    group1 {
+        /delete-property/ nordic,drive-mode;
+    };
+};

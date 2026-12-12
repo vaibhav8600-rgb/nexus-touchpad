@@ -4,3 +4,8 @@ build:
   kconfig: Kconfig
   settings:
     dts_root: .
+    # The touchpad's shields (config/boards/shields), so a config that pulls
+    # this repo in as a module (zmk-sofle-main, beside the NEXUS dongle) can
+    # build nexus_touchpad_dongle in the same run. Here, ZMK also adds
+    # config/ as a board root itself; the same root twice is harmless.
+    board_root: config

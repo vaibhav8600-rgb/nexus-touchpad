@@ -11,6 +11,13 @@
 
 #define DECK_KEYS 12 /* per page */
 
+/* As a NEXUS dongle peripheral a key goes to the dongle as this input key
+ * code, its place in deck_pages from 0x2c0 (0x2c0-0x2ef for 4 pages); the
+ * dongle binds each code to the same key in dts/nexus_touchpad/dongle.dtsi,
+ * which tools/gen_deck_dtsi.py writes from shortcuts.c. */
+#define DECK_CODE_BASE 0x2c0
+#define DECK_CODE(page, i) (DECK_CODE_BASE + (page) * DECK_KEYS + (i))
+
 /* Key colours, Apple's system colours (dark mode), RGB565. */
 #define DECK_RGB(r, g, b) ((((r) >> 3) << 11) | (((g) >> 2) << 5) | ((b) >> 3))
 #define K_BLUE DECK_RGB(10, 132, 255)
