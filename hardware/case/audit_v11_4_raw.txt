@@ -1,0 +1,86 @@
+# A. Mesh integrity
+ case: watertight=True volume=26.6 cm3 size=[64.7, 96.2, 21.3]
+ keyboard L: watertight=True volume=95.7 cm3 size=[153.4, 125.4, 21.3]
+ keyboard R: watertight=True volume=95.7 cm3 size=[153.4, 125.4, 21.3]
+ keyboard L vs your original: -9.86 cm3 net (rails added, counterweight pocket removed)
+# B. Fit and locking
+ LEFT: rest case×keyboard=0.0 mm3; case bottom z=-6.60 vs keyboard bottom -6.60; case top 14.70 vs rim 14.70
+   drop-in path: [(0.2, 0.0), (1, 0.0), (3, 0.0), (6, 0.0), (8.5, 0.0), (12, 0.0), (20, 0.0)]
+   lock pull away: 7.88 mm3
+   lock toward keyboard: 30.81 mm3
+   lock slide +y: 5.69 mm3
+   lock slide -y: 5.69 mm3
+   lock down (hanging on rails): 0.0 mm3
+   outward tip about x=12: blocked after 2.25 deg
+   outward tip about x=25: blocked after 2.5 deg
+   outward tip about x=37: blocked after 2.5 deg
+   twist 0.5 deg: 1.18 mm3
+ RIGHT: rest case×keyboard=0.0 mm3; case bottom z=-6.60 vs keyboard bottom -6.60; case top 14.70 vs rim 14.70
+   drop-in path: [(0.2, 0.0), (1, 0.0), (3, 0.0), (6, 0.0), (8.5, 0.0), (12, 0.0), (20, 0.0)]
+   lock pull away: 7.88 mm3
+   lock toward keyboard: 30.81 mm3
+   lock slide +y: 5.69 mm3
+   lock slide -y: 5.69 mm3
+   lock down (hanging on rails): -0.0 mm3
+   outward tip about x=-12: blocked after 2.25 deg
+   outward tip about x=-25: blocked after 2.5 deg
+   outward tip about x=-37: blocked after 2.5 deg
+   twist 0.5 deg: 12.13 mm3
+# C. Inside the touchpad case
+ display    v11  0.000 | v7.4.1  0.000 mm3
+ battery    v11  0.040 | v7.4.1  0.030 mm3
+ nano       v11  0.000 | v7.4.1  0.000 mm3
+ usbc       v11  0.000 | v7.4.1  0.000 mm3
+ switch     v11  0.000 | v7.4.1  0.000 mm3
+ switch_on  v11  0.000 | v7.4.1  0.000 mm3
+ reset      v11  0.000 | v7.4.1  0.000 mm3
+ plug       v11  0.000 | v7.4.1  0.000 mm3
+ screws     v11  0.000 | v7.4.1  0.000 mm3
+ wiresA     v11  0.090 | v7.4.1  0.090 mm3
+ wiresB     v11  0.300 | v7.4.1  0.300 mm3
+ wiresP     v11  0.000 | v7.4.1  0.000 mm3
+ reset_pressed v11  0.000 | v7.4.1  0.000 mm3
+# D. Openings
+ LEFT: keyboard window opening still open (keyboard material inside the window volume: v11 11.59 vs original 11.59 mm3)
+   case wall in front of the window is recessed: case material in the 1.2 mm relief zone = 0.0 mm3
+ RIGHT: keyboard window opening still open (keyboard material inside the window volume: v11 11.59 vs original 11.59 mm3)
+   case wall in front of the window is recessed: case material in the 1.2 mm relief zone = 0.0 mm3
+ case end wall y=-77.3: v7.4.1 [1104.5] | v11 [1103.9]
+ case end wall y=18.1: v7.4.1 [13.8, 26.4, 75.8, 1104.5] | v11 [13.8, 26.4, 75.7, 1103.9]
+# E. Printability
+ case: down-facing areas >45° (bridges) by height, mm2: {0.6: np.float64(65.4), 2.0: np.float64(54.7), 5.2: np.float64(18.8), 6.3: np.float64(2.7), 8.0: np.float64(2.2), 8.1: np.float64(25.0), 8.5: np.float64(141.8), 15.2: np.float64(23.2), 19.0: np.float64(49.4), 19.8: np.float64(139.2)}
+ keyboard L: down-facing areas >45° (bridges) by height, mm2: {0.6: np.float64(15.0), 2.0: np.float64(166.6), 2.7: np.float64(2.2), 2.8: np.float64(4.3), 2.9: np.float64(4.3), 3.0: np.float64(4.3), 3.1: np.float64(4.3), 3.2: np.float64(4.3), 3.3: np.float64(6.5), 3.4: np.float64(4.3), 3.5: np.float64(6.5), 3.6: np.float64(8.6), 3.7: np.float64(10.8), 3.8: np.float64(1821.7), 18.5: np.float64(2.0), 18.6: np.float64(2.7), 18.7: np.float64(88.0)}
+   (your original keyboard already has 2145 mm2 of such faces; v11 keyboard has 2160 mm2)
+# F. Strength (calculated)
+  1x (0.15 kg): case lip 0.5 | rail flange 0.5 | rail stem pull 0.1 | channel cap 0.4 MPa | weakest-link factor 88.0x (PLA ~45 MPa along layers; the rails are now part of the keyboard wall)
+ 10x (1.50 kg): case lip 5.1 | rail flange 5.1 | rail stem pull 0.9 | channel cap 3.5 MPa | weakest-link factor 8.8x (PLA ~45 MPa along layers; the rails are now part of the keyboard wall)
+ 50x (7.50 kg): case lip 25.6 | rail flange 25.6 | rail stem pull 4.5 | channel cap 17.6 MPa | weakest-link factor 1.8x (PLA ~45 MPa along layers; the rails are now part of the keyboard wall)
+# G. Stability (keyboard half 330 g, touchpad 150 g, counterweight in the floor pocket)
+ flat on the desk: the touchpad rests on the desk (its bottom is level with the keyboard bottom) -> cannot tip
+ tented 22 deg, 0 g counterweight: far-edge press to tip ≈ 105 g
+ tented 22 deg, 60 g counterweight: far-edge press to tip ≈ 180 g
+ tented 22 deg, 110 g counterweight: far-edge press to tip ≈ 243 g
+# I. Root fillets (v11.4)
+ rail at y=-56.6: head-stem inner corner filleted ✅
+ rail at y=-56.6: head-stem inner corner filleted ✅
+   case lip root next to it filleted ✅
+ rail at y=-2.6: head-stem inner corner filleted ✅
+ rail at y=-2.6: head-stem inner corner filleted ✅
+   case lip root next to it filleted ✅
+ stress concentration at those corners (estimate): sharp 90° Kt ≈ 2.5 → 0.4 mm fillet on 2 mm sections Kt ≈ 1.6
+   1x: nominal 0.5 MPa → corner peak sharp 1.2 MPa (36.0x) | filleted 0.8 MPa (56.2x)
+   10x: nominal 5.1 MPa → corner peak sharp 12.8 MPa (3.5x) | filleted 8.2 MPa (5.5x)
+   50x: nominal 25.6 MPa → corner peak sharp 64.0 MPa (0.7x) | filleted 41.0 MPa (1.1x)
+   300 g press at the far edge (tented): nominal 2.6 MPa → filleted peak 4.2 MPa (10.8x) vs sharp 6.5 MPa (6.9x)
+   500 g press at the far edge (tented): nominal 3.9 MPa → filleted peak 6.2 MPa (7.2x) vs sharp 9.8 MPa (4.6x)
+   1000 g press at the far edge (tented): nominal 7.4 MPa → filleted peak 11.8 MPa (3.8x) vs sharp 18.5 MPa (2.4x)
+# H2. Reset button (4-pin 6x6x8 tactile)
+ reset vs case: 0.0 mm3; min gap all faces 0.00 mm (0 = resting on the floor / against the back post, as designed)
+ plunger (3.5 mm) in its hole: min radial gap 0.35 mm; hole 4.2 mm (was 3.8); tip 0.6 mm below the outer face (fingernail press)
+ body side guides: gap to the 6 mm body 0.30 mm (guides 0.3 mm each side, was 0.1)
+# H. Power switch opening (v11.1)
+ v7.4.1: openings in the switch end wall near the lever: [(5.6, 3.0)] (width × height, mm)
+ v11.1: openings in the switch end wall near the lever: [(6.6, 4.0)] (width × height, mm)
+ switch body+lever vs case: 0.0 mm3, lever in ON position: 0.0 mm3
+   closest gap switch → case wall: 0.00 mm
+   closest gap lever ON → case wall: 1.10 mm
