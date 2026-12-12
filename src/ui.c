@@ -69,6 +69,7 @@
 #include <zmk/events/ble_active_profile_changed.h>
 #endif
 #if NEXUS_DONGLE
+#include <zephyr/bluetooth/bluetooth.h>
 #include <zmk/split/bluetooth/peripheral.h>
 #include <zmk/events/split_peripheral_status_changed.h>
 #endif
@@ -1153,7 +1154,7 @@ static void draw_settings(void) {
     draw_dim_choice();
 
     text(0, text_y(&font_s, 438), UI_W, AL_CENTER, &font_s,
-         NEXUS_DONGLE ? "Connected through the NEXUS dongle"
+         NEXUS_DONGLE ? "Hold the Dongle tile to pair again"
                       : "Hold the Bluetooth tile to forget its device",
          0, C_GRAY3, C_BLACK);
     rrect(UI_W / 2 - 60, 458, 120, 5, 40, C_GRAY, C_BLACK); /* home indicator */
@@ -1666,6 +1667,12 @@ static void forget_work_fn(struct k_work *work) {
 #if NEXUS_HOST_BLE
     LOG_INF("forgetting the device on BT%d", zmk_ble_active_profile_index() + 1);
     zmk_ble_clear_bonds();
+#elif NEXUS_DONGLE
+    /* Forget the dongle: the link drops and the touchpad advertises to any
+     * NEXUS dongle, which pairs it afresh (and drops its own stale key for
+     * it). For moving to another dongle, or after a reset on either side. */
+    LOG_INF("forgetting the dongle");
+    bt_unpair(BT_ID_DEFAULT, NULL);
 #endif
     draw_tiles(); /* clearing raises no event; show "Ready to pair" now */
 }
@@ -1766,9 +1773,7 @@ static void panel_touch(enum ui_touch phase, int16_t x, int16_t y) {
         if (pt.target == T_SPEED || pt.target == T_SCROLL) {
             slide_pref(pt.target == T_SPEED ? 0 : 1, x); /* a tap on the track jumps there */
         }
-        if (pt.target == T_BT && NEXUS_HOST_BLE) {
-            /* As a dongle peripheral there is no device to forget here: the
-             * bond to the dongle is cleared with settings_reset. */
+        if (pt.target == T_BT) {
             k_work_reschedule_for_queue(&ui_q, &forget_work, K_MSEC(FORGET_MS));
         }
         break;

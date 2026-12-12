@@ -344,8 +344,9 @@ same CI run, instead of `nexus_touchpad` (`build.yaml`: shields
 built, so switching is a reflash, either way. In that firmware:
 
 - The control center's first tile is **Dongle** (connected, not connected,
-  or ready to pair) and Output says **NEXUS**; tapping them does nothing,
-  as the dongle is the only link. The top row shows `Dongle`.
+  or ready to pair) and Output says **NEXUS**, as the dongle is the only
+  link. Hold the Dongle tile 1 s to forget the dongle and pair again (another
+  dongle, or after a reset on either side). The top row shows `Dongle`.
 - The shortcut pad's keys go to the dongle as input key codes and the
   dongle presses the same keys. The keys that open an app by name (Win+R
   and typing) are greyed out: only the dongle could type them.
