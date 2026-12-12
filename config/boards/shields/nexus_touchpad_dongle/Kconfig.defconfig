@@ -1,0 +1,11 @@
+# The touchpad as a peripheral of the NEXUS dongle: always built together
+# with the nexus_touchpad shield ("nexus_touchpad nexus_touchpad_dongle").
+if SHIELD_NEXUS_TOUCHPAD_DONGLE
+
+config ZMK_SPLIT
+    default y
+
+config ZMK_SPLIT_ROLE_CENTRAL
+    default n
+
+endif

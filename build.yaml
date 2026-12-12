@@ -13,3 +13,11 @@ include:
     snippet: zmk-usb-logging
     cmake-args: -DCONFIG_NEXUS_TRACKPAD_LOG_LEVEL_DBG=y
     artifact-name: nexus_touchpad_probe
+
+  # The touchpad as a peripheral of the NEXUS dongle: the dongle sends its
+  # pointer, scroll and shortcut keys to the computer over USB. Flash this
+  # instead of nexus_touchpad; the dongle needs its side too (README, "With
+  # the NEXUS dongle").
+  - board: nice_nano@2.0.0//zmk
+    shield: nexus_touchpad nexus_touchpad_dongle
+    artifact-name: nexus_touchpad_dongle

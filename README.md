@@ -31,10 +31,9 @@ screen pictures, no 3D package needed:
 | 4b | Middle click on the strip, left-handed strip, low-battery pill | done on the glass |
 | 4c | Shortcut pad: four pages of 12 keys, top left pull | **this build** |
 | 5 | Bluetooth, battery level, screen and deep sleep | done on the glass |
-| 6 | NEXUS third peripheral (`zmk,input-split`) | last, on purpose |
+| 6 | NEXUS dongle third peripheral (`zmk,input-split`), optional | **this build** |
 
-Phase 6 is held back for now. The pinch already sends a spare button that a
-processor turns into Ctrl, which is how it has to work through a split.
+Standalone is the default; the dongle is opt-in on both sides (below).
 
 ## Wiring
 
@@ -331,6 +330,54 @@ if one landed on the strip or the corner. While the control center or the
 shortcut pad is up no finger points. The zones and the drawing share one layout,
 `src/layout.h`.
 
+## With the NEXUS dongle (optional)
+
+By default the touchpad is its own Bluetooth/USB device. With a NEXUS
+dongle it can instead join the keyboard halves as a third peripheral: the
+dongle sends its pointer, scroll, clicks and shortcut keys to the computer
+over its own USB cable, so there is no Windows Bluetooth lag. Nothing here
+changes the default build; skip this section if you don't have a dongle.
+
+**The touchpad** runs a different firmware: `nexus_touchpad_dongle` from the
+same CI run, instead of `nexus_touchpad` (`build.yaml`: shields
+`nexus_touchpad nexus_touchpad_dongle`). ZMK fixes a board's role when it is
+built, so switching is a reflash, either way. In that firmware:
+
+- The control center's first tile is **Dongle** (connected, not connected,
+  or ready to pair) and Output says **NEXUS**; tapping them does nothing,
+  as the dongle is the only link. The top row shows `Dongle`.
+- The shortcut pad's keys go to the dongle as input key codes and the
+  dongle presses the same keys. The keys that open an app by name (Win+R
+  and typing) are greyed out: only the dongle could type them.
+- Scrolling stays smooth: the touchpad sends 1/16 notches
+  (`CONFIG_NEXUS_TRACKPAD_WHEEL_UNITS`, 16 here) and the dongle tells the
+  host so.
+- Battery, screen, sleep and every gesture work as on its own.
+
+**The dongle** needs three things in its config (the NEXUS one, in
+`zmk-sofle-main`, has them on its touchpad branch):
+
+1. This repo in `west.yml`, as a module.
+2. In the dongle's overlay: `#include <nexus_touchpad/dongle.dtsi>` (from
+   `dts/`, written by `tools/gen_deck_dtsi.py` from `src/shortcuts.c`: the
+   input-split, a listener, and every shortcut key bound to the same key).
+   If the dongle has mouse keys or encoder scroll, add
+   `<&zip_scroll_scaler 16 1>` to `msc_input_listener`, as smooth scrolling
+   reports 1/16 notches.
+3. In its `.conf`: `CONFIG_ZMK_SPLIT_BLE_CENTRAL_PERIPHERALS` one higher,
+   `CONFIG_BT_MAX_CONN` and `CONFIG_BT_MAX_PAIRED` one higher, and
+   `CONFIG_ZMK_POINTING_SMOOTH_SCROLLING=y`.
+
+**Pairing**: ZMK numbers peripherals in the order they first pair, and the
+NEXUS dashboard shows numbers 0 and 1 as the halves. With the halves already
+paired, power the touchpad on near the dongle and it becomes number 2 by
+itself. After a `settings_reset`, pair the halves first. Back to standalone:
+flash `nexus_touchpad`, then `settings_reset` on the touchpad if it won't
+pair with the computer.
+
+Edited `src/shortcuts.c`? Re-run `python tools/gen_deck_dtsi.py` and update
+the dongle's `nexus-touchpad` revision too (CI fails if the two differ).
+
 ## Power
 
 - **Backlight**: at the control center's brightness (70% until set) while
@@ -386,6 +433,8 @@ src/font_aa.h                        fonts, from tools/gen_font.py
 src/shortcuts.c, src/deck.h          the shortcut pad's keys: edit these
 src/keys.c                           sends them (keys, or Win+R and a name)
 src/icons.h, src/icons_aa.h          its icons, from tools/gen_icons.py
+config/.../nexus_touchpad_dongle     the NEXUS dongle peripheral build (optional)
+dts/nexus_touchpad/dongle.dtsi       the dongle's side, from tools/gen_deck_dtsi.py
 tools/render_screens.py              docs/screens/*.png, a copy of ui.c's drawing
 tools/render_hero.py                 docs/hero/*/*.png, product shots from the case STL
 tools/battery_log.ps1                battery drain over Bluetooth, to a CSV

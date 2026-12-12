@@ -11,3 +11,5 @@ jobs:
       - uses: actions/checkout@v4
       - run: gcc -Wall -Wextra -Werror -Isrc -o gestures_test tests/gestures_test.c src/gestures.c
       - run: ./gestures_test
+      # The dongle's half of the shortcut pad must match src/shortcuts.c.
+      - run: python3 tools/gen_deck_dtsi.py --check

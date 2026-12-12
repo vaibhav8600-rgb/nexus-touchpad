@@ -3,4 +3,13 @@ if SHIELD_NEXUS_TOUCHPAD
 config ZMK_KEYBOARD_NAME
     default "NEXUS Touchpad"
 
+# Smooth scrolling: the host takes scroll in 1/16-notch steps (HID
+# resolution multiplier), so two-finger scroll glides instead of jumping a
+# notch at a time. Windows and Linux set the multiplier. ZMK assumes 16
+# steps per notch until the host says otherwise, so on a host that never
+# does (macOS) scrolling would be 16x too fast: set it to n there. Only for
+# the touchpad on its own: as a dongle peripheral the dongle does this.
+config ZMK_POINTING_SMOOTH_SCROLLING
+    default y if !ZMK_SPLIT || ZMK_SPLIT_ROLE_CENTRAL
+
 endif

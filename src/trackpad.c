@@ -29,10 +29,12 @@
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 
+#include "ui.h" /* first: NEXUS_HOST_BLE picks the headers below */
+
 #if IS_ENABLED(CONFIG_ZMK_POINTING_SMOOTH_SCROLLING)
 #include <zmk/pointing/resolution_multipliers.h>
 #endif
-#if IS_ENABLED(CONFIG_ZMK_BLE)
+#if NEXUS_HOST_BLE
 #include <zephyr/bluetooth/conn.h>
 #include <zmk/ble.h>
 #include <zmk/endpoints.h>
@@ -42,7 +44,6 @@
 #include "gestures.h"
 #include "layout.h"
 #include "prefs.h"
-#include "ui.h"
 
 LOG_MODULE_REGISTER(trackpad, CONFIG_NEXUS_TRACKPAD_LOG_LEVEL);
 
@@ -173,7 +174,7 @@ static const uint16_t button_code[] = {INPUT_BTN_0, INPUT_BTN_1, INPUT_BTN_2, IN
  * connection interval, and not while ZMK still has one waiting: nothing
  * piles up anywhere. USB keeps up, so nothing waits there.
  */
-#if IS_ENABLED(CONFIG_ZMK_BLE)
+#if NEXUS_HOST_BLE
 extern struct k_msgq zmk_hog_mouse_msgq; /* ZMK's Bluetooth mouse queue, hog.c */
 #endif
 
@@ -183,7 +184,7 @@ static const uint16_t rel_code[] = {INPUT_REL_X, INPUT_REL_Y, INPUT_REL_WHEEL, I
 
 /* Connection interval in ms, rounded down; 0 if not on Bluetooth. */
 static uint32_t ble_interval_ms(void) {
-#if IS_ENABLED(CONFIG_ZMK_BLE)
+#if NEXUS_HOST_BLE
     static uint16_t logged;
     struct bt_conn *conn;
     struct bt_conn_info info;
@@ -211,7 +212,7 @@ static uint32_t ble_interval_ms(void) {
 }
 
 static bool ble_busy(struct tp_data *data, uint32_t now) {
-#if IS_ENABLED(CONFIG_ZMK_BLE)
+#if NEXUS_HOST_BLE
     uint32_t interval = ble_interval_ms();
 
     return interval && (now - data->sent_t < interval ||
