@@ -2,9 +2,10 @@
 
 ![NEXUS Touchpad](docs/hero/graphite/hero.png)
 
-A magnetic clip-on trackpad for the Sofle. It's a Waveshare 3.5" capacitive touch
+A clip-on trackpad for the Sofle. It's a Waveshare 3.5" capacitive touch
 LCD (ST7796S display, FT6336U two-finger touch) with its own nice!nano and
-battery, and it snaps onto the thumb side of either half.
+battery, and it drops onto two T-rails on the thumb side of either half
+(case v11.4) and lifts straight off.
 
 ZMK main. On its own it connects straight to the computer, over Bluetooth
 or USB; or it joins the NEXUS dongle as a third peripheral beside the
@@ -469,7 +470,18 @@ both together, on purpose.
 
 ## Hardware
 
-- `hardware/case/`: case v7.4.1, the one to print (STL and STEP, with the
+- `hardware/case/`: case **v11.4, the one to print**: rails built into the
+  Sofle cases, no magnets, no dock. `nexus_touchpad_case_v11_4` (STL and
+  STEP) is the touchpad case, one for either half (turned 180°);
+  `sofle_left_v11_4_rails.stl` / `sofle_right_v11_4_rails.stl` are the Sofle
+  cases reprinted with two T-rails on the inner wall and a counterweight
+  pocket in the floor. Gravity holds it, straight down on, straight up off.
+  `README_v11_4.md` has the print settings (0.30 mm clearance, no test
+  print), counterweight and assembly; `AUDIT_v11_4.md` the fit, strength and
+  stability checks; `nexus_v11_4_parts.png` renders of every part.
+  The touchpad's insides are built as in v7.4.1, without the magnets.
+
+  Earlier, magnetic: case v7.4.1 (STL and STEP, with the
   generating script; `_reset6x6x8` is the variant for a 6x6x8 reset button
   pressed with a fingernail, the plain one takes a 6x6x6 behind a pin hole).
   21.3 mm tall, so the glass sits flush with the Sofle's rim; KP-603048
