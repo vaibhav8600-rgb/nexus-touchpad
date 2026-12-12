@@ -4,8 +4,9 @@
  * keys: the screen and the trackpad don't wait for it.
  *
  * As a NEXUS dongle peripheral it can't type: the key goes to the dongle as
- * an input key code (DECK_CODE), which the dongle turns into the same key.
- * Keys that open an app by name are greyed out there.
+ * an input key code (DECK_CODE), which the dongle turns into the same key,
+ * or for a key that opens an app, into a macro typing Win+R, the name and
+ * Enter (dts/nexus_touchpad/dongle.dtsi, written from shortcuts.c).
  */
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
@@ -47,7 +48,7 @@ static int deck_code(const struct shortcut *s) {
 static void send(const struct shortcut *s) {
     int code = deck_code(s);
 
-    if (s->run || code < 0) {
+    if (code < 0) {
         return;
     }
     input_report_key(touch, code, 1, true, K_FOREVER);

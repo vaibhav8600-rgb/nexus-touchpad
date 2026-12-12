@@ -1194,7 +1194,6 @@ static void draw_settings(void) {
 struct key_look {
     const struct shortcut *s;
     uint16_t c;   /* the key, pressed darker */
-    uint16_t fg;  /* icon and label */
     int lx, ly;   /* label line */
 };
 
@@ -1207,11 +1206,11 @@ static uint16_t key_px(int px, int py, const void *p) {
         uint8_t b = icon_bits[k->s->icon][iy * (ICON_SIZE / 2) + ix / 2];
         int a = ix & 1 ? b & 0xF : b >> 4;
 
-        c = mix(k->fg, c, a + (a >> 3));
+        c = mix(C_WHITE, c, a + (a >> 3));
     } else {
         int a = text_ink(&font_s, k->s->label, 0, k->lx, k->ly, px, py);
 
-        c = mix(k->fg, c, a + (a >> 3));
+        c = mix(C_WHITE, c, a + (a >> 3));
     }
     return mix(c, C_BLACK, rr_cover(px, py, DK_KEY, DK_KEY, DK_R16));
 }
@@ -1228,12 +1227,9 @@ static void draw_key(int i, bool pressed) {
     if (i < 0 || i >= pg->n) {
         return;
     }
-    /* Through the dongle, keys that open an app by name can't work (only
-     * the dongle could type them): greyed out, and keys.c ignores them. */
-    bool off = NEXUS_DONGLE && pg->keys[i].run;
-    uint16_t c = off ? C_TILE : pg->keys[i].color;
+    uint16_t c = pg->keys[i].color;
     const struct key_look k = {
-        &pg->keys[i], pressed && !off ? mix(C_BLACK, c, 6) : c, off ? C_GRAY3 : C_WHITE,
+        &pg->keys[i], pressed ? mix(C_BLACK, c, 6) : c,
         (DK_KEY - text_w(&font_s, pg->keys[i].label, 0)) / 2, text_y(&font_s, DK_LABEL_CY)};
 
     key_at(i, &x, &y);

@@ -348,8 +348,11 @@ built, so switching is a reflash, either way. In that firmware:
   link. Hold the Dongle tile 1 s to forget the dongle and pair again (another
   dongle, or after a reset on either side). The top row shows `Dongle`.
 - The shortcut pad's keys go to the dongle as input key codes and the
-  dongle presses the same keys. The keys that open an app by name (Win+R
-  and typing) are greyed out: only the dongle could type them.
+  dongle presses the same keys. A key that opens an app by name is a macro
+  on the dongle that types Win+R, the name and Enter, as the touchpad does
+  on its own (US layout). Both come from `src/shortcuts.c` through
+  `tools/gen_deck_dtsi.py`: after editing a key, re-run it and rebuild the
+  dongle too.
 - Scrolling stays smooth: the touchpad sends 1/16 notches
   (`CONFIG_NEXUS_TRACKPAD_WHEEL_UNITS`, 16 here) and the dongle tells the
   host so.
