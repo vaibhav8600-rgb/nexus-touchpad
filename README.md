@@ -376,7 +376,14 @@ module now holds split links to the configured timing when a peripheral
 asks for tighter. In dongle mode the touchpad also sends movement at most
 every 15 ms (`CONFIG_NEXUS_TRACKPAD_DONGLE_PACE_MS`), stays on the 1M radio
 mode, transmits at +8 dBm and runs its display bus at 16 MHz on standard
-drive, all to keep its radio link clean.
+drive, all to keep its radio link clean. It also never sleeps through the
+dongle's connection events (latency 0) and listens over wider windows
+(500 ppm sleep clock): before that, every link died exactly one timeout
+after connecting, when the touchpad first dozed and woke off-time.
+
+Latency: the pointer makes two trips, touchpad to dongle (15 ms) and dongle
+to computer. With the dongle on USB the second trip is ~1 ms; on Bluetooth
+it is another 7.5-15 ms, so plug the dongle in for the quickest pointer.
 
 **Pairing**: ZMK numbers peripherals in the order they first pair, and the
 NEXUS dashboard shows numbers 0 and 1 as the halves. With the halves already

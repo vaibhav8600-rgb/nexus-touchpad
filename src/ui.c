@@ -942,6 +942,23 @@ static void slider_rows(int a, int b) {
     }
 }
 
+#if NEXUS_DONGLE
+static void count_bond(const struct bt_bond_info *info, void *n) {
+    ARG_UNUSED(info);
+    (*(int *)n)++;
+}
+
+/* No dongle bond: it pairs with the next NEXUS dongle that sees it. Asked of
+ * the stack, not ZMK's flag, which only updates when advertising restarts:
+ * right after "pair again" that still said bonded ("Not connected"). */
+static bool dongle_unpaired(void) {
+    int n = 0;
+
+    bt_foreach_bond(BT_ID_DEFAULT, count_bond, &n);
+    return n == 0;
+}
+#endif
+
 /* The tiles that show live state. As a dongle peripheral, the first is the
  * link to the dongle and the output tile says where everything goes. */
 static void draw_tiles(void) {
@@ -955,7 +972,7 @@ static void draw_tiles(void) {
     open = zmk_ble_active_profile_is_open();
 #elif NEXUS_DONGLE
     up = zmk_split_bt_peripheral_is_connected();
-    open = !zmk_split_bt_peripheral_is_bonded();
+    open = dongle_unpaired();
 #endif
     tile(CC_X1, CC_Y1, CC_H1);
     if (NEXUS_DONGLE) {

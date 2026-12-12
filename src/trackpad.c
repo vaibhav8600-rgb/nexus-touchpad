@@ -211,21 +211,31 @@ static uint32_t ble_interval_ms(void) {
 #endif
 }
 
-static bool ble_busy(struct tp_data *data, uint32_t now) {
+/* How long movement must still wait, ms; 0 = send now. */
+static uint32_t ble_wait_ms(struct tp_data *data, uint32_t now) {
+    uint32_t since = now - data->sent_t;
 #if NEXUS_HOST_BLE
     uint32_t interval = ble_interval_ms();
 
-    return interval && (now - data->sent_t < interval ||
-                        k_msgq_num_used_get(&zmk_hog_mouse_msgq) > 0);
+    if (!interval) {
+        return 0;
+    }
+    if (since < interval) {
+        return interval - since;
+    }
+    return k_msgq_num_used_get(&zmk_hog_mouse_msgq) > 0 ? 1 : 0; /* drains soon */
 #elif NEXUS_DONGLE
     /* To the dongle every axis is its own split notification, and ZMK's
      * split queue can't be seen from here: sent every frame (~150 a second)
      * it overflowed whenever the link slowed, and the backlog helped drop
      * the link. So movement goes at the dongle's own pace, adding up in
      * between. */
-    return now - data->sent_t < CONFIG_NEXUS_TRACKPAD_DONGLE_PACE_MS;
+    return since < CONFIG_NEXUS_TRACKPAD_DONGLE_PACE_MS
+               ? CONFIG_NEXUS_TRACKPAD_DONGLE_PACE_MS - since
+               : 0;
 #else
-    return false;
+    ARG_UNUSED(since);
+    return 0;
 #endif
 }
 
@@ -243,9 +253,11 @@ static void send_rel(struct tp_data *data, bool now) {
         return;
     }
     uint32_t t = k_uptime_get_32();
+    uint32_t wait = now ? 0 : ble_wait_ms(data, t);
 
-    if (!now && ble_busy(data, t) && t - data->held_t < HOLD_MAX_MS) {
-        k_work_reschedule(&data->send_work, K_MSEC(1));
+    /* Wake once when it may go, not every millisecond until then. */
+    if (wait && t - data->held_t < HOLD_MAX_MS) {
+        k_work_reschedule(&data->send_work, K_MSEC(MIN(wait, HOLD_MAX_MS - (t - data->held_t))));
         return;
     }
     data->sent_t = t;
