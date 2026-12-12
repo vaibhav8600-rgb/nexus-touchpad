@@ -29,3 +29,20 @@
 &pinch_ctrl {
     status = "disabled";
 };
+
+/*
+ * A quieter display bus for the radio. SCK and MOSI sit on pins Nordic marks
+ * "low frequency I/O only", next to the antenna; at 32 MHz on high drive
+ * their edges were enough to break the link to the dongle (the computer's
+ * stronger receiver coped, standalone). 16 MHz on standard drive was clean
+ * on the glass before: a full screen takes ~0.15 s instead of ~0.08 s.
+ */
+&lcd {
+    mipi-max-frequency = <16000000>;
+};
+
+&lcd_spi_default {
+    group1 {
+        /delete-property/ nordic,drive-mode;
+    };
+};
