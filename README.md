@@ -6,8 +6,10 @@ A magnetic clip-on trackpad for the Sofle. It's a Waveshare 3.5" capacitive touc
 LCD (ST7796S display, FT6336U two-finger touch) with its own nice!nano and
 battery, and it snaps onto the thumb side of either half.
 
-ZMK main, standalone for now: it connects straight to the computer, over
-Bluetooth or USB. Joining the NEXUS dongle as a third peripheral comes last.
+ZMK main. On its own it connects straight to the computer, over Bluetooth
+or USB; or it joins the NEXUS dongle as a third peripheral beside the
+halves ("With the NEXUS dongle (optional)" below). One firmware each:
+switch by flashing the other and holding the Bluetooth or Dongle tile 1 s.
 
 ![The screens: trackpad, scrolling, left-handed with low battery, control center, settings, shortcut pad](docs/screens/overview.png)
 

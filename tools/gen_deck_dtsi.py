@@ -48,7 +48,10 @@ def pages():
         keys = []
         for label, rest in re.findall(r'\{"([^"]*)", ICON_\w+, K_\w+, (.*)\},', body):
             run = re.search(r'"([^"]*)"', rest)
-            keys.append((label, ("run", run[1]) if run else ("key", rest.strip())))
+            if run:  # a C string: its \\ is one backslash
+                keys.append((label, ("run", run[1].replace("\\\\", "\\"))))
+            else:
+                keys.append((label, ("key", rest.strip())))
         tables[name] = keys
     return [(n, tables[t]) for n, t in re.findall(r'PAGE\("([^"]*)", (\w+)\)', src)]
 
