@@ -12,4 +12,12 @@ config ZMK_KEYBOARD_NAME
 config ZMK_POINTING_SMOOTH_SCROLLING
     default y if !ZMK_SPLIT || ZMK_SPLIT_ROLE_CENTRAL
 
+# Ask the computer for a 7.5 ms Bluetooth interval (ZMK asks for 7.5-15, and
+# Windows takes 15): a report every ~13 ms then never waits. The probe log
+# prints what the host gave ("Bluetooth interval"). Standalone only: as a
+# dongle peripheral the dongle sets the timing (nexus_touchpad_central), and
+# asking it for 7.5 ms there crowded its radio.
+config BT_PERIPHERAL_PREF_MAX_INT
+    default 6 if !ZMK_SPLIT || ZMK_SPLIT_ROLE_CENTRAL
+
 endif

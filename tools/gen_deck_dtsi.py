@@ -52,11 +52,10 @@ def render():
  * The NEXUS dongle's side of the NEXUS Touchpad, from tools/gen_deck_dtsi.py
  * (src/shortcuts.c): don't edit, re-run the tool.
  *
- * Include it in the dongle's overlay (the touchpad's repo is a Zephyr module
- * in the dongle config's west.yml), with
- *     #include <nexus_touchpad/dongle.dtsi>
- * and CONFIG_ZMK_SPLIT_BLE_CENTRAL_PERIPHERALS one higher. The touchpad runs
- * the nexus_touchpad_dongle firmware; reg below matches its input-split.
+ * The nexus_touchpad_central shield includes it: add that shield to the
+ * dongle's build (the touchpad's repo is a Zephyr module in the dongle
+ * config's west.yml). The touchpad runs the nexus_touchpad_dongle firmware;
+ * reg below matches its input-split.
  *
  * Movement, scroll and buttons pass straight through the listener. Key codes
  * {DECK_CODE_BASE:#x} and up are the shortcut pad's keys (page * {DECK_KEYS} + key), bound

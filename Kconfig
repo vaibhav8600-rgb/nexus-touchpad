@@ -93,6 +93,16 @@ config NEXUS_TRACKPAD_LONG_PRESS_RIGHT
     bool "Hold still 550 ms to right click"
     default y
 
+config NEXUS_TRACKPAD_DONGLE_PACE_MS
+    int "As a dongle peripheral: send movement at most this often, ms"
+    depends on NEXUS_TOUCHPAD_DONGLE
+    default 15
+    range 8 40
+    help
+      Movement and scroll add up between sends. 15 matches the dongle's
+      split connection interval (nexus_touchpad_central: 15 ms), so every
+      connection event carries one report instead of a growing backlog.
+
 config NEXUS_TRACKPAD_POLL_MS
     int "Backup read interval while a finger is down, ms"
     default 10

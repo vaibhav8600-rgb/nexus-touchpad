@@ -355,19 +355,28 @@ built, so switching is a reflash, either way. In that firmware:
   host so.
 - Battery, screen, sleep and every gesture work as on its own.
 
-**The dongle** needs three things in its config (the NEXUS one, in
-`zmk-sofle-main`, has them on its touchpad branch):
+**The dongle** needs one shield and one setting:
 
-1. This repo in `west.yml`, as a module.
-2. In the dongle's overlay: `#include <nexus_touchpad/dongle.dtsi>` (from
-   `dts/`, written by `tools/gen_deck_dtsi.py` from `src/shortcuts.c`: the
-   input-split, a listener, and every shortcut key bound to the same key).
-   If the dongle has mouse keys or encoder scroll, add
-   `<&zip_scroll_scaler 16 1>` to `msc_input_listener`, as smooth scrolling
-   reports 1/16 notches.
-3. In its `.conf`: `CONFIG_ZMK_SPLIT_BLE_CENTRAL_PERIPHERALS` one higher,
-   `CONFIG_BT_MAX_CONN` and `CONFIG_BT_MAX_PAIRED` one higher, and
-   `CONFIG_ZMK_POINTING_SMOOTH_SCROLLING=y`.
+1. This repo in its config's `west.yml`, as a module.
+2. The shield **`nexus_touchpad_central`** added to the dongle's build in
+   `build.yaml` (e.g. `central_dongle nexus_dongle nexus_touchpad_central`).
+   It brings everything else: the third split slot, the input-split and
+   every shortcut key bound to the same key (`dts/nexus_touchpad/dongle.dtsi`,
+   written by `tools/gen_deck_dtsi.py` from `src/shortcuts.c`), smooth
+   scrolling with mouse keys and encoder scroll scaled x16 to stay as fast,
+   and split links at 15 ms with an 8 s timeout. Take it out and the dongle
+   is a two-half dongle again.
+3. In the dongle's own `.conf`: `CONFIG_BT_MAX_CONN` and
+   `CONFIG_BT_MAX_PAIRED` one higher (a config file loads after the shield).
+
+Why 15 ms: three split links at ZMK's 7.5 ms, plus the computer's link and
+scanning, overloaded the dongle's radio. The touchpad's link kept timing
+out and the computer's Bluetooth link dropped every few minutes. The NEXUS
+module now holds split links to the configured timing when a peripheral
+asks for tighter. In dongle mode the touchpad also sends movement at most
+every 15 ms (`CONFIG_NEXUS_TRACKPAD_DONGLE_PACE_MS`), stays on the 1M radio
+mode, transmits at +8 dBm and runs its display bus at 16 MHz on standard
+drive, all to keep its radio link clean.
 
 **Pairing**: ZMK numbers peripherals in the order they first pair, and the
 NEXUS dashboard shows numbers 0 and 1 as the halves. With the halves already

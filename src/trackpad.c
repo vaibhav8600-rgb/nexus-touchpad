@@ -217,6 +217,13 @@ static bool ble_busy(struct tp_data *data, uint32_t now) {
 
     return interval && (now - data->sent_t < interval ||
                         k_msgq_num_used_get(&zmk_hog_mouse_msgq) > 0);
+#elif NEXUS_DONGLE
+    /* To the dongle every axis is its own split notification, and ZMK's
+     * split queue can't be seen from here: sent every frame (~150 a second)
+     * it overflowed whenever the link slowed, and the backlog helped drop
+     * the link. So movement goes at the dongle's own pace, adding up in
+     * between. */
+    return now - data->sent_t < CONFIG_NEXUS_TRACKPAD_DONGLE_PACE_MS;
 #else
     return false;
 #endif
