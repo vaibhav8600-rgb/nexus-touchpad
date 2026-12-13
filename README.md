@@ -379,6 +379,7 @@ survives restarts and deep sleep.
 | Tap to click | on / off (the strip's middle click too) |
 | Left-handed | the scroll strip on the right edge |
 | Palm guard | ignore touches that land on the bottom edge (above) |
+| Smooth motion | the pointer moves in half steps, twice as often (off; see "Latency" below) |
 | Dim screen after | 15 s, 30 s, 1 min, 5 min; off 30 s later, deep sleep at 10 min on battery |
 
 The Kconfig values are only the starting point now; acceleration, zoom and
@@ -445,26 +446,35 @@ built, so switching is a reflash, either way. In that firmware:
    every shortcut key bound to the same key (`dts/nexus_touchpad/dongle.dtsi`,
    written by `tools/gen_deck_dtsi.py` from `src/shortcuts.c`), smooth
    scrolling with mouse keys and encoder scroll scaled x16 to stay as fast,
-   and split links at 15 ms with an 8 s timeout. Take it out and the dongle
+   and the halves' split links at 15 ms with an 8 s timeout (the touchpad
+   keeps 7.5 ms). Take it out and the dongle
    is a two-half dongle again.
 3. In the dongle's own `.conf`: `CONFIG_BT_MAX_CONN` and
    `CONFIG_BT_MAX_PAIRED` one higher (a config file loads after the shield).
 
-Why 15 ms: three split links at ZMK's 7.5 ms, plus the computer's link and
-scanning, overloaded the dongle's radio. The touchpad's link kept timing
-out and the computer's Bluetooth link dropped every few minutes. The NEXUS
-module now holds split links to the configured timing when a peripheral
-asks for tighter. In dongle mode the touchpad also sends movement at most
-every 15 ms (`CONFIG_NEXUS_TRACKPAD_DONGLE_PACE_MS`), stays on the 1M radio
+Why 15 ms for the halves: three split links at ZMK's 7.5 ms, plus the
+computer's link and scanning, overloaded the dongle's radio. The touchpad's
+link kept timing out and the computer's Bluetooth link dropped every few
+minutes. The NEXUS module now holds the halves to the configured timing
+when they ask for tighter; the touchpad alone asks for, and keeps, 7.5 ms,
+since a pointer's delay is felt and one fast link beside two slow ones is
+far lighter than three fast ones. In dongle mode the touchpad sends movement
+at most every 6 ms (`CONFIG_NEXUS_TRACKPAD_DONGLE_PACE_MS`), so every touch
+report goes at once (the chip reports every ~13.4 ms), stays on the 1M radio
 mode, transmits at +8 dBm and runs its display bus at 16 MHz on standard
 drive, all to keep its radio link clean. It also never sleeps through the
 dongle's connection events (latency 0) and listens over wider windows
 (500 ppm sleep clock): before that, every link died exactly one timeout
 after connecting, when the touchpad first dozed and woke off-time.
 
-Latency: the pointer makes two trips, touchpad to dongle (15 ms) and dongle
-to computer. With the dongle on USB the second trip is ~1 ms; on Bluetooth
-it is another 7.5-15 ms, so plug the dongle in for the quickest pointer.
+Latency: the pointer makes two trips, touchpad to dongle (7.5 ms) and
+dongle to computer. With the dongle on USB the second trip is ~1 ms; on
+Bluetooth it is another 7.5-15 ms, so plug the dongle in for the quickest
+pointer. The touch chip itself reports ~75 times a second (its own scan
+rate, whatever it is asked for): that is the most real updates there are.
+Settings' Smooth motion sends each report's movement in two half steps,
+for even motion on a 120 or 144 Hz screen (a pointer tester reads ~130-150
+Hz), ~3 ms later on average; it is off unless you turn it on.
 
 **Pairing**: ZMK numbers peripherals in the order they first pair, and the
 NEXUS dashboard shows numbers 0 and 1 as the halves. With the halves already
