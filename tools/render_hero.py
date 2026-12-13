@@ -1,8 +1,10 @@
 """Product hero images of the NEXUS Touchpad, from the case STL and the screens.
 
-    python tools/render_hero.py path/to/nexus_touchpad_case_v7_4_1_reset6x6x8.stl [finish ...]
+    python tools/render_hero.py hardware/case/nexus_touchpad_case_v11_4.stl [finish ...]
 
-Renders the printed case (v7.4.1: glass, outline and end-wall openings)
+Renders the printed case (v11.4, or v7.4.1: their glass, outline and
+end-wall openings are the same; v11.4 is modelled centred and turned, and is
+turned back here)
 with its cover glass showing the real screens from docs/screens (run
 tools/render_screens.py first) and the parts that show through the end
 wall (the nice!nano's USB-C, the reset plunger, the power switch lever), in
@@ -122,12 +124,23 @@ def end_wall_parts():
     ]
 
 
+def case_mesh(path):
+    """The case in v7.4.1's frame (x along, USB-C end at x max). v11.4 is
+    modelled centred, long side along y, USB-C end at y max: same shell,
+    glass and openings, so a quarter turn puts it where the parts are."""
+    m = trimesh.load(path)
+    if np.allclose(m.bounds[:, :2].mean(axis=0), 0, atol=1.0):
+        v = m.vertices.copy()
+        m = trimesh.Trimesh(np.c_[XC + v[:, 1], YC - v[:, 0], v[:, 2]], m.faces, process=False)
+    return m
+
+
 def load_case(path):
     """The case and the parts in the device frame: u right, v up the screen
     (USB-C at the bottom), n out of the glass; glass centre at 0, glass top
     at n = 0. Per-corner normals smoothed across edges under 30 degrees,
     and a material per face (0: the case)."""
-    parts = [(trimesh.load(path), 0)] + end_wall_parts()
+    parts = [(case_mesh(path), 0)] + end_wall_parts()
     vs, fs, mats, base = [], [], [], 0
     for m, mat in parts:
         vs.append(m.vertices)
@@ -369,8 +382,8 @@ def hero_main(case, finish):
         d.text((152, 600 + i * 62), line, font=body, fill=(220, 222, 235))
     small = font("segoeui.ttf", 34)
     for i, line in enumerate(["Multi-touch gestures, natural scrolling, pinch to zoom",
-                              "Control center, settings, a shortcut pad",
-                              "Bluetooth or USB-C, magnetic, flush with the keyboard"]):
+                              "A shortcut pad, a jog dial and a game pad",
+                              "Bluetooth, USB-C or the NEXUS dongle; clips onto rails"]):
         d.ellipse((152, 772 + i * 58, 164, 784 + i * 58), fill=MINT)
         d.text((184, 754 + i * 58), line, font=small, fill=GREY)
     tracked(d, (152, 1180), "VAIBHAV TECH", font("segoeuib.ttf", 28), (120, 124, 150), 10)
@@ -407,7 +420,7 @@ def detail(case, finish):
     d.text((146, 410), "Built to clip on.", font=font("segoeuib.ttf", 92), fill=WHITE)
     small = font("segoeui.ttf", 36)
     for i, line in enumerate(["USB-C, power switch and reset at one end",
-                              "14 hidden magnets hold it to either half",
+                              "Drops onto two rails in either Sofle half",
                               "Glass flush with the keyboard rim, 21.3 mm",
                               "nice!nano, ZMK, a LiPo for days of use"]):
         d.ellipse((152, 584 + i * 64, 164, 596 + i * 64), fill=MINT)
@@ -437,6 +450,12 @@ def main():
                  ("shortcuts_apps", "Apps"), ("shortcuts_developer", "Developer")],
                 "A shortcut pad, built in.",
                 "Four pages of twelve keys. Swipe between them; edit one file to change them."),
+            "hero_dial_pad": lambda: lineup(
+                case, finish,
+                [("dial", "Jog dial: scroll"), ("dial_tabs", "Jog dial: tabs"),
+                 ("dial_zoom", "Jog dial: zoom"), ("game_pad", "Game pad")],
+                "Turn it. Play it.",
+                "A jog dial for scroll, tabs, volume and zoom, and a game pad for the dongle."),
             "hero_detail": lambda: detail(case, finish),
         }
         for name, make in shots.items():
