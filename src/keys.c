@@ -158,7 +158,7 @@ static void key_thread(void *a, void *b, void *c) {
 K_THREAD_DEFINE(key_sender, 2048, key_thread, NULL, NULL, NULL, 9, 0, 0);
 
 #if NEXUS_DONGLE
-void pad_key(enum pad_btn b, bool down) {
+static void pad_send(enum pad_btn b, bool down) {
     /* The dongle turns it into a NEXUS action: games, never the computer. */
     input_report_key(touch, PAD_CODE(b), down, true, K_FOREVER);
 }
@@ -167,12 +167,43 @@ void pad_key(enum pad_btn b, bool down) {
 static const uint32_t pad_keys[] = {PAD_BUTTONS(PAD_KEY)};
 #undef PAD_KEY
 
-void pad_key(enum pad_btn b, bool down) {
-    if (b < PAD_COUNT && pad_keys[b]) {
+static void pad_send(enum pad_btn b, bool down) {
+    if (pad_keys[b]) {
         raise_zmk_keycode_state_changed_from_encoded(pad_keys[b], down, k_uptime_get());
     }
 }
 #endif
+
+/*
+ * The game pad's presses and releases, in order, sent from the system work
+ * queue: the trackpad's movement goes from there too, so the two never report
+ * at once, and ZMK's key path (HID, Bluetooth) runs on that queue's stack, not
+ * the UI's. A press and its release are queued together at most 32 deep;
+ * thumbs don't come close.
+ */
+K_MSGQ_DEFINE(pad_q, sizeof(uint8_t), 32, 1);
+
+static void pad_work_fn(struct k_work *work) {
+    uint8_t m;
+
+    while (!k_msgq_get(&pad_q, &m, K_NO_WAIT)) {
+        pad_send(m & 0x7F, m & 0x80);
+    }
+}
+
+static K_WORK_DEFINE(pad_work, pad_work_fn);
+
+void pad_key(enum pad_btn b, bool down) {
+    uint8_t m = b | (down ? 0x80 : 0);
+
+    if (b >= PAD_COUNT) {
+        return;
+    }
+    if (k_msgq_put(&pad_q, &m, K_NO_WAIT)) {
+        LOG_WRN("game pad busy: %s dropped", down ? "press" : "release");
+    }
+    k_work_submit(&pad_work);
+}
 
 void dial_key(enum dial_key k) {
     if (k < ARRAY_SIZE(dial_sc)) {

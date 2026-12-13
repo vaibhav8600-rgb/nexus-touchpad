@@ -273,7 +273,7 @@ dims.
 
 ### Shortcut pad
 
-![The shortcut pad's four pages](docs/screens/shortcut_pad.png)
+![The shortcut pad's four pages, the jog dial and the game pad](docs/screens/shortcut_pad.png)
 
 A Stream Deck on the glass: pull down from the top left corner, the mirror
 of the control center's, or tap Shortcuts in the control center. Pages of 12 keys;
@@ -331,7 +331,7 @@ maths in `src/dial.h`, checked by the host test.
 
 ![The game pad: resting, holding Left, holding A](docs/screens/game_pad.png)
 
-The shortcut pad's last page: swipe left past Developer. Drawn the way
+The shortcut pad's last page: swipe left past the jog dial. Drawn the way
 Apple draws on-screen game controls: monochrome glass lit from above, a
 round D-pad whose held quarter lights up, A and B that flash white while
 held, and Games, Back and Start as small round icons. The line under the

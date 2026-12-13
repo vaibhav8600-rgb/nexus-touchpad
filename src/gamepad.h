@@ -1,6 +1,7 @@
 /*
  * The game pad: the shortcut pad's last page, a D-pad, A and B, and three
- * pills, held down as long as a finger is on them (two at once).
+ * pills, held down as long as a finger is on them (two at once). keys.c
+ * sends them from the system work queue, in order.
  *
  * With the NEXUS dongle each button is a NEXUS action, the same verbs the
  * keyboard's game layer sends, so it plays the dongle's games and never
