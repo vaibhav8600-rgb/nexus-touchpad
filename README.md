@@ -308,9 +308,12 @@ pictures.
 
 ![The jog dial](docs/screens/dial.png)
 
-The page before the game pad. A glass ring turned with one finger, like an
-iPod's click wheel: the knob dot follows your finger in the mode's colour.
-Tap the centre, or a segment underneath, to change mode.
+The page before the game pad: a holographic HUD on a blueprint grid, in
+each mode's own colours (Scroll cyan, Tabs violet, Volume green, Zoom
+amber). Turn it with one finger anywhere on the rings: the segment under
+the finger lights up and the ones behind it fade like a trail, and the
+readout top right shows the angle. Tap the glowing core, or a mode's name
+underneath, to change mode.
 
 | Mode | Turning clockwise / anticlockwise |
 |---|---|

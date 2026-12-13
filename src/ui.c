@@ -1630,45 +1630,56 @@ static bool pad_touch(uint8_t id, enum ui_touch phase, int16_t x, int16_t y) {
 /* --- jog dial: the page before the game pad ------------------------------------ */
 
 /*
- * A glass ring turned with one finger, Apple style like the game pad: 24
- * ticks, a knob dot in the mode's colour, the mode's name in a sunk centre,
- * and a segmented control under it. Scroll (a flick keeps it gliding), Tabs
- * and Volume (one click per detent), Zoom (Ctrl + wheel, as a pinch). Tap
- * the centre, or a segment, to change. Clockwise is down, next, louder and
- * in. Angles: dial.h. tools/render_screens.py draws the same.
+ * A holographic HUD on a blueprint grid, in each mode's own colours: an
+ * outer band of 72 ticks (amber, or the mode's accent, at the quarters), a
+ * ring of 24 segments that light up under the finger and trail behind it,
+ * accent arcs, three spokes with arrowheads, an inner tick band and a hot
+ * core. One finger turns it. Scroll (a flick keeps it gliding), Tabs and
+ * Volume (one click per detent), Zoom (Ctrl + wheel, as a pinch). Tap the
+ * core, or a mode's name, to change. Clockwise is down, next, louder and in.
+ *
+ * Light is added, not painted, in 8-bit colour, then dithered (pack), so the
+ * glows are smooth. Turning redraws only the segments whose light changed
+ * and the angle readout. Angles: dial.h. tools/render_screens.py draws the
+ * same, with the same integer maths.
  */
 #define DIAL_PAGE deck_page_count
 #define DL_X 160
-#define DL_Y 236
-#define DL_R 128
-#define DL_IN 56   /* the centre */
-#define DL_TICK 114 /* radius of the ticks and the knob */
-#define DL_SEG_Y 392
+#define DL_Y 252
+#define HB 150     /* half the HUD's painted square */
+#define DL_R 145   /* the outer ticks: a finger inside turns it */
+#define DL_IN 44   /* the core: a tap there changes mode */
+#define DL_SEG_Y 404
 #define DL_SEG_H 32
-#define DL_SLOP 14 /* px outside the ring that still turns it */
+#define DL_SLOP 10
 #define DL_GLIDE_MIN 400 /* 1024ths of a turn a second: slower lifts don't glide */
 #define DL_GLIDE_MS 10
+#define NSEG 24
 
 enum { DM_SCROLL, DM_TABS, DM_VOLUME, DM_ZOOM, DM_COUNT };
 
 static const struct {
-    const char *name, *hint;
-    uint16_t accent;
+    const char *name;
     uint8_t step; /* 1024ths of a turn per click (per notch when scrolling) */
+    /* the mode's colour, its light tone, the accent, the background's top */
+    struct rgb main, ice, accent, bg;
 } dial_modes[DM_COUNT] = {
-    {"Scroll", "Turn to scroll, flick to glide", RGB(10, 132, 255), 43},
-    {"Tabs", "Turn for the next or previous tab", RGB(94, 92, 230), 85},
-    {"Volume", "Turn for louder or quieter", RGB(48, 209, 88), 43},
-    {"Zoom", "Turn to zoom in or out", RGB(255, 149, 0), 57},
+    {"SCROLL", 43, {40, 200, 255}, {190, 245, 255}, {255, 170, 40}, {8, 20, 34}},
+    {"TABS", 85, {150, 120, 255}, {225, 215, 255}, {60, 215, 255}, {16, 12, 34}},
+    {"VOL", 43, {60, 240, 160}, {200, 255, 225}, {255, 205, 70}, {6, 24, 22}},
+    {"ZOOM", 57, {255, 170, 40}, {255, 235, 190}, {40, 200, 255}, {26, 16, 6}},
 };
 
-static const struct rgb CORE_TOP = {18, 18, 20}, CORE_BOT = {40, 40, 44}; /* sunk */
+static const struct rgb HUD_BG_BOT = {2, 6, 12}, HUD_WHITE = {255, 255, 255};
 
 static uint8_t dial_mode;
-static int dial_knob16;      /* the knob's angle, 1/16 of a 1024th */
-static int dial_knob_drawn;  /* where it was last drawn, 1024ths */
+static int dial_knob16;    /* the knob's angle, 1/16 of a 1024th */
+static int8_t dial_dir = 1; /* the last turn: 1 clockwise, -1 back */
+static int8_t lit_drawn;   /* the lit segment as drawn */
+static int8_t dir_drawn;
+static int deg_drawn = -1; /* the readout as drawn */
 
-/* The finger turning the dial, or tapping its centre. */
+/* The finger turning the dial, or tapping its core. */
 static struct {
     uint8_t id;
     bool ring, core;
@@ -1683,65 +1694,152 @@ static int glide_vel;
 
 static struct k_work_q ui_q; /* defined with the status events below */
 
-struct dial_look {
-    int ox, oy; /* this box within the dial's */
-    int knob;
-    uint8_t mode;
+/* c with col added at a / 256: light, not paint. */
+static struct rgb lite(struct rgb c, struct rgb col, int a) {
+    c.r = MIN(255, c.r + col.r * a / 256);
+    c.g = MIN(255, c.g + col.g * a / 256);
+    c.b = MIN(255, c.b + col.b * a / 256);
+    return c;
+}
+
+static int ramp(int v) {
+    return CLAMP(v, 0, 256);
+}
+
+/* Coverage 0-256 of the ring lo..hi px, at d16 / 16 px, anti-aliased. */
+static int ring_band(int d16, int lo, int hi) {
+    return ramp((d16 - lo * 16 + 8) * 16) * ramp((hi * 16 + 8 - d16) * 16) / 256;
+}
+
+static int ring_line(int d16, int rad, int w16) {
+    return ramp((w16 + 8 - abs(d16 - rad * 16)) * 16);
+}
+
+/* 1/16 px along the arc at d16 for u 1024ths of a turn, over n (2 pi / 1024). */
+static int arc16(int u, int d16, int n) {
+    return u * d16 / 64 * 6283 / (16000 * n);
+}
+
+/* The background at (x, y): navy-ish, darker below, a faint 20 px grid. */
+static struct rgb hud_bg(int x, int y) {
+    const struct rgb top = dial_modes[dial_mode].bg;
+    int t = y * 256 / UI_H;
+    struct rgb c = {top.r + (HUD_BG_BOT.r - top.r) * t / 256,
+                    top.g + (HUD_BG_BOT.g - top.g) * t / 256,
+                    top.b + (HUD_BG_BOT.b - top.b) * t / 256};
+
+    if (x % 20 == 0 || y % 20 == 0) {
+        const struct rgb grid = {top.r * 2, top.g * 2, top.b * 2};
+
+        c = lite(c, grid, 70);
+    }
+    return c;
+}
+
+/* The light of segment s, 0-256: the lit one, three fading behind it. */
+static int seg_level(int s, int lit, int dir) {
+    static const uint16_t trail[] = {256, 170, 105, 60};
+    int behind = ((lit - s) * dir % NSEG + NSEG) % NSEG;
+
+    return behind < 4 ? trail[behind] : 34;
+}
+
+struct hud_look {
+    int ox, oy; /* this box within the HUD's square */
+    int lit, dir;
 };
 
-static uint16_t dial_px(int px, int py, const void *p) {
-    const struct dial_look *l = p;
-    int r = DL_R;
+static uint16_t hud_px(int px, int py, const void *p) {
+    const struct hud_look *l = p;
+    const struct rgb tint = dial_modes[dial_mode].main, ice = dial_modes[dial_mode].ice;
+    const struct rgb accent = dial_modes[dial_mode].accent;
 
     px += l->ox;
     py += l->oy;
-    int dx = px * 16 + 8 - r * 16, dy = py * 16 + 8 - r * 16;
-    int d = isqrt(dx * dx + dy * dy), cov = CLAMP(r * 16 + 8 - d, 0, 16);
+    int x = DL_X - HB + px, y = DL_Y - HB + py;
+    struct rgb c = hud_bg(x, y);
+    int dx = px * 16 + 8 - HB * 16, dy = py * 16 + 8 - HB * 16;
+    int d = isqrt(dx * dx + dy * dy);
 
-    if (!cov) {
-        return C_BLACK;
+    if (d > 150 * 16) {
+        return pack(&c, x, y);
     }
-    uint16_t c = shade(M_TOP, M_BOT, px, py, 2 * r);
+    int a = d >= 40 * 16 ? dial_angle(dx, dy) : 0;
 
-    c = mix(shade(M_RIM_TOP, M_RIM_BOT, px, py, 2 * r), c, CLAMP(d - (r * 16 - 24), 0, 16));
-    if (abs(d - DL_TICK * 16) < 16 * 16) {
-        /* the nearest of 24 ticks, and the knob with its glow */
-        int a = dial_angle(dx, dy), tx, ty, kx, ky;
+    /* 1. the outer ticks, every sixth long, the accent at the quarters */
+    if (d >= 128 * 16 && d <= 145 * 16) {
+        int s = a * 72 / 1024, f = a * 72 % 1024;
+        int b = ring_band(d, s % 6 ? 136 : 129, 144);
 
-        dial_point((a * 24 + 512) / 1024 * 1024 / 24, DL_TICK * 16, r * 16, r * 16, &tx, &ty);
-        tx -= r * 16;
-        ty -= r * 16;
-        c = mix(M_ARROW, c,
-                CLAMP(40 - (int)isqrt((dx - tx) * (dx - tx) + (dy - ty) * (dy - ty)), 0, 16));
-        dial_point(l->knob, DL_TICK * 16, r * 16, r * 16, &kx, &ky);
-        kx -= r * 16;
-        ky -= r * 16;
-        int kd = isqrt((dx - kx) * (dx - kx) + (dy - ky) * (dy - ky));
+        if (b) {
+            int e = arc16(abs(f - 512), d, 72); /* to the tick's centre line */
+            int ink = CLAMP(20 - e + 8, 0, 16) * 16;
+            bool quarter = s % 18 == 0;
 
-        c = mix(dial_modes[l->mode].accent, c, CLAMP((14 * 16 - kd) / 40, 0, 5));
-        c = mix(dial_modes[l->mode].accent, c, CLAMP(7 * 16 + 8 - kd, 0, 16));
+            c = lite(c, quarter ? accent : tint, ink * (quarter ? 230 : 150) / 256 * b / 256);
+        }
     }
-    int core = CLAMP(DL_IN * 16 + 8 - d, 0, 16);
+    /* 2. a thin ring under them */
+    c = lite(c, tint, ring_line(d, 126, 8) * 120 / 256);
+    /* 3. the 24 segments, the knob's lit with its trail, and their glow */
+    int b = ring_band(d, 104, 120);
 
-    if (core) {
-        const char *s = dial_modes[l->mode].name;
-        uint16_t cc = shade(CORE_TOP, CORE_BOT, px, py - (r - DL_IN), 2 * DL_IN);
-        int ink = text_ink(&font_m, s, 0, r - text_w(&font_m, s, 0) / 2, text_y(&font_m, r), px,
-                           py);
+    if (b) {
+        int s = a * NSEG / 1024, f = a * NSEG % 1024;
+        int gap = CLAMP(arc16(MIN(f, 1024 - f), d, NSEG) - 32 + 8, 0, 16) * 16;
+        int lv = seg_level(s, l->lit, l->dir), k = b * gap / 256 * lv / 256;
 
-        cc = mix(C_WHITE, cc, ink + (ink >> 3));
-        c = mix(cc, c, core);
-        c = mix(M_DIV, c, CLAMP(16 - abs(d - DL_IN * 16), 0, 10)); /* the centre's edge */
+        c = lite(c, tint, k);
+        if (lv == 256) {
+            c = lite(c, ice, k * 2 / 3);
+        }
     }
-    return mix(c, C_BLACK, cov);
+    c = lite(c, tint, ramp(256 - abs(d - 112 * 16) * 256 / (14 * 16)) * 18 / 256);
+    /* 4. accent arcs, 80 degrees, centred on the diagonals */
+    b = ring_band(d, 96, 99);
+    if (b) {
+        int off = 456 - abs(a * 4 % 1024 - 512);
+
+        if (off > 0) {
+            c = lite(c, accent, b * 210 / 256 * CLAMP(arc16(off / 4, d, 1) + 8, 0, 16) / 16);
+        }
+    }
+    /* 5. a thin ring, three spokes and their arrowheads */
+    c = lite(c, tint, ring_line(d, 90, 8) * 150 / 256);
+    if (d >= 40 * 16 && d <= 90 * 16) {
+        for (int k = 0; k < 3; k++) {
+            int off = arc16(abs(dial_delta(k * 1024 / 3 + 171, a)), d, 1);
+            int u = 86 * 16 - d;
+
+            c = lite(c, tint, CLAMP(10 - off + 8, 0, 16) * 9);
+            if (u >= 0 && u <= 12 * 16) {
+                c = lite(c, ice, CLAMP(u * 8 / 12 - off + 8, 0, 16) * 12);
+            }
+        }
+    }
+    /* 6. the inner ticks and two rings */
+    b = ring_band(d, 64, 70);
+    if (b) {
+        int f = a * 48 % 1024;
+        int e = arc16(abs(f - 512), d, 48);
+
+        c = lite(c, tint, CLAMP(14 - e + 8, 0, 16) * 16 * b / 256 * 140 / 256);
+    }
+    c = lite(c, tint, ring_line(d, 58, 8) * 160 / 256);
+    c = lite(c, tint, ring_line(d, 46, 6) * 110 / 256);
+    /* 7. the core */
+    c = lite(c, tint, ramp(256 - d * 256 / (44 * 16)) * 200 / 256);
+    c = lite(c, ice, ramp(256 - d * 256 / (24 * 16)));
+    c = lite(c, HUD_WHITE, ramp(256 - d * 256 / (12 * 16)));
+    return pack(&c, x, y);
 }
 
 static bool dial_shown(void) {
     return panel && page == PAGE_DECK && deck_page == DIAL_PAGE;
 }
 
-/* A box of the dial: x, y, w, h within it. */
-static void dial_box(int x, int y, int w, int h) {
+/* A box of the HUD's square: x, y, w, h within it. */
+static void hud_box(int x, int y, int w, int h) {
     if (x < 0) {
         w += x;
         x = 0;
@@ -1750,60 +1848,150 @@ static void dial_box(int x, int y, int w, int h) {
         h += y;
         y = 0;
     }
-    w = MIN(w, 2 * DL_R - x);
-    h = MIN(h, 2 * DL_R - y);
+    w = MIN(w, 2 * HB - x);
+    h = MIN(h, 2 * HB - y);
 
-    const struct dial_look l = {x, y, dial_knob_drawn, dial_mode};
+    const struct hud_look l = {x, y, lit_drawn, dir_drawn};
 
     if (w > 0 && h > 0) {
-        paint(DL_X - DL_R + x, DL_Y - DL_R + y, w, h, dial_px, &l);
+        paint(DL_X - HB + x, DL_Y - HB + y, w, h, hud_px, &l);
     }
 }
 
-/* Around the knob at angle a. */
-static void dial_knob_box(int a) {
-    int kx, ky;
+/* Text, a bar or a dot straight over the grid. */
+struct hud_ink {
+    const struct aa_font *f;
+    const char *s;
+    int track, x0, x, y, w, h, r16;
+    struct rgb col;
+};
 
-    dial_point(a, DL_TICK * 16, DL_R * 16, DL_R * 16, &kx, &ky);
-    dial_box(kx / 16 - 15, ky / 16 - 15, 30, 30);
+static uint16_t hud_ink_px(int px, int py, const void *p) {
+    const struct hud_ink *t = p;
+    struct rgb c = hud_bg(t->x + px, t->y + py);
+    int k = t->s ? text_ink(t->f, t->s, t->track, t->x0, 0, px, py) : 15;
+
+    if (!t->s && t->r16) {
+        k = rr_cover(px, py, t->w, t->h, t->r16) * 15 / 16;
+    }
+    k += k >> 3;
+    c.r += (t->col.r - c.r) * k / 16;
+    c.g += (t->col.g - c.g) * k / 16;
+    c.b += (t->col.b - c.b) * k / 16;
+    return pack(&c, t->x + px, t->y + py);
 }
 
-/* The knob has moved: redraw where it was and where it is. */
-static void dial_knob_update(void) {
-    int now = (dial_knob16 >> 4) & (DIAL_TURN - 1), was = dial_knob_drawn;
+static void hud_text(int x, int cy, int w, enum align al, const struct aa_font *f, const char *s,
+                     int track, struct rgb col) {
+    int tw = text_w(f, s, track), y = text_y(f, cy);
+    const struct hud_ink t = {f, s, track, al == AL_LEFT ? 0 : al == AL_CENTER ? (w - tw) / 2
+                                                                                : w - tw,
+                              x, y, w, f->height, 0, col};
 
-    if (!dial_shown() || abs(dial_delta(was, now)) < 6) {
+    paint(x, y, w, f->height, hud_ink_px, &t);
+}
+
+static void hud_rect(int x, int y, int w, int h, int r16, struct rgb col) {
+    const struct hud_ink t = {NULL, NULL, 0, 0, x, y, w, h, r16, col};
+
+    paint(x, y, w, h, hud_ink_px, &t);
+}
+
+/* The grid alone, over a box of the screen. */
+static void hud_fill(int x, int y, int w, int h) {
+    const struct hud_ink t = {NULL, "", 0, 0, x, y, w, h, 0, {0, 0, 0}};
+
+    paint(x, y, w, h, hud_ink_px, &t);
+}
+
+/* The low-battery warning, where the other pages show it, over the grid. */
+static void dial_status(void) {
+    char s[sizeof(home.pill_buf)];
+
+    if (pill_now(MODE_IDLE, s, sizeof(s))) {
+        deck_status();
+    } else {
+        hud_fill(PILL_X, PILL_Y, PILL_W, PILL_H);
+    }
+}
+
+static struct rgb dim(struct rgb c, int num, int den) {
+    return (struct rgb){c.r * num / den, c.g * num / den, c.b * num / den};
+}
+
+/* The amber (accent) angle readout, top right. */
+static void draw_dial_deg(void) {
+    char s[12];
+
+    deg_drawn = ((dial_knob16 >> 4) & (DIAL_TURN - 1)) * 360 / DIAL_TURN;
+    snprintf(s, sizeof(s), "%03d DEG", deg_drawn);
+    hud_text(222, 44, 82, AL_RIGHT, &font_s, s, 2, dial_modes[dial_mode].accent);
+}
+
+/* The segments whose light changed since they were drawn, and the readout. */
+static void dial_knob_update(void) {
+    int lit = ((dial_knob16 >> 4) & (DIAL_TURN - 1)) * NSEG / DIAL_TURN;
+    int deg = ((dial_knob16 >> 4) & (DIAL_TURN - 1)) * 360 / DIAL_TURN;
+
+    if (!dial_shown()) {
         return;
     }
-    dial_knob_drawn = now;
-    dial_knob_box(was);
-    dial_knob_box(now);
-}
+    if (lit != lit_drawn || dial_dir != dir_drawn) {
+        int old_lit = lit_drawn, old_dir = dir_drawn;
 
-static void draw_dial_mode(void) {
-    int sw = (UI_W - 2 * SP_X) / DM_COUNT;
+        lit_drawn = lit;
+        dir_drawn = dial_dir;
+        for (int s = 0; s < NSEG; s++) {
+            if (seg_level(s, old_lit, old_dir) != seg_level(s, lit, dial_dir)) {
+                int x16, y16;
 
-    text(20, text_y(&font_s, 46), 280, AL_LEFT, &font_s, dial_modes[dial_mode].hint, 0, C_GRAY,
-         C_BLACK);
-    rrect(SP_X, DL_SEG_Y, UI_W - 2 * SP_X, DL_SEG_H, 8 * 16, C_TILE, C_BLACK);
-    rrect(SP_X + dial_mode * sw + 2, DL_SEG_Y + 2, sw - 4, DL_SEG_H - 4, 7 * 16, C_FILL, C_TILE);
-    for (int i = 0; i < DM_COUNT; i++) {
-        text(SP_X + i * sw + 4, text_y(&font_s, DL_SEG_Y + DL_SEG_H / 2), sw - 8, AL_CENTER,
-             &font_s, dial_modes[i].name, 0, i == dial_mode ? C_WHITE : C_GRAY,
-             i == dial_mode ? C_FILL : C_TILE);
+                /* its middle, then the 40 px box round it */
+                dial_point(s * DIAL_TURN / NSEG + DIAL_TURN / NSEG / 2, 112 * 16, HB * 16,
+                           HB * 16, &x16, &y16);
+                hud_box(x16 / 16 - 20, y16 / 16 - 20, 40, 40);
+            }
+        }
+    }
+    if (abs(deg - deg_drawn) >= 2) {
+        draw_dial_deg();
     }
 }
 
 static void draw_dial(void) {
+    const struct rgb tint = dial_modes[dial_mode].main, accent = dial_modes[dial_mode].accent;
+    const struct rgb ice = dial_modes[dial_mode].ice;
+    char mode[16];
+    int sw = (UI_W - 32) / DM_COUNT;
+    int n = deck_page_count + 3, x0 = UI_W / 2 - (n - 1) * 7 - 4;
+
     page = PAGE_DECK;
-    fill(0, 0, UI_W, UI_H, C_BLACK);
-    text(20, text_y(&font_m, 22), 92, AL_LEFT, &font_m, "Dial", 0, C_WHITE, C_BLACK);
-    rrect(UI_W - 16 - 36, 8, 36, 4, 32, C_GRAY, C_BLACK); /* pull the control center from here */
-    dial_knob_drawn = (dial_knob16 >> 4) & (DIAL_TURN - 1);
-    dial_box(0, 0, 2 * DL_R, 2 * DL_R);
-    draw_dial_mode();
-    draw_dots();
-    deck_status();
+    lit_drawn = ((dial_knob16 >> 4) & (DIAL_TURN - 1)) * NSEG / DIAL_TURN;
+    dir_drawn = dial_dir;
+    /* the grid round the HUD's square, then the HUD */
+    hud_fill(0, 0, UI_W, DL_Y - HB);
+    hud_fill(0, DL_Y - HB, DL_X - HB, 2 * HB);
+    hud_fill(DL_X + HB, DL_Y - HB, UI_W - DL_X - HB, 2 * HB);
+    hud_fill(0, DL_Y + HB, UI_W, UI_H - DL_Y - HB);
+    hud_box(0, 0, 2 * HB, 2 * HB);
+
+    hud_text(16, 22, 150, AL_LEFT, &font_m, "JOG DIAL", 3, ice);
+    snprintf(mode, sizeof(mode), "MODE: %s", dial_modes[dial_mode].name);
+    hud_text(16, 44, 200, AL_LEFT, &font_s, mode, 2, tint);
+    hud_text(16, 62, 220, AL_LEFT, &font_s, "TAP CORE TO SWITCH", 1, dim(tint, 1, 2));
+    hud_rect(UI_W - 16 - 36, 8, 36, 4, 32, (struct rgb){136, 136, 142});
+    draw_dial_deg();
+    for (int i = 0; i < DM_COUNT; i++) {
+        bool on = i == dial_mode;
+
+        hud_text(16 + i * sw, 418, sw, AL_CENTER, &font_s, dial_modes[i].name, 2,
+                 on ? ice : dim(tint, 2, 5));
+        hud_rect(16 + i * sw + 16, 432, sw - 32, 2, 0, on ? accent : dim(tint, 1, 5));
+    }
+    for (int i = 0; i < n; i++) {
+        hud_rect(x0 + i * 14, DOTS_Y - 4, 8, 8, 64,
+                 i == DIAL_PAGE + 1 ? HUD_WHITE : (struct rgb){50, 80, 100});
+    }
+    dial_status();
 }
 
 static void dial_set_mode(int m) {
@@ -1816,9 +2004,7 @@ static void dial_set_mode(int m) {
         trackpad_dial_ctrl(m == DM_ZOOM); /* a finger still on the ring */
     }
     if (dial_shown()) {
-        draw_dial_mode();
-        dial_box(DL_R - DL_IN, DL_R - DL_IN, 2 * DL_IN, 2 * DL_IN); /* the name */
-        dial_knob_box(dial_knob_drawn);                         /* its colour */
+        draw_dial(); /* every colour changes */
     }
 }
 
@@ -1827,6 +2013,9 @@ static void dial_turn16(int d16) {
     const int step = dial_modes[dial_mode].step;
 
     dial_knob16 += d16;
+    if (d16) {
+        dial_dir = d16 > 0 ? 1 : -1; /* the trail follows the turn */
+    }
     if (dial_mode == DM_SCROLL) {
         /* 1/16 notch per step/16: clockwise scrolls down */
         int n;
@@ -1981,6 +2170,8 @@ static void status_work_fn(struct k_work *work) {
     if (panel && page == PAGE_CC) {
         draw_status(C_BLACK);
         draw_tiles();
+    } else if (panel && page == PAGE_DECK && deck_page == DIAL_PAGE) {
+        dial_status(); /* over the grid */
     } else if (panel && page == PAGE_DECK) {
         deck_status();
         if (deck_page == PAD_PAGE) {
