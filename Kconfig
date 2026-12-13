@@ -89,6 +89,15 @@ config NEXUS_TRACKPAD_TAP_TO_CLICK
     bool "Tap to left click"
     default y
 
+config NEXUS_TRACKPAD_PALM_GUARD
+    bool "Palm guard on at first: ignore touches landing on the bottom edge"
+    default y
+    help
+      The bottom ~6 mm (UI_PALM_H in src/layout.h) faces the keyboard, where
+      a thumb rests: a touch that lands there moves, clicks and wakes
+      nothing until it lifts. The FT6336U reports no contact size, so the
+      edge is the tell. A switch on the Settings page turns it off.
+
 config NEXUS_TRACKPAD_LONG_PRESS_RIGHT
     bool "Hold still 550 ms to right click"
     default y

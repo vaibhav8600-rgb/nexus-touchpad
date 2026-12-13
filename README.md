@@ -32,9 +32,11 @@ screen pictures, no 3D package needed:
 | 3 | Pinch → Ctrl + wheel (zoom) | done on the glass |
 | 4 | Screen UI: trackpad, control center, settings, strip, brightness | done on the glass |
 | 4b | Middle click on the strip, left-handed strip, low-battery pill | done on the glass |
-| 4c | Shortcut pad: four pages of 12 keys, top left pull | **this build** |
+| 4c | Shortcut pad: four pages of 12 keys, top left pull | done on the glass |
+| 4d | Game pad page, palm guard on the bottom edge | done on the glass |
+| 4e | Jog dial page: scroll, tabs, volume, zoom | **this build** |
 | 5 | Bluetooth, battery level, screen and deep sleep | done on the glass |
-| 6 | NEXUS dongle third peripheral (`zmk,input-split`), optional | **this build** |
+| 6 | NEXUS dongle third peripheral (`zmk,input-split`), optional | done on the glass |
 
 Standalone is the default; the dongle is opt-in on both sides (below).
 
@@ -140,6 +142,15 @@ the scroll carries on: a touch that has had two fingers stays a scroll until
 every finger lifts. The serial log prints `up: 2 finger(s) at most, count
 changed N time(s)` after each touch; a big N means the chip kept losing a
 finger.
+
+**Palm guard**: the bottom ~6 mm (`UI_PALM_H`, 40 px) faces the keyboard,
+where a thumb rests. A touch that lands there is dropped for as long as it
+stays down: it points, clicks, scrolls and wakes nothing, and doesn't turn
+another finger's pointing into a two-finger gesture. The FT6336U reports
+no contact size (weight and area always read 0), so where a touch lands is
+the tell. The strip keeps its whole length, the control center and the
+shortcut pad take the edge too, and Settings has a switch for it
+(`CONFIG_NEXUS_TRACKPAD_PALM_GUARD` sets the default, on).
 
 Same rules and timings as the NEXUS Remote phone app. The engine is
 `src/gestures.c`, plain C with a host test in `tests/` that CI runs.
@@ -262,7 +273,7 @@ dims.
 
 ### Shortcut pad
 
-![The shortcut pad's four pages](docs/screens/shortcut_pad.png)
+![The shortcut pad's four pages, the jog dial and the game pad](docs/screens/shortcut_pad.png)
 
 A Stream Deck on the glass: pull down from the top left corner, the mirror
 of the control center's, or tap Shortcuts in the control center. Pages of 12 keys;
@@ -280,6 +291,8 @@ warning shows at the top, as on the trackpad.
 | Media | play/pause, previous, next, volume -/+, mute, stop, Spotify, YouTube, Netflix, Media Player, sound settings |
 | Apps | Chrome, Edge, VS Code, Terminal, Notepad, Calculator, Mail, Slack, Teams, WhatsApp, Task Manager, Windows Settings |
 | Developer | VS Code: build, run, debug, stop, terminal, search, comment, format, Git, commands, go to file, rename |
+| Dial | see below |
+| Game pad | see below |
 
 **Changing the keys**: edit `src/shortcuts.c`, push, flash the new build.
 A key is a label, an icon, a colour and either a ZMK key with modifiers, as
@@ -290,6 +303,57 @@ all. Apps open only if they're installed; typing assumes a US keyboard
 layout. Icons are drawn by `tools/gen_icons.py` into `src/icons_aa.h`
 (add one there and re-run); then re-run `tools/render_screens.py` for the
 pictures.
+
+### Jog dial
+
+![The jog dial](docs/screens/dial.png)
+
+The page before the game pad: a holographic HUD on a blueprint grid, in
+each mode's own colours (Scroll cyan, Tabs violet, Volume green, Zoom
+amber). Turn it with one finger anywhere on the rings: the segment under
+the finger lights up and the ones behind it fade like a trail, and the
+readout top right shows the angle. Tap the glowing core, or a mode's name
+underneath, to change mode.
+
+| Mode | Turning clockwise / anticlockwise |
+|---|---|
+| Scroll | scroll down / up, smoothly (a notch per 15 degrees); a flick keeps it gliding |
+| Tabs | next / previous tab (Ctrl+Tab), a click per 30 degrees |
+| Volume | louder / quieter, a click per 15 degrees |
+| Zoom | in / out (Ctrl + wheel, as the pinch), a notch per 20 degrees |
+
+Touch the ring to stop a glide. Through the dongle the scroll and zoom go
+as the trackpad's own, and Tabs and Volume as key codes the dongle presses
+(`src/dial.h`, bound by `tools/gen_deck_dtsi.py`). Angles are integer
+maths in `src/dial.h`, checked by the host test.
+
+### Game pad
+
+![The game pad: resting, holding Left, holding A](docs/screens/game_pad.png)
+
+The shortcut pad's last page: swipe left past the jog dial. Drawn the way
+Apple draws on-screen game controls: monochrome glass lit from above, a
+round D-pad whose held quarter lights up, A and B that flash white while
+held, and Games, Back and Start as small round icons. The line under the
+title says whether the NEXUS dongle is connected. A button is held as long
+as a finger is on it, two at once (D-pad and A), and a finger rolls from
+one D-pad direction to the next, as on a console. Swipe from anywhere else
+on the page to turn it or go back, as on the others.
+
+| Button | With the NEXUS dongle | On its own |
+|---|---|---|
+| D-pad | up, down, left, right | arrow keys |
+| A | rotate | X |
+| B | drop | Z |
+| Games | opens the Game Center | (dim) |
+| Back | back, leaves a game | Esc |
+| Start | select; pause, resume, restart in a game | Enter |
+
+Through the dongle they are NEXUS actions, the verbs the keyboard's game
+layer sends, so they play the dongle's games and never reach the computer.
+On its own the touchpad sends the keys instead, an emulator's usual
+defaults. The table is `PAD_BUTTONS` in `src/gamepad.h`; after changing it,
+re-run `tools/gen_deck_dtsi.py` for the dongle's side.
 
 ### Settings
 
@@ -304,6 +368,7 @@ survives restarts and deep sleep.
 | Natural scrolling | on / off |
 | Tap to click | on / off (the strip's middle click too) |
 | Left-handed | the scroll strip on the right edge |
+| Palm guard | ignore touches that land on the bottom edge (above) |
 | Dim screen after | 15 s, 30 s, 1 min, 5 min; off 30 s later, deep sleep at 10 min on battery |
 
 The Kconfig values are only the starting point now; acceleration, zoom and
@@ -455,6 +520,8 @@ src/prefs.h                          Settings page values the trackpad reads
 src/font_aa.h                        fonts, from tools/gen_font.py
 src/shortcuts.c, src/deck.h          the shortcut pad's keys: edit these
 src/keys.c                           sends them (keys, or Win+R and a name)
+src/gamepad.h                        the game pad's buttons, held (keys.c sends them)
+src/dial.h                           the jog dial's keys and angle maths
 src/icons.h, src/icons_aa.h          its icons, from tools/gen_icons.py
 config/.../nexus_touchpad_dongle     the NEXUS dongle peripheral build (optional)
 dts/nexus_touchpad/dongle.dtsi       the dongle's side, from tools/gen_deck_dtsi.py

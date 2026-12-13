@@ -10,9 +10,13 @@
  * Movement, scroll and buttons pass straight through the listener. Key codes
  * 0x2c0 and up are the shortcut pad's keys (page * 12 + key), bound
  * to the same keys as on the touchpad on its own; a key that opens an app is
- * a macro typing Win+R, its name and Enter (US layout). INPUT_BTN_5 is the
- * pinch, held as Ctrl so the wheel zooms.
+ * a macro typing Win+R, its name and Enter (US layout). Codes 0x2f0 and up are
+ * the game pad's buttons, held as NEXUS actions (the keyboard's game verbs):
+ * they play the dongle's games and never reach the computer. Codes 0x2a0 and
+ * up are the jog dial's keys. INPUT_BTN_5 is the pinch (and the dial's zoom),
+ * held as Ctrl so the wheel zooms.
  */
+#include <dt-bindings/nexus.h>
 #include <dt-bindings/zmk/keys.h>
 #include <zephyr/dt-bindings/input/input-event-codes.h>
 
@@ -298,6 +302,19 @@
             0x2ed  /* Developer: Commands */
             0x2ee  /* Developer: Go to file */
             0x2ef  /* Developer: Rename */
+            0x2f0  /* game pad: UP */
+            0x2f1  /* game pad: DOWN */
+            0x2f2  /* game pad: LEFT */
+            0x2f3  /* game pad: RIGHT */
+            0x2f4  /* game pad: A */
+            0x2f5  /* game pad: B */
+            0x2f6  /* game pad: GAMES */
+            0x2f7  /* game pad: BACK */
+            0x2f8  /* game pad: START */
+            0x2a0  /* jog dial: TAB_NEXT */
+            0x2a1  /* jog dial: TAB_PREV */
+            0x2a2  /* jog dial: VOL_UP */
+            0x2a3  /* jog dial: VOL_DOWN */
             >;
             bindings =
             <&kp LCTRL>,
@@ -348,7 +365,20 @@
             <&kp LC(LS(G))>,
             <&kp LC(LS(P))>,
             <&kp LC(P)>,
-            <&kp F2>;
+            <&kp F2>,
+            <&nexus_action NEXUS_ACT_UP>,
+            <&nexus_action NEXUS_ACT_DOWN>,
+            <&nexus_action NEXUS_ACT_LEFT>,
+            <&nexus_action NEXUS_ACT_RIGHT>,
+            <&nexus_action NEXUS_ACT_ROTATE>,
+            <&nexus_action NEXUS_ACT_DROP>,
+            <&nexus_action NEXUS_ACT_GAME_CENTER>,
+            <&nexus_action NEXUS_ACT_BACK>,
+            <&nexus_action NEXUS_ACT_SELECT>,
+            <&kp LC(TAB)>,
+            <&kp LC(LS(TAB))>,
+            <&kp C_VOL_UP>,
+            <&kp C_VOL_DN>;
         };
     };
 };

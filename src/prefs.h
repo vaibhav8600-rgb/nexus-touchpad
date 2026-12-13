@@ -25,3 +25,7 @@ extern struct nexus_prefs nexus_prefs;
 /* Left-handed: the scroll strip on the right edge. Kept apart from
  * nexus_prefs so the saved preferences keep their size and meaning. */
 extern bool nexus_left_handed;
+
+/* Palm guard (layout.h): ignore touches that land on the bottom edge. Saved
+ * on its own too. */
+extern bool nexus_palm_guard;

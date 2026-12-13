@@ -28,6 +28,7 @@
 #include <zephyr/input/input.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
+#include <zephyr/sys/atomic.h>
 
 #include "ui.h" /* first: NEXUS_HOST_BLE picks the headers below */
 
@@ -40,6 +41,7 @@
 #include <zmk/endpoints.h>
 #endif
 
+#include "dial.h"
 #include "ft6336_frame.h"
 #include "gestures.h"
 #include "layout.h"
@@ -53,7 +55,6 @@ LOG_MODULE_REGISTER(trackpad, CONFIG_NEXUS_TRACKPAD_LOG_LEVEL);
 #define REG_G_CTRL 0x86        /* 1: drop to the slow monitor scan when nothing touches */
 #define MAX_ID 16      /* touch ID is 4 bits */
 #define MAX_ERRORS 5   /* failed reads in a row before a down finger counts as lifted */
-#define NO_ID 0xFF
 
 struct nexus_prefs nexus_prefs = {
     .speed = CONFIG_NEXUS_TRACKPAD_SPEED,
@@ -63,6 +64,7 @@ struct nexus_prefs nexus_prefs = {
 };
 
 bool nexus_left_handed;
+bool nexus_palm_guard = IS_ENABLED(CONFIG_NEXUS_TRACKPAD_PALM_GUARD);
 
 static const char *const zone_name[] = {"area", "strip", "corner", "control center",
                                          "shortcut corner"};
@@ -90,7 +92,7 @@ struct tp_data {
     uint8_t zone[MAX_ID];  /* zone each finger landed in */
     int16_t last_y[MAX_ID]; /* each finger's y last frame, for strip scroll */
     int16_t start_y[MAX_ID]; /* where it landed, for the corner pulls */
-    uint8_t panel_id;      /* the finger working the control center, or NO_ID */
+    uint16_t palm;         /* touch IDs landed on the palm edge: ignored till they lift */
     /* This touch, for the strip rule and the log line when it ends. */
     uint8_t touch_max;     /* most fingers at once */
     uint8_t last_n;
@@ -106,10 +108,48 @@ struct tp_data {
     bool strip_tap;        /* a lone finger on the strip that hasn't moved: maybe a tap */
     uint32_t strip_t;      /* when it landed */
     int16_t rel[4];        /* x, y, wheel, pan not sent yet (Bluetooth busy) */
+    int16_t dial_rem;      /* the jog dial's scroll not yet a wheel unit, 1/16 */
+    bool dial_ctrl;        /* Ctrl (INPUT_BTN_5) held for the dial's zoom */
     uint32_t held_t;       /* since when */
     uint32_t sent_t;       /* when movement last went */
     struct k_work_delayable send_work;
 };
+
+/*
+ * Palm guard: a finger that lands on the bottom edge (layout.h) is a thumb
+ * resting by the keyboard. It is taken out of the frame here, for as long as
+ * it stays down, so it points, clicks and scrolls nothing, doesn't turn
+ * another finger's pointing into a two-finger gesture, and doesn't keep the
+ * screen awake. Not while the control center or the shortcut pad is up:
+ * their buttons reach the edge. The chip reports no contact size (weight and
+ * area always read 0), so where it lands is the tell.
+ */
+static uint8_t drop_palms(struct tp_data *data, uint8_t n, struct ft_point *raw) {
+    uint16_t ids = 0;
+    uint8_t live = 0;
+
+    for (int i = 0; i < n; i++) {
+        ids |= BIT(raw[i].id);
+    }
+    data->palm &= ids; /* lifted: forgotten */
+    for (int i = 0; i < n; i++) {
+        const struct ft_point *p = &raw[i];
+        bool landing = !(data->present & BIT(p->id)) && !(data->palm & BIT(p->id));
+
+        if (landing && nexus_palm_guard && !ui_panel_shown() &&
+            ui_palm_at(p->x, p->y, nexus_left_handed)) {
+            data->palm |= BIT(p->id);
+            LOG_INF("palm ignored: x=%d y=%d", p->x, p->y);
+        }
+        if (!(data->palm & BIT(p->id))) {
+            raw[live++] = *p;
+        }
+    }
+    for (int i = live; i < n; i++) {
+        raw[i] = (struct ft_point){0};
+    }
+    return live;
+}
 
 static enum ui_zone zone_at(int16_t x, int16_t y) {
 #ifdef CONFIG_NEXUS_TOUCHPAD_UI
@@ -269,10 +309,64 @@ static void send_rel(struct tp_data *data, bool now) {
     }
 }
 
+static void add_rel(struct tp_data *data, int16_t x, int16_t y, int16_t w, int16_t h);
+
+/*
+ * The jog dial (ui.c): its scroll, in 1/16 notch, and Ctrl held while it
+ * zooms. Asked for from the UI thread, sent from send_work, on the same queue
+ * as the finger's own movement, so the two never race. Ctrl goes down before
+ * the dial's wheel and up after it, as a pinch's does.
+ */
+static atomic_t dial_wheel16;
+static atomic_t dial_ctrl_want;
+static struct tp_data *dial_tp;
+
+void trackpad_dial_wheel(int16_t v) {
+    if (dial_tp) {
+        atomic_add(&dial_wheel16, v);
+        k_work_reschedule(&dial_tp->send_work, K_NO_WAIT);
+    }
+}
+
+void trackpad_dial_ctrl(bool held) {
+    if (dial_tp) {
+        atomic_set(&dial_ctrl_want, held);
+        k_work_reschedule(&dial_tp->send_work, K_NO_WAIT);
+    }
+}
+
+static void dial_flush(struct tp_data *data) {
+    bool ctrl = atomic_get(&dial_ctrl_want);
+    int v = atomic_clear(&dial_wheel16);
+
+    if (ctrl && !data->dial_ctrl) {
+        send_rel(data, true);
+        input_report_key(data->dev, INPUT_BTN_5, 1, true, K_FOREVER);
+        data->dial_ctrl = true;
+    }
+    if (v) {
+        int u;
+
+        data->dial_rem = CLAMP(data->dial_rem + v * units_per_notch(false), -32000, 32000);
+        u = data->dial_rem / 16;
+        data->dial_rem -= u * 16;
+        if (u) {
+            add_rel(data, 0, 0, CLAMP(u, INT16_MIN, INT16_MAX), 0);
+        }
+    }
+    if (!ctrl && data->dial_ctrl) {
+        send_rel(data, true); /* the last of the zoom first */
+        input_report_key(data->dev, INPUT_BTN_5, 0, true, K_FOREVER);
+        data->dial_ctrl = false;
+    }
+}
+
 static void send_work_fn(struct k_work *work) {
     struct k_work_delayable *dwork = k_work_delayable_from_work(work);
+    struct tp_data *data = CONTAINER_OF(dwork, struct tp_data, send_work);
 
-    send_rel(CONTAINER_OF(dwork, struct tp_data, send_work), false);
+    dial_flush(data);
+    send_rel(data, false);
 }
 
 static void add_rel(struct tp_data *data, int16_t x, int16_t y, int16_t w, int16_t h) {
@@ -400,6 +494,7 @@ static void tp_work(struct k_work *work) {
 
     /* The chip's own IDs can swap between two fingers side by side. */
     ft6336_track(&data->trk, n, raw);
+    n = drop_palms(data, n, raw);
 
     /* The poll and the interrupt can both read before the chip has a new
      * report. Feeding that repeat in would be a zero step followed by a
@@ -477,20 +572,18 @@ static void tp_work(struct k_work *work) {
                 data->strip_tap = true;
                 data->strip_t = now;
             }
-            if (data->zone[p->id] == ZONE_PANEL && data->panel_id == NO_ID) {
-                data->panel_id = p->id;
-                ui_panel_touch(UI_DOWN, p->x, p->y);
+            if (data->zone[p->id] == ZONE_PANEL) {
+                ui_panel_touch(p->id, UI_DOWN, p->x, p->y);
             }
         }
         z = data->zone[p->id];
         /* The strip and the corner take a finger only while it has been
          * alone all touch: once a second finger lands, it's a two-finger
          * gesture until every finger lifts, wherever they landed. A finger
-         * on the control center or the shortcut pad never points. */
+         * on the control center or the shortcut pad never points; each
+         * one goes there with its ID (the game pad takes two at once). */
         if (z == ZONE_PANEL) {
-            if (p->id == data->panel_id) {
-                ui_panel_touch(UI_MOVE, p->x, p->y);
-            }
+            ui_panel_touch(p->id, UI_MOVE, p->x, p->y);
         } else if (z == ZONE_PULL && data->touch_max == 1) {
             if (p->y - data->start_y[p->id] >= UI_PULL_OPEN) {
                 ui_panel_show();
@@ -511,6 +604,8 @@ static void tp_work(struct k_work *work) {
          * a jump. */
         data->last_y[p->id] = p->y;
     }
+    uint16_t lifted = data->present & ~present;
+
     data->present = present;
 
     /* A quick tap on the strip is a middle click (open a link in a new tab,
@@ -525,9 +620,10 @@ static void tp_work(struct k_work *work) {
             buttons(dev, GESTURE_BTN_MIDDLE, 0);
         }
     }
-    if (data->panel_id != NO_ID && !(present & BIT(data->panel_id))) {
-        ui_panel_touch(UI_UP, 0, 0);
-        data->panel_id = NO_ID;
+    for (int id = 0; id < MAX_ID; id++) {
+        if ((lifted & BIT(id)) && data->zone[id] == ZONE_PANEL) {
+            ui_panel_touch(id, UI_UP, 0, 0);
+        }
     }
 
     data->g.cfg.tap_to_click = nexus_prefs.tap_to_click; /* the Settings page can change it */
@@ -614,10 +710,10 @@ static int tp_init(const struct device *dev) {
 
     data->dev = dev;
     data->chip = -1;
-    data->panel_id = NO_ID;
     gestures_init(&data->g, &gcfg);
     k_work_init_delayable(&data->work, tp_work);
     k_work_init_delayable(&data->send_work, send_work_fn);
+    dial_tp = data;
 
     if (cfg->reset_gpio.port) {
         err = gpio_pin_configure_dt(&cfg->reset_gpio, GPIO_OUTPUT_ACTIVE);

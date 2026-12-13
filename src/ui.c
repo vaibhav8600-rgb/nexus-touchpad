@@ -79,6 +79,8 @@
 #endif
 
 #include "deck.h"
+#include "dial.h"
+#include "gamepad.h"
 #include "font_aa.h"
 #include "icons_aa.h"
 #include "layout.h"
@@ -1040,19 +1042,19 @@ static void draw_panel(void) {
 
 /* --- settings page --------------------------------------------------------- */
 
-/* Grouped rows, as in iOS Settings: two sliders, two switches, a choice. */
+/* Grouped rows, as in iOS Settings: two sliders, four switches, a choice. */
 #define SP_X 20
 #define SP_W (UI_W - 2 * SP_X)
 #define SP_IN 16
 #define SP_R16 (12 * 16)
-#define SROW_H 56                     /* a slider row */
-#define G1_Y 56
+#define SROW_H 52                     /* a slider row */
+#define G1_Y 52
 #define G1_H (2 * SROW_H)
-#define SWROW_H 48                    /* a switch row */
-#define G2_Y (G1_Y + G1_H + 14)
-#define G2_H (3 * SWROW_H)
-#define G3_Y (G2_Y + G2_H + 14)
-#define G3_H 80
+#define SWROW_H 44                    /* a switch row */
+#define G2_Y (G1_Y + G1_H + 12)
+#define G2_H (4 * SWROW_H)
+#define G3_Y (G2_Y + G2_H + 12)
+#define G3_H 76
 #define HS_W (SP_W - 2 * SP_IN)       /* slider track box */
 #define HS_H 26
 #define KNOB 11                       /* slider knob radius */
@@ -1094,7 +1096,7 @@ static uint16_t hslider_px(int px, int py, const void *p) {
 static void draw_hslider(int r) {
     int vx = KNOB + slider_value(r) * (HS_W - 2 * KNOB) / 1000;
 
-    paint(SP_X + SP_IN, G1_Y + r * SROW_H + 28, HS_W, HS_H, hslider_px, &vx);
+    paint(SP_X + SP_IN, G1_Y + r * SROW_H + SROW_H - HS_H, HS_W, HS_H, hslider_px, &vx);
 }
 
 /* An iOS switch: green with the knob right when on. */
@@ -1107,8 +1109,10 @@ static uint16_t switch_px(int px, int py, const void *p) {
 }
 
 static void draw_switch(int r) {
-    bool on = r == 0 ? nexus_prefs.natural : r == 1 ? nexus_prefs.tap_to_click
-                                                    : nexus_left_handed;
+    bool on = r == 0   ? nexus_prefs.natural
+              : r == 1 ? nexus_prefs.tap_to_click
+              : r == 2 ? nexus_left_handed
+                       : nexus_palm_guard;
 
     paint(SP_X + SP_W - SP_IN - SW_W, G2_Y + r * SWROW_H + (SWROW_H - SW_H) / 2, SW_W, SW_H,
           switch_px, &on);
@@ -1150,10 +1154,10 @@ static void draw_settings(void) {
          C_BLACK);
 
     rrect(SP_X, G1_Y, SP_W, G1_H, SP_R16, C_TILE, C_BLACK);
-    row_label(G1_Y, 18, "Pointer speed");
+    row_label(G1_Y, 16, "Pointer speed");
     draw_hslider(0);
     fill(SP_X + SP_IN, G1_Y + SROW_H, SP_W - SP_IN, 1, C_FILL);
-    row_label(G1_Y + SROW_H, 18, "Scroll speed");
+    row_label(G1_Y + SROW_H, 16, "Scroll speed");
     draw_hslider(1);
 
     rrect(SP_X, G2_Y, SP_W, G2_H, SP_R16, C_TILE, C_BLACK);
@@ -1165,16 +1169,19 @@ static void draw_settings(void) {
     fill(SP_X + SP_IN, G2_Y + 2 * SWROW_H, SP_W - SP_IN, 1, C_FILL);
     row_label(G2_Y + 2 * SWROW_H, SWROW_H / 2, "Left-handed");
     draw_switch(2);
+    fill(SP_X + SP_IN, G2_Y + 3 * SWROW_H, SP_W - SP_IN, 1, C_FILL);
+    row_label(G2_Y + 3 * SWROW_H, SWROW_H / 2, "Palm guard");
+    draw_switch(3);
 
     rrect(SP_X, G3_Y, SP_W, G3_H, SP_R16, C_TILE, C_BLACK);
     row_label(G3_Y, 20, "Dim screen after");
     draw_dim_choice();
 
-    text(0, text_y(&font_s, 438), UI_W, AL_CENTER, &font_s,
+    text(0, text_y(&font_s, 446), UI_W, AL_CENTER, &font_s,
          NEXUS_DONGLE ? "Hold the Dongle tile to pair again"
                       : "Hold the Bluetooth tile to forget its device",
          0, C_GRAY3, C_BLACK);
-    rrect(UI_W / 2 - 60, 458, 120, 5, 40, C_GRAY, C_BLACK); /* home indicator */
+    rrect(UI_W / 2 - 60, 466, 120, 5, 40, C_GRAY, C_BLACK); /* home indicator */
     page = PAGE_SETTINGS;
 }
 
@@ -1221,12 +1228,13 @@ static void key_at(int i, int *x, int *y) {
 }
 
 static void draw_key(int i, bool pressed) {
-    const struct deck_page *pg = &deck_pages[deck_page];
     int x, y;
 
-    if (i < 0 || i >= pg->n) {
-        return;
+    if (deck_page >= deck_page_count || i < 0 || i >= deck_pages[deck_page].n) {
+        return; /* the game pad's page has no keys */
     }
+    const struct deck_page *pg = &deck_pages[deck_page];
+
     uint16_t c = pg->keys[i].color;
     const struct key_look k = {
         &pg->keys[i], pressed ? mix(C_BLACK, c, 6) : c,
@@ -1238,6 +1246,9 @@ static void draw_key(int i, bool pressed) {
 
 /* The key under (x, y), or -1. */
 static int key_hit(int x, int y) {
+    if (deck_page >= deck_page_count) {
+        return -1;
+    }
     for (int i = 0; i < deck_pages[deck_page].n; i++) {
         int kx, ky;
 
@@ -1249,9 +1260,10 @@ static int key_hit(int x, int y) {
     return -1;
 }
 
-/* One dot per page, the trackpad first, the one showing white. */
+/* One dot per page: the trackpad, the shortcut pages, the dial and the game
+ * pad, the one showing white. */
 static void draw_dots(void) {
-    int n = deck_page_count + 1, x0 = UI_W / 2 - (n - 1) * 7 - 4;
+    int n = deck_page_count + 3, x0 = UI_W / 2 - (n - 1) * 7 - 4;
 
     for (int i = 0; i < n; i++) {
         rrect(x0 + i * 14, DOTS_Y - 4, 8, 8, 64, i == deck_page + 1 ? C_WHITE : C_GRAY3, C_BLACK);
@@ -1272,9 +1284,975 @@ static void deck_status(void) {
     }
 }
 
+/* --- game pad: the shortcut pad's last page ---------------------------------- */
+
+/*
+ * In Apple's style for on-screen controls (iOS's virtual game controller):
+ * monochrome glass lit from above, a round D-pad whose held quarter lights
+ * up, A and B that flash white while held, and Games / Back / Start as small
+ * round icons with captions. tools/render_screens.py draws the same, for the
+ * README; keep the two in step.
+ *
+ * Each button is held as long as a finger is on it, two fingers at once,
+ * and a finger can roll from one D-pad direction (or button) to the next.
+ * What they send is in gamepad.h: NEXUS actions through the dongle, keys on
+ * its own. A finger landing anywhere else turns the page or pulls the control
+ * center, as on the shortcut pages.
+ */
+#define PAD_PAGE (deck_page_count + 1) /* last: after the shortcut pages and the dial */
+#define GP_SYS_Y 112             /* Games, Back, Start */
+#define GP_SYS_R 22
+#define GP_SYS_X(i) (80 + (i) * 80)
+#define GP_CAP_CY 146
+#define GD_X 96 /* the D-pad */
+#define GD_Y 340
+#define GD_R 86
+#define GD_CORE 24
+#define GA_X 228
+#define GA_Y 386
+#define GA_R 42
+#define GB_X 278
+#define GB_Y 300
+#define GB_R 38
+#define GP_SLOP 10          /* px around a button that still hits it */
+#define GP_CENTRE PAD_COUNT /* on the D-pad's middle: no direction yet */
+#define GP_NONE (-1)
+#define GP_NO_ID 0xFF
+
+/* The glass, in 8-bit colour: shade() dithers it down to RGB565 as the
+ * wallpaper is (pack), so the few dark greys it has don't show as bands. */
+static const struct rgb M_TOP = {74, 74, 80}, M_BOT = {30, 30, 34};
+static const struct rgb M_RIM_TOP = {136, 136, 144}, M_RIM_BOT = {50, 50, 56};
+#define M_DOWN RGB(236, 236, 242) /* held: white, the glyph dark */
+#define M_INK RGB(18, 18, 20)
+#define M_ARROW RGB(168, 168, 176)
+#define M_DIV RGB(22, 22, 24)
+#define M_CORE RGB(26, 26, 28)
+
+#define PAD_LABEL(name, label, act, key) label,
+static const char *const pad_label[] = {PAD_BUTTONS(PAD_LABEL)};
+#undef PAD_LABEL
+
+static uint16_t pad_down; /* buttons held: drawn lit */
+
+/* Up to two fingers on the buttons, each on one (or GP_NONE). */
+static struct {
+    uint8_t id;
+    int8_t btn;
+} pad_f[2] = {{GP_NO_ID, GP_NONE}, {GP_NO_ID, GP_NONE}};
+
+/* On its own the touchpad has no Game Center to open: that button is empty. */
+static bool pad_off(int b) {
+    return !NEXUS_DONGLE && b == PAD_GAMES;
+}
+
+/* top at row 0 to bot at row h, ordered-dithered. */
+static uint16_t shade(struct rgb top, struct rgb bot, int px, int py, int h) {
+    int t = py * 256 / h;
+    const struct rgb c = {top.r + (bot.r - top.r) * t / 256, top.g + (bot.g - top.g) * t / 256,
+                          top.b + (bot.b - top.b) * t / 256};
+
+    return pack(&c, px, py);
+}
+
+/* A round-capped stroke w16 / 16 px wide from a to b (1/16 px): ink 0-16. */
+static int seg_ink(int px, int py, int ax, int ay, int bx, int by, int w16) {
+    int x = px * 16 + 8, y = py * 16 + 8, dx = bx - ax, dy = by - ay;
+    int t = CLAMP(((x - ax) * dx + (y - ay) * dy) * 256 / (dx * dx + dy * dy), 0, 256);
+    int qx = ax + dx * t / 256, qy = ay + dy * t / 256;
+
+    return CLAMP(w16 / 2 + 8 - (int)isqrt((x - qx) * (x - qx) + (y - qy) * (y - qy)), 0, 16);
+}
+
+/* A triangle pointing along u: its tip at tip16, its base len16 back and
+ * half16 wide each side there. */
+static int tri_ink(int u16, int v16, int tip16, int len16, int half16) {
+    if (u16 > tip16 + 8 || u16 < tip16 - len16) {
+        return 0;
+    }
+    return CLAMP((tip16 - u16) * half16 / len16 - v16 + 8, 0, 16);
+}
+
+enum gp_glyph { G_NONE, G_LETTER, G_GRID, G_CHEVRON, G_PLAY };
+
+struct gp_round {
+    int r;
+    bool down;
+    uint8_t glyph;
+    const char *s; /* G_LETTER */
+    int lx, ly;
+};
+
+static int glyph_ink(const struct gp_round *b, int px, int py) {
+    int c = b->r * 16;
+
+    switch (b->glyph) {
+    case G_LETTER: {
+        int a = text_ink(&font_l, b->s, 0, b->lx, b->ly, px, py);
+
+        return a + (a >> 3);
+    }
+    case G_GRID: { /* Games: four rounded squares, 8 px, a 4 px gap */
+        int x = px - (b->r - 10), y = py - (b->r - 10);
+
+        if (x < 0 || x >= 20 || y < 0 || y >= 20 || (x >= 8 && x < 12) || (y >= 8 && y < 12)) {
+            return 0;
+        }
+        return rr_cover(x % 12, y % 12, 8, 8, 40);
+    }
+    case G_CHEVRON: /* Back */
+        return MAX(seg_ink(px, py, c + 48, c - 136, c - 72, c, 56),
+                   seg_ink(px, py, c - 72, c, c + 48, c + 136, 56));
+    case G_PLAY: /* Start */
+        return tri_ink(px * 16 + 8 - c + 40, abs(py * 16 + 8 - c), 168, 240, 144);
+    default:
+        return 0;
+    }
+}
+
+/* A round glass button, or white while held; its glyph white, or dark. */
+static uint16_t round_px(int px, int py, const void *p) {
+    const struct gp_round *b = p;
+    int dx = px * 16 + 8 - b->r * 16, dy = py * 16 + 8 - b->r * 16;
+    int d = isqrt(dx * dx + dy * dy), cov = CLAMP(b->r * 16 + 8 - d, 0, 16);
+    uint16_t c, ink = C_WHITE;
+
+    if (!cov) {
+        return C_BLACK;
+    }
+    if (b->down) {
+        c = M_DOWN;
+        ink = M_INK;
+    } else {
+        c = shade(M_TOP, M_BOT, px, py, 2 * b->r);
+        c = mix(shade(M_RIM_TOP, M_RIM_BOT, px, py, 2 * b->r), c,
+                CLAMP(d - (b->r * 16 - 24), 0, 16));
+    }
+    return mix(mix(ink, c, glyph_ink(b, px, py)), C_BLACK, cov);
+}
+
+/* The D-pad: a glass disc in four quarters, the held one lit, an arrow in
+ * each, a sunk core. */
+static uint16_t dpad_px(int px, int py, const void *p) {
+    uint16_t down = *(const uint16_t *)p;
+    int dx = px * 16 + 8 - GD_R * 16, dy = py * 16 + 8 - GD_R * 16;
+    int d = isqrt(dx * dx + dy * dy), cov = CLAMP(GD_R * 16 + 8 - d, 0, 16);
+
+    if (!cov) {
+        return C_BLACK;
+    }
+    bool vert = abs(dy) >= abs(dx);
+    int way = vert ? (dy < 0 ? PAD_UP : PAD_DOWN) : (dx < 0 ? PAD_LEFT : PAD_RIGHT);
+    bool held = down & BIT(way);
+    uint16_t c = shade(M_TOP, M_BOT, px, py, 2 * GD_R);
+
+    if (held && d > GD_CORE * 16) {
+        c = mix(C_WHITE, c, 5);
+    }
+    if (d > GD_CORE * 16) { /* dividers along the diagonals */
+        int line = abs(abs(dx) - abs(dy)) * 181 / 256;
+
+        c = mix(M_DIV, c, CLAMP(20 - line, 0, 12));
+    }
+    c = mix(M_CORE, c, CLAMP(GD_CORE * 16 + 8 - d, 0, 16));
+    c = mix(shade(M_RIM_TOP, M_RIM_BOT, px, py, 2 * GD_R), c, CLAMP(d - (GD_R * 16 - 24), 0, 16));
+    c = mix(held ? C_WHITE : M_ARROW, c,
+            tri_ink(vert ? abs(dy) : abs(dx), vert ? abs(dx) : abs(dy), (GD_R - 17) * 16, 14 * 16,
+                    11 * 16));
+    return mix(c, C_BLACK, cov);
+}
+
+static bool pad_shown(void) {
+    return panel && page == PAGE_DECK && deck_page == PAD_PAGE;
+}
+
+static void draw_round(int cx, int cy, int r, uint8_t glyph, const char *s, bool down) {
+    const struct gp_round b = {r, down, glyph, s,
+                               s ? r - text_w(&font_l, s, 0) / 2 : 0,
+                               s ? text_y(&font_l, r) : 0};
+
+    paint(cx - r, cy - r, 2 * r, 2 * r, round_px, &b);
+}
+
+static void draw_pad_btn(int b) {
+    if (!pad_shown() || b < 0 || b >= PAD_COUNT) {
+        return;
+    }
+    bool on = pad_down & BIT(b);
+
+    if (b <= PAD_RIGHT) {
+        uint16_t d = pad_down;
+
+        paint(GD_X - GD_R, GD_Y - GD_R, 2 * GD_R, 2 * GD_R, dpad_px, &d);
+    } else if (b == PAD_A) {
+        draw_round(GA_X, GA_Y, GA_R, G_LETTER, pad_label[b], on);
+    } else if (b == PAD_B) {
+        draw_round(GB_X, GB_Y, GB_R, G_LETTER, pad_label[b], on);
+    } else {
+        static const uint8_t glyphs[] = {G_GRID, G_CHEVRON, G_PLAY};
+        int i = b - PAD_GAMES;
+
+        draw_round(GP_SYS_X(i), GP_SYS_Y, GP_SYS_R, pad_off(b) ? G_NONE : glyphs[i], NULL,
+                   on && !pad_off(b));
+    }
+}
+
+/* Under the title: whether the dongle is there, or what the keys are. */
+static void draw_pad_status(void) {
+    bool up = true;
+    const char *s = "Arrows, X, Z, Enter, Esc";
+
+#if NEXUS_DONGLE
+    up = zmk_split_bt_peripheral_is_connected();
+    s = up ? "NEXUS connected" : "NEXUS not connected";
+#endif
+    rrect(20, 42, 8, 8, 64, up ? C_GREEN : C_GRAY3, C_BLACK);
+    text(34, text_y(&font_s, 46), 220, AL_LEFT, &font_s, s, 0, C_GRAY, C_BLACK);
+}
+
+static void draw_pad(void) {
+    page = PAGE_DECK; /* first: draw_pad_btn draws only on this page */
+    fill(0, 0, UI_W, UI_H, C_BLACK);
+    text(20, text_y(&font_m, 22), 92, AL_LEFT, &font_m, "Game Pad", 0, C_WHITE, C_BLACK);
+    rrect(UI_W - 16 - 36, 8, 36, 4, 32, C_GRAY, C_BLACK); /* pull the control center from here */
+    draw_pad_status();
+    for (int b = PAD_RIGHT; b < PAD_COUNT; b++) {
+        draw_pad_btn(b);
+    }
+    for (int i = 0; i < 3; i++) {
+        text(GP_SYS_X(i) - 40, text_y(&font_s, GP_CAP_CY), 80, AL_CENTER, &font_s,
+             pad_label[PAD_GAMES + i], 0, pad_off(PAD_GAMES + i) ? C_GRAY3 : C_GRAY, C_BLACK);
+    }
+    draw_dots();
+    deck_status();
+}
+
+static bool in_circle(int x, int y, int cx, int cy, int r) {
+    return (x - cx) * (x - cx) + (y - cy) * (y - cy) <= r * r;
+}
+
+/* The button under (x, y): a D-pad direction (GP_CENTRE on its core), A, B,
+ * Games / Back / Start, or GP_NONE. A and B win where their edges meet the
+ * D-pad's slop. */
+static int pad_hit(int x, int y) {
+    int dx = x - GD_X, dy = y - GD_Y;
+
+    if (in_circle(x, y, GA_X, GA_Y, GA_R)) {
+        return PAD_A;
+    }
+    if (in_circle(x, y, GB_X, GB_Y, GB_R)) {
+        return PAD_B;
+    }
+    if (in_circle(x, y, GD_X, GD_Y, GD_R + GP_SLOP)) {
+        if (in_circle(x, y, GD_X, GD_Y, GD_CORE / 2)) {
+            return GP_CENTRE;
+        }
+        return abs(dy) >= abs(dx) ? (dy < 0 ? PAD_UP : PAD_DOWN) : (dx < 0 ? PAD_LEFT : PAD_RIGHT);
+    }
+    if (in_circle(x, y, GA_X, GA_Y, GA_R + GP_SLOP)) {
+        return PAD_A;
+    }
+    if (in_circle(x, y, GB_X, GB_Y, GB_R + GP_SLOP)) {
+        return PAD_B;
+    }
+    for (int i = 0; i < 3; i++) {
+        /* The icon and its caption, and a little round them. */
+        if (abs(x - GP_SYS_X(i)) <= 36 && y >= GP_SYS_Y - GP_SYS_R - 10 && y <= GP_CAP_CY + 12) {
+            return PAD_GAMES + i;
+        }
+    }
+    return GP_NONE;
+}
+
+static bool real_btn(int b) {
+    return b >= 0 && b < PAD_COUNT;
+}
+
+/* The finger in slot is now on b: release what it left and press what it
+ * reached, unless the other finger holds that too. */
+static void pad_set(int slot, int b) {
+    int old = pad_f[slot].btn, other = pad_f[!slot].btn;
+
+    if (old == b) {
+        return;
+    }
+    pad_f[slot].btn = b;
+    if (real_btn(old) && other != old) {
+        pad_down &= ~BIT(old);
+        pad_key(old, false);
+        draw_pad_btn(old);
+    }
+    if (real_btn(b) && other != b) {
+        pad_down |= BIT(b);
+        pad_key(b, true);
+        draw_pad_btn(b);
+    }
+}
+
+/* Let go of everything: leaving the page, the panel closing. */
+static void pad_release_all(void) {
+    for (int i = 0; i < 2; i++) {
+        pad_set(i, GP_NONE);
+        pad_f[i].id = GP_NO_ID;
+    }
+}
+
+/* A finger on the game pad's page. True if it is a button's; false leaves it
+ * to the page (turning, the pull). */
+static bool pad_touch(uint8_t id, enum ui_touch phase, int16_t x, int16_t y) {
+    int slot = pad_f[0].id == id ? 0 : pad_f[1].id == id ? 1 : -1;
+
+    if (phase == UI_DOWN) {
+        int b = pad_hit(x, y);
+
+        if (b == GP_NONE) {
+            return false;
+        }
+        slot = pad_f[0].id == GP_NO_ID ? 0 : pad_f[1].id == GP_NO_ID ? 1 : -1;
+        if (slot >= 0) {
+            pad_f[slot].id = id;
+            pad_set(slot, b);
+        }
+        return true; /* a third finger on a button: nothing */
+    }
+    if (slot < 0) {
+        return false;
+    }
+    if (phase == UI_MOVE) {
+        pad_set(slot, pad_hit(x, y)); /* rolls to the next, or lets go off the buttons */
+    } else {
+        pad_set(slot, GP_NONE);
+        pad_f[slot].id = GP_NO_ID;
+    }
+    return true;
+}
+
+/* --- jog dial: the page before the game pad ------------------------------------ */
+
+/*
+ * A holographic HUD on a blueprint grid, in each mode's own colours: an
+ * outer band of 72 ticks (amber, or the mode's accent, at the quarters), a
+ * ring of 24 segments that light up under the finger and trail behind it,
+ * accent arcs, three spokes with arrowheads, an inner tick band and a hot
+ * core. One finger turns it. Scroll (a flick keeps it gliding), Tabs and
+ * Volume (one click per detent), Zoom (Ctrl + wheel, as a pinch). Tap the
+ * core, or a mode's name, to change. Clockwise is down, next, louder and in.
+ *
+ * Light is added, not painted, in 8-bit colour, then dithered (pack), so the
+ * glows are smooth. Turning redraws only the segments whose light changed
+ * and the angle readout. Angles: dial.h. tools/render_screens.py draws the
+ * same, with the same integer maths.
+ */
+#define DIAL_PAGE deck_page_count
+#define DL_X 160
+#define DL_Y 252
+#define HB 150     /* half the HUD's painted square */
+#define DL_R 145   /* the outer ticks: a finger inside turns it */
+#define DL_IN 44   /* the core: a tap there changes mode */
+#define DL_SEG_Y 404
+#define DL_SEG_H 32
+#define DL_SLOP 10
+#define DL_GLIDE_MIN 400 /* 1024ths of a turn a second: slower lifts don't glide */
+#define DL_GLIDE_MS 10
+#define NSEG 24
+
+enum { DM_SCROLL, DM_TABS, DM_VOLUME, DM_ZOOM, DM_COUNT };
+
+static const struct {
+    const char *name;
+    uint8_t step; /* 1024ths of a turn per click (per notch when scrolling) */
+    /* the mode's colour, its light tone, the accent, the background's top */
+    struct rgb main, ice, accent, bg;
+} dial_modes[DM_COUNT] = {
+    {"SCROLL", 43, {40, 200, 255}, {190, 245, 255}, {255, 170, 40}, {8, 20, 34}},
+    {"TABS", 85, {150, 120, 255}, {225, 215, 255}, {60, 215, 255}, {16, 12, 34}},
+    {"VOL", 43, {60, 240, 160}, {200, 255, 225}, {255, 205, 70}, {6, 24, 22}},
+    {"ZOOM", 57, {255, 170, 40}, {255, 235, 190}, {40, 200, 255}, {26, 16, 6}},
+};
+
+static const struct rgb HUD_BG_BOT = {2, 6, 12}, HUD_WHITE = {255, 255, 255};
+
+static uint8_t dial_mode;
+static int dial_knob16;    /* the knob's angle, 1/16 of a 1024th */
+static int8_t dial_dir = 1; /* the last turn: 1 clockwise, -1 back */
+static int8_t lit_drawn;   /* the lit segment as drawn */
+static int8_t dir_drawn;
+static int deg_drawn = -1; /* the readout as drawn */
+
+/* The finger turning the dial, or tapping its core. */
+static struct {
+    uint8_t id;
+    bool ring, core;
+    int prev;        /* its last angle */
+    int acc;         /* turn not yet a click: 1/16 for Scroll, else 1024ths */
+    int16_t x0, y0, x, y;
+    uint32_t t;      /* its last move */
+    int vel;         /* 1024ths of a turn a second, smoothed */
+} df = {GP_NO_ID};
+
+static int glide_vel;
+
+static struct k_work_q ui_q; /* defined with the status events below */
+
+/* c with col added at a / 256: light, not paint. */
+static struct rgb lite(struct rgb c, struct rgb col, int a) {
+    c.r = MIN(255, c.r + col.r * a / 256);
+    c.g = MIN(255, c.g + col.g * a / 256);
+    c.b = MIN(255, c.b + col.b * a / 256);
+    return c;
+}
+
+static int ramp(int v) {
+    return CLAMP(v, 0, 256);
+}
+
+/* Coverage 0-256 of the ring lo..hi px, at d16 / 16 px, anti-aliased. */
+static int ring_band(int d16, int lo, int hi) {
+    return ramp((d16 - lo * 16 + 8) * 16) * ramp((hi * 16 + 8 - d16) * 16) / 256;
+}
+
+static int ring_line(int d16, int rad, int w16) {
+    return ramp((w16 + 8 - abs(d16 - rad * 16)) * 16);
+}
+
+/* 1/16 px along the arc at d16 for u 1024ths of a turn, over n (2 pi / 1024). */
+static int arc16(int u, int d16, int n) {
+    return u * d16 / 64 * 6283 / (16000 * n);
+}
+
+/* The background at (x, y): navy-ish, darker below, a faint 20 px grid. */
+static struct rgb hud_bg(int x, int y) {
+    static int row_y = -1, row_mode = -1;
+    static struct rgb row;
+    const struct rgb top = dial_modes[dial_mode].bg;
+
+    if (y != row_y || dial_mode != row_mode) { /* the gradient: once a row */
+        int t = y * 256 / UI_H;
+
+        row = (struct rgb){top.r + (HUD_BG_BOT.r - top.r) * t / 256,
+                           top.g + (HUD_BG_BOT.g - top.g) * t / 256,
+                           top.b + (HUD_BG_BOT.b - top.b) * t / 256};
+        row_y = y;
+        row_mode = dial_mode;
+    }
+    struct rgb c = row;
+
+    if (x % 20 == 0 || y % 20 == 0) {
+        const struct rgb grid = {top.r * 2, top.g * 2, top.b * 2};
+
+        c = lite(c, grid, 70);
+    }
+    return c;
+}
+
+/* The light of segment s, 0-256: the lit one, three fading behind it. */
+static int seg_level(int s, int lit, int dir) {
+    static const uint16_t trail[] = {256, 170, 105, 60};
+    int behind = ((lit - s) * dir % NSEG + NSEG) % NSEG;
+
+    return behind < 4 ? trail[behind] : 34;
+}
+
+struct hud_look {
+    int ox, oy; /* this box within the HUD's square */
+    int lit, dir;
+    bool mirror; /* the whole square: the right half reuses the left's light */
+};
+
+/*
+ * Everything but the segments is mirror-symmetric (left to right), so a
+ * whole-square paint works the light out for the left half only and reuses it
+ * for the right: paint() goes row by row, left to right, so each row's left
+ * half is ready before its right. ~40% less work for the page.
+ */
+static struct {
+    uint8_t r, g, b;
+} hud_row[HB];
+
+/* The spokes at 60, 180 and 300 degrees: their (sin, -cos), times 4096. */
+static const int16_t spoke[3][2] = {{3547, -2048}, {0, 4096}, {-3547, -2048}};
+
+/*
+ * The light that depends only on the distance from the centre (the thin
+ * rings, the segments' glow, the core), by 1/8 px: worked out once per mode
+ * and looked up per pixel, instead of nine sums a pixel.
+ */
+static struct {
+    uint8_t r, g, b;
+} hud_rad[150 * 8 + 1];
+static int8_t hud_rad_mode = -1;
+
+static void hud_rad_build(void) {
+    const struct rgb tint = dial_modes[dial_mode].main, ice = dial_modes[dial_mode].ice;
+
+    for (int i = 0; i < (int)ARRAY_SIZE(hud_rad); i++) {
+        int d = i * 2 + 1; /* the middle of its 1/8 px, in 1/16 */
+        struct rgb c = {0, 0, 0};
+
+        c = lite(c, tint, ring_line(d, 126, 8) * 120 / 256);
+        c = lite(c, tint, ramp(256 - abs(d - 112 * 16) * 256 / (14 * 16)) * 18 / 256);
+        c = lite(c, tint, ring_line(d, 90, 8) * 150 / 256);
+        c = lite(c, tint, ring_line(d, 58, 8) * 160 / 256);
+        c = lite(c, tint, ring_line(d, 46, 6) * 110 / 256);
+        if (d < 44 * 16) { /* the core */
+            c = lite(c, tint, ramp(256 - d * 256 / (44 * 16)) * 200 / 256);
+            c = lite(c, ice, ramp(256 - d * 256 / (24 * 16)));
+            c = lite(c, HUD_WHITE, ramp(256 - d * 256 / (12 * 16)));
+        }
+        hud_rad[i].r = c.r;
+        hud_rad[i].g = c.g;
+        hud_rad[i].b = c.b;
+    }
+    hud_rad_mode = dial_mode;
+}
+
+/* The light of everything but the segments at (dx, dy) (1/16 px from the
+ * centre), d16 out: the radial part looked up, the ticks, arcs and spokes
+ * added. */
+static struct rgb hud_light(int dx, int dy, int d) {
+    const struct rgb tint = dial_modes[dial_mode].main, ice = dial_modes[dial_mode].ice;
+    const struct rgb accent = dial_modes[dial_mode].accent;
+    struct rgb c = {hud_rad[d >> 1].r, hud_rad[d >> 1].g, hud_rad[d >> 1].b};
+    bool outer = d >= 127 * 16 && d <= 146 * 16, arcs = d >= 95 * 16 && d <= 100 * 16;
+    bool inner = d >= 63 * 16 && d <= 71 * 16;
+    int a = outer || arcs || inner ? dial_angle(dx, dy) : 0;
+
+    /* the outer ticks, on the 72 marks, every sixth long, the accent at the
+     * quarters */
+    if (outer) {
+        int t = (a * 72 + 512) / 1024, b = ring_band(d, t % 6 ? 136 : 129, 144);
+
+        if (b) {
+            int e = arc16(abs(a * 72 - t * 1024), d, 72); /* to the tick's line */
+            int ink = CLAMP(20 - e + 8, 0, 16) * 16;
+            bool quarter = t % 18 == 0;
+
+            c = lite(c, quarter ? accent : tint, ink * (quarter ? 230 : 150) / 256 * b / 256);
+        }
+    }
+    /* accent arcs, 80 degrees, centred on the diagonals */
+    if (arcs) {
+        int b = ring_band(d, 96, 99), off = 456 - abs(a * 4 % 1024 - 512);
+
+        if (b && off > 0) {
+            c = lite(c, accent, b * 210 / 256 * CLAMP(arc16(off / 4, d, 1) + 8, 0, 16) / 16);
+        }
+    }
+    /* three spokes and their arrowheads */
+    if (d >= 40 * 16 && d <= 90 * 16) {
+        for (int k = 0; k < 3; k++) {
+            int along = dx * spoke[k][0] + dy * spoke[k][1];
+            int off = abs(dx * spoke[k][1] - dy * spoke[k][0]) / 4096; /* 1/16 px */
+            int u = 86 * 16 - d;
+
+            if (along <= 0) {
+                continue;
+            }
+            c = lite(c, tint, CLAMP(10 - off + 8, 0, 16) * 9);
+            if (u >= 0 && u <= 12 * 16) {
+                c = lite(c, ice, CLAMP(u * 8 / 12 - off + 8, 0, 16) * 12);
+            }
+        }
+    }
+    /* the inner ticks */
+    if (inner) {
+        int b = ring_band(d, 64, 70), t = (a * 48 + 512) / 1024;
+
+        if (b) {
+            int e = arc16(abs(a * 48 - t * 1024), d, 48);
+
+            c = lite(c, tint, CLAMP(14 - e + 8, 0, 16) * 16 * b / 256 * 140 / 256);
+        }
+    }
+    return c;
+}
+
+/* floor(sqrt(dx^2 + dy^2)) at HUD pixel (px, py). paint() goes left to right,
+ * so the last pixel's distance is a close guess: one Newton step and a
+ * correction instead of a whole square root. */
+static int hud_dist(int px, int py, int dx, int dy) {
+    static int lx = -2, ly = -1, ld;
+    int d2 = dx * dx + dy * dy, d;
+
+    if (py == ly && px == lx + 1 && ld > 0) {
+        d = ld + (d2 - ld * ld) / (2 * ld + 1);
+        while (d > 0 && d * d > d2) {
+            d--;
+        }
+        while ((d + 1) * (d + 1) <= d2) {
+            d++;
+        }
+    } else {
+        d = isqrt(d2);
+    }
+    lx = px;
+    ly = py;
+    ld = d;
+    return d;
+}
+
+static uint16_t hud_px(int px, int py, const void *p) {
+    const struct hud_look *l = p;
+    const struct rgb tint = dial_modes[dial_mode].main, ice = dial_modes[dial_mode].ice;
+
+    px += l->ox;
+    py += l->oy;
+    int x = DL_X - HB + px, y = DL_Y - HB + py;
+    struct rgb c = hud_bg(x, y), lt;
+    int dx = px * 16 + 8 - HB * 16, dy = py * 16 + 8 - HB * 16;
+    int d = hud_dist(px, py, dx, dy);
+
+    if (d > 150 * 16) {
+        return pack(&c, x, y);
+    }
+    if (l->mirror && px >= HB) {
+        lt = (struct rgb){hud_row[2 * HB - 1 - px].r, hud_row[2 * HB - 1 - px].g,
+                          hud_row[2 * HB - 1 - px].b};
+    } else {
+        lt = hud_light(dx, dy, d);
+        if (l->mirror) {
+            hud_row[px].r = lt.r;
+            hud_row[px].g = lt.g;
+            hud_row[px].b = lt.b;
+        }
+    }
+    /* the 24 segments: the knob's lit, with its trail */
+    int b = ring_band(d, 104, 120);
+
+    if (b) {
+        int a = dial_angle(dx, dy), s = a * NSEG / 1024, f = a * NSEG % 1024;
+        int gap = CLAMP(arc16(MIN(f, 1024 - f), d, NSEG) - 32 + 8, 0, 16) * 16;
+        int lv = seg_level(s, l->lit, l->dir), k = b * gap / 256 * lv / 256;
+
+        lt = lite(lt, tint, k);
+        if (lv == 256) {
+            lt = lite(lt, ice, k * 2 / 3);
+        }
+    }
+    c.r = MIN(255, c.r + lt.r);
+    c.g = MIN(255, c.g + lt.g);
+    c.b = MIN(255, c.b + lt.b);
+    return pack(&c, x, y);
+}
+
+static bool dial_shown(void) {
+    return panel && page == PAGE_DECK && deck_page == DIAL_PAGE;
+}
+
+/* A box of the HUD's square: x, y, w, h within it. */
+static void hud_box(int x, int y, int w, int h) {
+    if (x < 0) {
+        w += x;
+        x = 0;
+    }
+    if (y < 0) {
+        h += y;
+        y = 0;
+    }
+    w = MIN(w, 2 * HB - x);
+    h = MIN(h, 2 * HB - y);
+
+    const struct hud_look l = {x, y, lit_drawn, dir_drawn, x == 0 && w == 2 * HB};
+
+    if (hud_rad_mode != dial_mode) {
+        hud_rad_build();
+    }
+    if (w > 0 && h > 0) {
+        paint(DL_X - HB + x, DL_Y - HB + y, w, h, hud_px, &l);
+    }
+}
+
+/* Text, a bar or a dot straight over the grid. */
+struct hud_ink {
+    const struct aa_font *f;
+    const char *s;
+    int track, x0, x, y, w, h, r16;
+    struct rgb col;
+};
+
+static uint16_t hud_ink_px(int px, int py, const void *p) {
+    const struct hud_ink *t = p;
+    struct rgb c = hud_bg(t->x + px, t->y + py);
+    int k = t->s ? text_ink(t->f, t->s, t->track, t->x0, 0, px, py) : 15;
+
+    if (!t->s && t->r16) {
+        k = rr_cover(px, py, t->w, t->h, t->r16) * 15 / 16;
+    }
+    k += k >> 3;
+    c.r += (t->col.r - c.r) * k / 16;
+    c.g += (t->col.g - c.g) * k / 16;
+    c.b += (t->col.b - c.b) * k / 16;
+    return pack(&c, t->x + px, t->y + py);
+}
+
+static void hud_text(int x, int cy, int w, enum align al, const struct aa_font *f, const char *s,
+                     int track, struct rgb col) {
+    int tw = text_w(f, s, track), y = text_y(f, cy);
+    const struct hud_ink t = {f, s, track, al == AL_LEFT ? 0 : al == AL_CENTER ? (w - tw) / 2
+                                                                                : w - tw,
+                              x, y, w, f->height, 0, col};
+
+    paint(x, y, w, f->height, hud_ink_px, &t);
+}
+
+static void hud_rect(int x, int y, int w, int h, int r16, struct rgb col) {
+    const struct hud_ink t = {NULL, NULL, 0, 0, x, y, w, h, r16, col};
+
+    paint(x, y, w, h, hud_ink_px, &t);
+}
+
+/* The grid alone, over a box of the screen. */
+static void hud_fill(int x, int y, int w, int h) {
+    const struct hud_ink t = {NULL, "", 0, 0, x, y, w, h, 0, {0, 0, 0}};
+
+    paint(x, y, w, h, hud_ink_px, &t);
+}
+
+/* The low-battery warning, where the other pages show it, over the grid. */
+static void dial_status(void) {
+    char s[sizeof(home.pill_buf)];
+
+    if (pill_now(MODE_IDLE, s, sizeof(s))) {
+        deck_status();
+    } else {
+        hud_fill(PILL_X, PILL_Y, PILL_W, PILL_H);
+    }
+}
+
+static struct rgb dim(struct rgb c, int num, int den) {
+    return (struct rgb){c.r * num / den, c.g * num / den, c.b * num / den};
+}
+
+/* The amber (accent) angle readout, top right. */
+static void draw_dial_deg(void) {
+    char s[12];
+
+    deg_drawn = ((dial_knob16 >> 4) & (DIAL_TURN - 1)) * 360 / DIAL_TURN;
+    snprintf(s, sizeof(s), "%03d DEG", deg_drawn);
+    hud_text(222, 44, 82, AL_RIGHT, &font_s, s, 2, dial_modes[dial_mode].accent);
+}
+
+/* The segments whose light changed since they were drawn, and the readout. */
+static void dial_knob_update(void) {
+    int lit = ((dial_knob16 >> 4) & (DIAL_TURN - 1)) * NSEG / DIAL_TURN;
+    int deg = ((dial_knob16 >> 4) & (DIAL_TURN - 1)) * 360 / DIAL_TURN;
+
+    if (!dial_shown()) {
+        return;
+    }
+    if (lit != lit_drawn || dial_dir != dir_drawn) {
+        int old_lit = lit_drawn, old_dir = dir_drawn;
+
+        lit_drawn = lit;
+        dir_drawn = dial_dir;
+        for (int s = 0; s < NSEG; s++) {
+            if (seg_level(s, old_lit, old_dir) != seg_level(s, lit, dial_dir)) {
+                int x16, y16;
+
+                /* its middle, then the 40 px box round it */
+                dial_point(s * DIAL_TURN / NSEG + DIAL_TURN / NSEG / 2, 112 * 16, HB * 16,
+                           HB * 16, &x16, &y16);
+                hud_box(x16 / 16 - 20, y16 / 16 - 20, 40, 40);
+            }
+        }
+    }
+    if (abs(deg - deg_drawn) >= 2) {
+        draw_dial_deg();
+    }
+}
+
+static void draw_dial(void) {
+    const struct rgb tint = dial_modes[dial_mode].main, accent = dial_modes[dial_mode].accent;
+    const struct rgb ice = dial_modes[dial_mode].ice;
+    char mode[16];
+    int sw = (UI_W - 32) / DM_COUNT;
+    int n = deck_page_count + 3, x0 = UI_W / 2 - (n - 1) * 7 - 4;
+
+    page = PAGE_DECK;
+    lit_drawn = ((dial_knob16 >> 4) & (DIAL_TURN - 1)) * NSEG / DIAL_TURN;
+    dir_drawn = dial_dir;
+    /* the grid round the HUD's square and the words first, so the page
+     * answers at once; the HUD, the slow part, last */
+    hud_fill(0, 0, UI_W, DL_Y - HB);
+    hud_fill(0, DL_Y - HB, DL_X - HB, 2 * HB);
+    hud_fill(DL_X + HB, DL_Y - HB, UI_W - DL_X - HB, 2 * HB);
+    hud_fill(0, DL_Y + HB, UI_W, UI_H - DL_Y - HB);
+
+    hud_text(16, 22, 150, AL_LEFT, &font_m, "JOG DIAL", 3, ice);
+    snprintf(mode, sizeof(mode), "MODE: %s", dial_modes[dial_mode].name);
+    hud_text(16, 44, 200, AL_LEFT, &font_s, mode, 2, tint);
+    hud_text(16, 62, 220, AL_LEFT, &font_s, "TAP CORE TO SWITCH", 1, dim(tint, 1, 2));
+    hud_rect(UI_W - 16 - 36, 8, 36, 4, 32, (struct rgb){136, 136, 142});
+    draw_dial_deg();
+    for (int i = 0; i < DM_COUNT; i++) {
+        bool on = i == dial_mode;
+
+        hud_text(16 + i * sw, 418, sw, AL_CENTER, &font_s, dial_modes[i].name, 2,
+                 on ? ice : dim(tint, 2, 5));
+        hud_rect(16 + i * sw + 16, 432, sw - 32, 2, 0, on ? accent : dim(tint, 1, 5));
+    }
+    for (int i = 0; i < n; i++) {
+        hud_rect(x0 + i * 14, DOTS_Y - 4, 8, 8, 64,
+                 i == DIAL_PAGE + 1 ? HUD_WHITE : (struct rgb){50, 80, 100});
+    }
+    dial_status();
+    hud_box(0, 0, 2 * HB, 2 * HB);
+}
+
+static void dial_set_mode(int m) {
+    if (m == dial_mode) {
+        return;
+    }
+    dial_mode = m;
+    df.acc = 0;
+    if (df.ring) {
+        trackpad_dial_ctrl(m == DM_ZOOM); /* a finger still on the ring */
+    }
+    if (dial_shown()) {
+        draw_dial(); /* every colour changes */
+    }
+}
+
+/* d 1024ths of a turn (d16: in 1/16 of those), clockwise positive. */
+static void dial_turn16(int d16) {
+    const int step = dial_modes[dial_mode].step;
+
+    dial_knob16 += d16;
+    if (d16) {
+        dial_dir = d16 > 0 ? 1 : -1; /* the trail follows the turn */
+    }
+    if (dial_mode == DM_SCROLL) {
+        /* 1/16 notch per step/16: clockwise scrolls down */
+        int n;
+
+        df.acc += d16;
+        n = df.acc / step;
+        df.acc -= n * step;
+        if (n) {
+            trackpad_dial_wheel(CLAMP(-n, INT16_MIN, INT16_MAX));
+        }
+    } else {
+        df.acc += d16 / 16;
+        while (df.acc >= step || df.acc <= -step) {
+            bool cw = df.acc > 0;
+
+            df.acc += cw ? -step : step;
+            if (dial_mode == DM_TABS) {
+                dial_key(cw ? DIAL_TAB_NEXT : DIAL_TAB_PREV);
+            } else if (dial_mode == DM_VOLUME) {
+                dial_key(cw ? DIAL_VOL_UP : DIAL_VOL_DOWN);
+            } else {
+                trackpad_dial_wheel(cw ? 16 : -16); /* Ctrl is held: a notch zooms */
+            }
+        }
+    }
+    dial_knob_update();
+}
+
+static void glide_fn(struct k_work *work);
+static K_WORK_DELAYABLE_DEFINE(glide_work, glide_fn);
+
+/* A flick in Scroll keeps it turning, slowing down, as on the trackpad. */
+static void glide_fn(struct k_work *work) {
+    if (!dial_shown() || dial_mode != DM_SCROLL || abs(glide_vel) < DL_GLIDE_MIN / 4) {
+        glide_vel = 0;
+        return;
+    }
+    dial_turn16(glide_vel * 16 * DL_GLIDE_MS / 1000);
+    glide_vel = glide_vel * 31 / 32;
+    k_work_reschedule_for_queue(&ui_q, &glide_work, K_MSEC(DL_GLIDE_MS));
+}
+
+/* Let go of everything: leaving the page, the panel closing. */
+static void dial_release(void) {
+    glide_vel = 0;
+    k_work_cancel_delayable(&glide_work);
+    if (df.ring) {
+        trackpad_dial_ctrl(false);
+    }
+    df.id = GP_NO_ID;
+    df.ring = df.core = false;
+}
+
+/* A finger on the dial's page. True if it is the dial's; false leaves it to
+ * the page (turning, the pull). */
+static bool dial_touch(uint8_t id, enum ui_touch phase, int16_t x, int16_t y) {
+    int dx = x - DL_X, dy = y - DL_Y, r2 = dx * dx + dy * dy;
+    uint32_t now = k_uptime_get_32();
+
+    if (phase == UI_DOWN) {
+        if (df.id != GP_NO_ID) {
+            return r2 <= (DL_R + DL_SLOP) * (DL_R + DL_SLOP); /* one finger turns it */
+        }
+        if (y >= DL_SEG_Y - 8 && y < DL_SEG_Y + DL_SEG_H + 8 && x >= SP_X && x < UI_W - SP_X) {
+            dial_set_mode((x - SP_X) * DM_COUNT / (UI_W - 2 * SP_X));
+            return true;
+        }
+        if (r2 > (DL_R + DL_SLOP) * (DL_R + DL_SLOP)) {
+            return false;
+        }
+        glide_vel = 0; /* a touch stops a glide */
+        df.id = id;
+        df.x0 = df.x = x;
+        df.y0 = df.y = y;
+        df.core = r2 < DL_IN * DL_IN;
+        df.ring = !df.core;
+        df.prev = dial_angle(dx, dy);
+        df.t = now;
+        df.vel = 0;
+        df.acc = 0;
+        if (df.ring && dial_mode == DM_ZOOM) {
+            trackpad_dial_ctrl(true);
+        }
+        return true;
+    }
+    if (id != df.id) {
+        return false;
+    }
+    if (phase == UI_MOVE) {
+        df.x = x;
+        df.y = y;
+        if (df.ring) {
+            int a = dial_angle(dx, dy), d = dial_delta(df.prev, a), dt = now - df.t;
+
+            df.prev = a;
+            if (d) {
+                dial_turn16(d * 16);
+                if (dt > 0) {
+                    df.vel = (df.vel * 3 + d * 1000 / dt) / 4;
+                }
+                df.t = now;
+            }
+        }
+        return true;
+    }
+    /* UI_UP */
+    if (df.ring) {
+        trackpad_dial_ctrl(false); /* the end of a zoom, or nothing */
+    }
+    if (df.core && abs(df.x - df.x0) < TAP_PX && abs(df.y - df.y0) < TAP_PX) {
+        dial_set_mode((dial_mode + 1) % DM_COUNT);
+    } else if (df.ring && dial_mode == DM_SCROLL && now - df.t < 60 &&
+               abs(df.vel) >= DL_GLIDE_MIN) {
+        glide_vel = df.vel;
+        k_work_reschedule_for_queue(&ui_q, &glide_work, K_MSEC(DL_GLIDE_MS));
+    }
+    df.id = GP_NO_ID;
+    df.ring = df.core = false;
+    return true;
+}
+
 static void draw_deck(void) {
     uint32_t t = k_uptime_get_32();
 
+    if (deck_page == DIAL_PAGE) {
+        draw_dial();
+        return;
+    }
+    if (deck_page == PAD_PAGE) {
+        draw_pad();
+        return;
+    }
     fill(0, 0, UI_W, UI_H, C_BLACK);
     text(20, text_y(&font_m, 22), 200, AL_LEFT, &font_m, deck_pages[deck_page].name, 0, C_WHITE,
          C_BLACK);
@@ -1297,8 +2275,13 @@ static void status_work_fn(struct k_work *work) {
     if (panel && page == PAGE_CC) {
         draw_status(C_BLACK);
         draw_tiles();
+    } else if (panel && page == PAGE_DECK && deck_page == DIAL_PAGE) {
+        dial_status(); /* over the grid */
     } else if (panel && page == PAGE_DECK) {
         deck_status();
+        if (deck_page == PAD_PAGE) {
+            draw_pad_status(); /* the dongle came or went */
+        }
     } else if (!panel) {
         draw_pill(shown_mode); /* the low-battery warning comes and goes */
     }
@@ -1357,6 +2340,8 @@ static void deep_sleep(void) {
 static void panel_close(void) {
     uint32_t t = k_uptime_get_32();
 
+    pad_release_all();
+    dial_release();
     if (deck) {
         draw_deck();
         return;
@@ -1439,6 +2424,9 @@ static int ui_settings_set(const char *name, size_t len, settings_read_cb read_c
     } else if (settings_name_steq(name, "left", NULL) && len == sizeof(v) &&
                read_cb(cb_arg, &v, sizeof(v)) == sizeof(v)) {
         nexus_left_handed = v != 0;
+    } else if (settings_name_steq(name, "palm", NULL) && len == sizeof(v) &&
+               read_cb(cb_arg, &v, sizeof(v)) == sizeof(v)) {
+        nexus_palm_guard = v != 0;
     } else if (settings_name_steq(name, "dim", NULL) && len == sizeof(d) &&
                read_cb(cb_arg, &d, sizeof(d)) == sizeof(d)) {
         for (int i = 0; i < ARRAY_SIZE(dim_choices); i++) {
@@ -1462,7 +2450,7 @@ static volatile uint8_t want_mode;
 static volatile bool want_strip;
 
 struct touch_msg {
-    uint8_t phase;
+    uint8_t id, phase;
     int16_t x, y;
 };
 
@@ -1517,8 +2505,8 @@ void ui_deck_show(void) {
     }
 }
 
-void ui_panel_touch(enum ui_touch phase, int16_t x, int16_t y) {
-    const struct touch_msg m = {phase, x, y};
+void ui_panel_touch(uint8_t id, enum ui_touch phase, int16_t x, int16_t y) {
+    const struct touch_msg m = {id, phase, x, y};
 
     if (k_msgq_put(&touch_q, &m, K_NO_WAIT) && phase != UI_MOVE) {
         /* Full of moves: a press or lift must not be lost. */
@@ -1532,14 +2520,15 @@ void ui_panel_touch(enum ui_touch phase, int16_t x, int16_t y) {
 enum target {
     T_NONE, T_BT, T_BATTERY, T_SLIDER, T_OUTPUT, T_SCREEN, T_DECK, T_SETTINGS, T_DONE,
     /* the Settings page */
-    T_BACK, T_SPEED, T_SCROLL, T_NATURAL, T_TAP, T_LEFT, T_DIM, T_PAGE,
+    T_BACK, T_SPEED, T_SCROLL, T_NATURAL, T_TAP, T_LEFT, T_PALM, T_DIM, T_PAGE,
     /* the shortcut pad */
     T_KEY, T_PULL,
 };
 
-/* The finger on the control center. */
+/* The finger on the control center: the first one down. */
 static struct {
     bool down;
+    uint8_t id;
     uint8_t target;
     int8_t key;   /* T_KEY: which */
     int16_t x0, y0, x, y;
@@ -1564,6 +2553,7 @@ static enum target hit(int x, int y) {
                : inside(x, y, SP_X, G2_Y, SP_W, SWROW_H)          ? T_NATURAL
                : inside(x, y, SP_X, G2_Y + SWROW_H, SP_W, SWROW_H) ? T_TAP
                : inside(x, y, SP_X, G2_Y + 2 * SWROW_H, SP_W, SWROW_H) ? T_LEFT
+               : inside(x, y, SP_X, G2_Y + 3 * SWROW_H, SP_W, SWROW_H) ? T_PALM
                : inside(x, y, SEG_X, SEG_Y - 8, SEG_W, SEG_H + 16) ? T_DIM
                                                                    : T_PAGE;
     }
@@ -1582,6 +2572,7 @@ static void save_prefs(void) {
     settings_save_one("nexus_ui/prefs", &nexus_prefs, sizeof(nexus_prefs));
     settings_save_one("nexus_ui/dim", &dim_s, sizeof(dim_s));
     settings_save_one("nexus_ui/left", &nexus_left_handed, sizeof(nexus_left_handed));
+    settings_save_one("nexus_ui/palm", &nexus_palm_guard, sizeof(nexus_palm_guard));
 #endif
 }
 
@@ -1658,6 +2649,11 @@ static void tap(enum target t) {
         draw_switch(2);
         save_prefs();
         break;
+    case T_PALM:
+        nexus_palm_guard = !nexus_palm_guard;
+        draw_switch(3);
+        save_prefs();
+        break;
     case T_DIM:
         dim_s = dim_choices[CLAMP((pt.x - SEG_X) * (int)ARRAY_SIZE(dim_choices) / SEG_W, 0,
                                   (int)ARRAY_SIZE(dim_choices) - 1)];
@@ -1701,10 +2697,12 @@ static bool still(void) {
 static void deck_turn(int dir) {
     int next = deck_page + dir;
 
+    pad_release_all(); /* nothing stays held off the game pad */
+    dial_release();
     if (next < 0) {
         deck = false;
         panel_close();
-    } else if (next < deck_page_count) {
+    } else if (next <= PAD_PAGE) {
         deck_page = next;
         draw_deck();
     }
@@ -1755,9 +2753,27 @@ static void deck_touch(enum ui_touch phase, int16_t x, int16_t y) {
     }
 }
 
-static void panel_touch(enum ui_touch phase, int16_t x, int16_t y) {
+static void panel_touch(uint8_t id, enum ui_touch phase, int16_t x, int16_t y) {
     if (!ready || !panel) {
         pt.down = false;
+        pad_release_all();
+        dial_release();
+        return;
+    }
+    /* The game pad takes every finger on its buttons; everything else
+     * follows one finger, the first down. */
+    if (page == PAGE_DECK && deck_page == PAD_PAGE && pad_touch(id, phase, x, y)) {
+        return;
+    }
+    if (page == PAGE_DECK && deck_page == DIAL_PAGE && dial_touch(id, phase, x, y)) {
+        return;
+    }
+    if (phase == UI_DOWN) {
+        if (pt.down) {
+            return;
+        }
+        pt.id = id;
+    } else if (!pt.down || id != pt.id) {
         return;
     }
     if (page == PAGE_DECK) {
@@ -1846,11 +2862,12 @@ static void ui_work_fn(struct k_work *work) {
         LOG_INF("control center drawn in %u ms", k_uptime_get_32() - t);
     }
     while (!k_msgq_get(&touch_q, &m, K_NO_WAIT)) {
-        /* Only the latest of a run of moves matters. */
-        if (m.phase == UI_MOVE && !k_msgq_peek(&touch_q, &next) && next.phase == UI_MOVE) {
+        /* Only the latest of a run of moves of one finger matters. */
+        if (m.phase == UI_MOVE && !k_msgq_peek(&touch_q, &next) && next.phase == UI_MOVE &&
+            next.id == m.id) {
             continue;
         }
-        panel_touch(m.phase, m.x, m.y);
+        panel_touch(m.id, m.phase, m.x, m.y);
     }
     if (atomic_test_and_clear_bit(&todo, DO_MODE)) {
         shown_mode = want_mode;

@@ -9,7 +9,10 @@ binds every code to the same key with ZMK's behaviors input processor. Keys
 that open an app by name get a macro the dongle types instead: Win+R, the
 name, Enter, with the timings src/keys.c uses on its own. It also holds the
 dongle's input-split node for the touchpad and the pinch's INPUT_BTN_5 ->
-Ctrl. Re-run after editing src/shortcuts.c or those timings.
+Ctrl. The game pad's buttons (src/gamepad.h) are bound to NEXUS actions, so
+they play the dongle's games, and the jog dial's keys (src/dial.h) to their
+keys. Re-run after editing src/shortcuts.c, src/gamepad.h, src/dial.h or
+those timings.
 """
 import re
 import sys
@@ -18,11 +21,15 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "src" / "shortcuts.c"
 KEYS_C = ROOT / "src" / "keys.c"
+GAMEPAD_H = ROOT / "src" / "gamepad.h"
+DIAL_H = ROOT / "src" / "dial.h"
 OUT = ROOT / "dts" / "nexus_touchpad" / "dongle.dtsi"
 
 DECK_KEYS = 12
 DECK_CODE_BASE = 0x2C0
 INPUT_BTN_5 = 0x105
+PAD_CODE_BASE = 0x2F0  # src/gamepad.h: after 4 shortcut pages of 12
+DIAL_CODE_BASE = 0x2A0  # src/dial.h: below the shortcut pages
 QUEUE_SIZE = 128  # CONFIG_ZMK_BEHAVIORS_QUEUE_SIZE in nexus_touchpad_central.conf
 
 # The key that types each character on a US layout: src/keys.c's char_key().
@@ -54,6 +61,22 @@ def pages():
                 keys.append((label, ("key", rest.strip())))
         tables[name] = keys
     return [(n, tables[t]) for n, t in re.findall(r'PAGE\("([^"]*)", (\w+)\)', src)]
+
+
+def pad_buttons():
+    """[(name, NEXUS action)] from src/gamepad.h's PAD_BUTTONS, in order."""
+    text = GAMEPAD_H.read_text()
+    assert f"#define PAD_CODE_BASE 0x{PAD_CODE_BASE:x}" in text, "PAD_CODE_BASE moved"
+    return re.findall(r'^\s*F\((\w+), "[^"]*", (NEXUS_ACT_\w+), \w+\)', text, re.M)
+
+
+def dial_keys():
+    """[(name, ZMK key)] from src/dial.h's DIAL_KEYS, in order."""
+    text = DIAL_H.read_text()
+    assert f"#define DIAL_CODE_BASE 0x{DIAL_CODE_BASE:x}" in text, "DIAL_CODE_BASE moved"
+    keys = re.findall(r"^\s*F\((\w+), (.+?)\)\s*\\?$", text, re.M)
+    assert DIAL_CODE_BASE + len(keys) <= DECK_CODE_BASE, "dial codes run into the deck's"
+    return keys
 
 
 def macro(node, label, name, hold, wait):
@@ -93,6 +116,15 @@ def render():
                 binds.append(f"<&{node}>")
             else:
                 binds.append(f"<&kp {what}>")
+    assert DECK_CODE_BASE + len(pages()) * DECK_KEYS <= PAD_CODE_BASE, "over 4 shortcut pages"
+    for b, (name, act) in enumerate(pad_buttons()):
+        codes.append(f"0x{PAD_CODE_BASE + b:03x}")
+        binds.append(f"<&nexus_action {act}>")
+        notes.append(f"game pad: {name}")
+    for k, (name, key) in enumerate(dial_keys()):
+        codes.append(f"0x{DIAL_CODE_BASE + k:03x}")
+        binds.append(f"<&kp {key}>")
+        notes.append(f"jog dial: {name}")
     mrows = "\n\n".join(macros)
     rows = "\n".join(f"            {c}  /* {n} */" for c, n in zip(codes, notes))
     brows = ",\n".join(f"            {b}" for b in binds)
@@ -108,9 +140,13 @@ def render():
  * Movement, scroll and buttons pass straight through the listener. Key codes
  * {DECK_CODE_BASE:#x} and up are the shortcut pad's keys (page * {DECK_KEYS} + key), bound
  * to the same keys as on the touchpad on its own; a key that opens an app is
- * a macro typing Win+R, its name and Enter (US layout). INPUT_BTN_5 is the
- * pinch, held as Ctrl so the wheel zooms.
+ * a macro typing Win+R, its name and Enter (US layout). Codes {PAD_CODE_BASE:#x} and up are
+ * the game pad's buttons, held as NEXUS actions (the keyboard's game verbs):
+ * they play the dongle's games and never reach the computer. Codes {DIAL_CODE_BASE:#x} and
+ * up are the jog dial's keys. INPUT_BTN_5 is the pinch (and the dial's zoom),
+ * held as Ctrl so the wheel zooms.
  */
+#include <dt-bindings/nexus.h>
 #include <dt-bindings/zmk/keys.h>
 #include <zephyr/dt-bindings/input/input-event-codes.h>
 

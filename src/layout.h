@@ -22,7 +22,11 @@
  * swipe it up or tap an empty spot to close it.
  *
  * Pull down from the top left corner (the other short bar) for the shortcut
- * pad: pages of 12 buttons that send keys. Swipe it up to come back.
+ * pad: pages of 12 buttons that send keys, and last the game pad. Swipe it
+ * up to come back.
+ *
+ * Palm guard: the bottom UI_PALM_H px of the trackpad face the keyboard, where
+ * a thumb rests. A finger that lands there is ignored until it lifts.
  */
 #pragma once
 
@@ -35,6 +39,7 @@
 #define UI_PULL_H 40
 #define UI_PULL_OPEN 40 /* px pulled down to open it */
 #define UI_DECK_W (UI_W - UI_PULL_X) /* top left corner: the shortcut pad, as wide */
+#define UI_PALM_H 40 /* ~6 mm along the bottom edge: palm guard */
 
 /* PULL / PULL_DECK: the top right / left corner, the control center / the
  * shortcut pad pulls down from it. PANEL: the finger landed while the UI had
@@ -57,4 +62,10 @@ static inline enum ui_zone ui_zone_at(int x, int y, bool strip_right) {
         return ZONE_PULL_DECK;
     }
     return x >= sx && x < sx + UI_STRIP_W ? ZONE_STRIP : ZONE_PAD;
+}
+
+/* A finger landing at (x, y) is a resting thumb or palm: on the bottom edge,
+ * and only where it would point. The strip keeps its whole length. */
+static inline bool ui_palm_at(int x, int y, bool strip_right) {
+    return y >= UI_H - UI_PALM_H && ui_zone_at(x, y, strip_right) == ZONE_PAD;
 }
