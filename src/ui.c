@@ -1318,22 +1318,15 @@ static void deck_status(void) {
 #define GP_NONE (-1)
 #define GP_NO_ID 0xFF
 
-/* The glass, in 8-bit colour: shade() dithers it down to RGB565, whose few
- * dark greys would otherwise show as bands. */
-struct rgb8 {
-    uint8_t r, g, b;
-};
-
-static const struct rgb8 M_TOP = {74, 74, 80}, M_BOT = {30, 30, 34};
-static const struct rgb8 M_RIM_TOP = {136, 136, 144}, M_RIM_BOT = {50, 50, 56};
+/* The glass, in 8-bit colour: shade() dithers it down to RGB565 as the
+ * wallpaper is (pack), so the few dark greys it has don't show as bands. */
+static const struct rgb M_TOP = {74, 74, 80}, M_BOT = {30, 30, 34};
+static const struct rgb M_RIM_TOP = {136, 136, 144}, M_RIM_BOT = {50, 50, 56};
 #define M_DOWN RGB(236, 236, 242) /* held: white, the glyph dark */
 #define M_INK RGB(18, 18, 20)
 #define M_ARROW RGB(168, 168, 176)
 #define M_DIV RGB(22, 22, 24)
 #define M_CORE RGB(26, 26, 28)
-
-static const uint8_t bayer[4][4] = {
-    {0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
 
 #define PAD_LABEL(name, label, act, key) label,
 static const char *const pad_label[] = {PAD_BUTTONS(PAD_LABEL)};
@@ -1353,14 +1346,12 @@ static bool pad_off(int b) {
 }
 
 /* top at row 0 to bot at row h, ordered-dithered. */
-static uint16_t shade(struct rgb8 top, struct rgb8 bot, int px, int py, int h) {
-    int t = py * 256 / h, d = bayer[py & 3][px & 3];
-    int r = top.r + (bot.r - top.r) * t / 256;
-    int g = top.g + (bot.g - top.g) * t / 256;
-    int b = top.b + (bot.b - top.b) * t / 256;
+static uint16_t shade(struct rgb top, struct rgb bot, int px, int py, int h) {
+    int t = py * 256 / h;
+    const struct rgb c = {top.r + (bot.r - top.r) * t / 256, top.g + (bot.g - top.g) * t / 256,
+                          top.b + (bot.b - top.b) * t / 256};
 
-    return MIN(31, (r + (d >> 1)) >> 3) << 11 | MIN(63, (g + (d >> 2)) >> 2) << 5 |
-           MIN(31, (b + (d >> 1)) >> 3);
+    return pack(&c, px, py);
 }
 
 /* A round-capped stroke w16 / 16 px wide from a to b (1/16 px): ink 0-16. */
