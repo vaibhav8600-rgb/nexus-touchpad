@@ -1722,11 +1722,20 @@ static int arc16(int u, int d16, int n) {
 
 /* The background at (x, y): navy-ish, darker below, a faint 20 px grid. */
 static struct rgb hud_bg(int x, int y) {
+    static int row_y = -1, row_mode = -1;
+    static struct rgb row;
     const struct rgb top = dial_modes[dial_mode].bg;
-    int t = y * 256 / UI_H;
-    struct rgb c = {top.r + (HUD_BG_BOT.r - top.r) * t / 256,
-                    top.g + (HUD_BG_BOT.g - top.g) * t / 256,
-                    top.b + (HUD_BG_BOT.b - top.b) * t / 256};
+
+    if (y != row_y || dial_mode != row_mode) { /* the gradient: once a row */
+        int t = y * 256 / UI_H;
+
+        row = (struct rgb){top.r + (HUD_BG_BOT.r - top.r) * t / 256,
+                           top.g + (HUD_BG_BOT.g - top.g) * t / 256,
+                           top.b + (HUD_BG_BOT.b - top.b) * t / 256};
+        row_y = y;
+        row_mode = dial_mode;
+    }
+    struct rgb c = row;
 
     if (x % 20 == 0 || y % 20 == 0) {
         const struct rgb grid = {top.r * 2, top.g * 2, top.b * 2};
@@ -1763,18 +1772,53 @@ static struct {
 /* The spokes at 60, 180 and 300 degrees: their (sin, -cos), times 4096. */
 static const int16_t spoke[3][2] = {{3547, -2048}, {0, 4096}, {-3547, -2048}};
 
-/* The light of the rings, spokes and core at (dx, dy) (1/16 px from the
- * centre), d16 out: all but the segments. Added up from nothing. */
+/*
+ * The light that depends only on the distance from the centre (the thin
+ * rings, the segments' glow, the core), by 1/8 px: worked out once per mode
+ * and looked up per pixel, instead of nine sums a pixel.
+ */
+static struct {
+    uint8_t r, g, b;
+} hud_rad[150 * 8 + 1];
+static int8_t hud_rad_mode = -1;
+
+static void hud_rad_build(void) {
+    const struct rgb tint = dial_modes[dial_mode].main, ice = dial_modes[dial_mode].ice;
+
+    for (int i = 0; i < (int)ARRAY_SIZE(hud_rad); i++) {
+        int d = i * 2 + 1; /* the middle of its 1/8 px, in 1/16 */
+        struct rgb c = {0, 0, 0};
+
+        c = lite(c, tint, ring_line(d, 126, 8) * 120 / 256);
+        c = lite(c, tint, ramp(256 - abs(d - 112 * 16) * 256 / (14 * 16)) * 18 / 256);
+        c = lite(c, tint, ring_line(d, 90, 8) * 150 / 256);
+        c = lite(c, tint, ring_line(d, 58, 8) * 160 / 256);
+        c = lite(c, tint, ring_line(d, 46, 6) * 110 / 256);
+        if (d < 44 * 16) { /* the core */
+            c = lite(c, tint, ramp(256 - d * 256 / (44 * 16)) * 200 / 256);
+            c = lite(c, ice, ramp(256 - d * 256 / (24 * 16)));
+            c = lite(c, HUD_WHITE, ramp(256 - d * 256 / (12 * 16)));
+        }
+        hud_rad[i].r = c.r;
+        hud_rad[i].g = c.g;
+        hud_rad[i].b = c.b;
+    }
+    hud_rad_mode = dial_mode;
+}
+
+/* The light of everything but the segments at (dx, dy) (1/16 px from the
+ * centre), d16 out: the radial part looked up, the ticks, arcs and spokes
+ * added. */
 static struct rgb hud_light(int dx, int dy, int d) {
     const struct rgb tint = dial_modes[dial_mode].main, ice = dial_modes[dial_mode].ice;
     const struct rgb accent = dial_modes[dial_mode].accent;
-    struct rgb c = {0, 0, 0};
+    struct rgb c = {hud_rad[d >> 1].r, hud_rad[d >> 1].g, hud_rad[d >> 1].b};
     bool outer = d >= 127 * 16 && d <= 146 * 16, arcs = d >= 95 * 16 && d <= 100 * 16;
     bool inner = d >= 63 * 16 && d <= 71 * 16;
     int a = outer || arcs || inner ? dial_angle(dx, dy) : 0;
 
-    /* 1. the outer ticks, on the 72 marks, every sixth long, the accent at
-     * the quarters */
+    /* the outer ticks, on the 72 marks, every sixth long, the accent at the
+     * quarters */
     if (outer) {
         int t = (a * 72 + 512) / 1024, b = ring_band(d, t % 6 ? 136 : 129, 144);
 
@@ -1786,10 +1830,7 @@ static struct rgb hud_light(int dx, int dy, int d) {
             c = lite(c, quarter ? accent : tint, ink * (quarter ? 230 : 150) / 256 * b / 256);
         }
     }
-    /* 2. a thin ring under them, and the segments' glow */
-    c = lite(c, tint, ring_line(d, 126, 8) * 120 / 256);
-    c = lite(c, tint, ramp(256 - abs(d - 112 * 16) * 256 / (14 * 16)) * 18 / 256);
-    /* 3. accent arcs, 80 degrees, centred on the diagonals */
+    /* accent arcs, 80 degrees, centred on the diagonals */
     if (arcs) {
         int b = ring_band(d, 96, 99), off = 456 - abs(a * 4 % 1024 - 512);
 
@@ -1797,8 +1838,7 @@ static struct rgb hud_light(int dx, int dy, int d) {
             c = lite(c, accent, b * 210 / 256 * CLAMP(arc16(off / 4, d, 1) + 8, 0, 16) / 16);
         }
     }
-    /* 4. a thin ring, three spokes and their arrowheads */
-    c = lite(c, tint, ring_line(d, 90, 8) * 150 / 256);
+    /* three spokes and their arrowheads */
     if (d >= 40 * 16 && d <= 90 * 16) {
         for (int k = 0; k < 3; k++) {
             int along = dx * spoke[k][0] + dy * spoke[k][1];
@@ -1814,7 +1854,7 @@ static struct rgb hud_light(int dx, int dy, int d) {
             }
         }
     }
-    /* 5. the inner ticks and two rings */
+    /* the inner ticks */
     if (inner) {
         int b = ring_band(d, 64, 70), t = (a * 48 + 512) / 1024;
 
@@ -1824,15 +1864,31 @@ static struct rgb hud_light(int dx, int dy, int d) {
             c = lite(c, tint, CLAMP(14 - e + 8, 0, 16) * 16 * b / 256 * 140 / 256);
         }
     }
-    c = lite(c, tint, ring_line(d, 58, 8) * 160 / 256);
-    c = lite(c, tint, ring_line(d, 46, 6) * 110 / 256);
-    /* 6. the core */
-    if (d < 44 * 16) {
-        c = lite(c, tint, ramp(256 - d * 256 / (44 * 16)) * 200 / 256);
-        c = lite(c, ice, ramp(256 - d * 256 / (24 * 16)));
-        c = lite(c, HUD_WHITE, ramp(256 - d * 256 / (12 * 16)));
-    }
     return c;
+}
+
+/* floor(sqrt(dx^2 + dy^2)) at HUD pixel (px, py). paint() goes left to right,
+ * so the last pixel's distance is a close guess: one Newton step and a
+ * correction instead of a whole square root. */
+static int hud_dist(int px, int py, int dx, int dy) {
+    static int lx = -2, ly = -1, ld;
+    int d2 = dx * dx + dy * dy, d;
+
+    if (py == ly && px == lx + 1 && ld > 0) {
+        d = ld + (d2 - ld * ld) / (2 * ld + 1);
+        while (d > 0 && d * d > d2) {
+            d--;
+        }
+        while ((d + 1) * (d + 1) <= d2) {
+            d++;
+        }
+    } else {
+        d = isqrt(d2);
+    }
+    lx = px;
+    ly = py;
+    ld = d;
+    return d;
 }
 
 static uint16_t hud_px(int px, int py, const void *p) {
@@ -1844,7 +1900,7 @@ static uint16_t hud_px(int px, int py, const void *p) {
     int x = DL_X - HB + px, y = DL_Y - HB + py;
     struct rgb c = hud_bg(x, y), lt;
     int dx = px * 16 + 8 - HB * 16, dy = py * 16 + 8 - HB * 16;
-    int d = isqrt(dx * dx + dy * dy);
+    int d = hud_dist(px, py, dx, dy);
 
     if (d > 150 * 16) {
         return pack(&c, x, y);
@@ -1898,6 +1954,9 @@ static void hud_box(int x, int y, int w, int h) {
 
     const struct hud_look l = {x, y, lit_drawn, dir_drawn, x == 0 && w == 2 * HB};
 
+    if (hud_rad_mode != dial_mode) {
+        hud_rad_build();
+    }
     if (w > 0 && h > 0) {
         paint(DL_X - HB + x, DL_Y - HB + y, w, h, hud_px, &l);
     }

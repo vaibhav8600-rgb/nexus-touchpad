@@ -723,10 +723,35 @@ def seg_level(s, lit, turn):
 SPOKES = ((3547, -2048), (0, 4096), (-3547, -2048))  # 60, 180, 300 degrees: (sin, -cos)
 
 
+HUD_RAD = {}
+
+
+def hud_rad(mode):
+    """The light that depends only on distance, by 1/8 px, as ui.c's hud_rad[]."""
+    if mode not in HUD_RAD:
+        _, _, tint, ice, _, _ = DL_MODES[mode]
+        table = []
+        for i in range(150 * 8 + 1):
+            d = i * 2 + 1
+            c = (0, 0, 0)
+            c = lite(c, tint, ring_line(d, 126, 8) * 120 // 256)
+            c = lite(c, tint, ramp(256 - cdiv(abs(d - 112 * 16) * 256, 14 * 16)) * 18 // 256)
+            c = lite(c, tint, ring_line(d, 90, 8) * 150 // 256)
+            c = lite(c, tint, ring_line(d, 58, 8) * 160 // 256)
+            c = lite(c, tint, ring_line(d, 46, 6) * 110 // 256)
+            if d < 44 * 16:
+                c = lite(c, tint, ramp(256 - d * 256 // (44 * 16)) * 200 // 256)
+                c = lite(c, ice, ramp(256 - d * 256 // (24 * 16)))
+                c = lite(c, HUD_WHITE, ramp(256 - d * 256 // (12 * 16)))
+            table.append(c)
+        HUD_RAD[mode] = table
+    return HUD_RAD[mode]
+
+
 def hud_light(mode, dx, dy, d):
-    """All but the segments, added up from nothing, as ui.c's hud_light()."""
+    """All but the segments, as ui.c's hud_light()."""
     _, _, tint, ice, accent, _ = DL_MODES[mode]
-    c = (0, 0, 0)
+    c = hud_rad(mode)[d >> 1]
     outer, arcs = 127 * 16 <= d <= 146 * 16, 95 * 16 <= d <= 100 * 16
     inner = 63 * 16 <= d <= 71 * 16
     a = dial_angle(dx, dy) if outer or arcs or inner else 0
@@ -737,13 +762,10 @@ def hud_light(mode, dx, dy, d):
             ink = clamp(20 - arc16(abs(a * 72 - t * 1024), d, 72) + 8, 0, 16) * 16
             q = t % 18 == 0
             c = lite(c, accent if q else tint, cdiv(ink * (230 if q else 150), 256) * b // 256)
-    c = lite(c, tint, ring_line(d, 126, 8) * 120 // 256)
-    c = lite(c, tint, ramp(256 - cdiv(abs(d - 112 * 16) * 256, 14 * 16)) * 18 // 256)
     if arcs:
         b, off = ring_band(d, 96, 99), 456 - abs(a * 4 % 1024 - 512)
         if b and off > 0:
             c = lite(c, accent, b * 210 // 256 * clamp(arc16(off // 4, d, 1) + 8, 0, 16) // 16)
-    c = lite(c, tint, ring_line(d, 90, 8) * 150 // 256)
     if 40 * 16 <= d <= 90 * 16:
         for ux, uy in SPOKES:
             if dx * ux + dy * uy <= 0:
@@ -758,12 +780,6 @@ def hud_light(mode, dx, dy, d):
         if b:
             e = arc16(abs(a * 48 - t * 1024), d, 48)
             c = lite(c, tint, clamp(14 - e + 8, 0, 16) * 16 * b // 256 * 140 // 256)
-    c = lite(c, tint, ring_line(d, 58, 8) * 160 // 256)
-    c = lite(c, tint, ring_line(d, 46, 6) * 110 // 256)
-    if d < 44 * 16:
-        c = lite(c, tint, ramp(256 - d * 256 // (44 * 16)) * 200 // 256)
-        c = lite(c, ice, ramp(256 - d * 256 // (24 * 16)))
-        c = lite(c, HUD_WHITE, ramp(256 - d * 256 // (12 * 16)))
     return c
 
 
