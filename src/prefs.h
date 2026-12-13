@@ -29,3 +29,6 @@ extern bool nexus_left_handed;
 /* Palm guard (layout.h): ignore touches that land on the bottom edge. Saved
  * on its own too. */
 extern bool nexus_palm_guard;
+
+/* Smooth motion (trackpad.c): each report's movement in two half steps. */
+extern bool nexus_smooth_motion;

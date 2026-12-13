@@ -1042,26 +1042,26 @@ static void draw_panel(void) {
 
 /* --- settings page --------------------------------------------------------- */
 
-/* Grouped rows, as in iOS Settings: two sliders, four switches, a choice. */
+/* Grouped rows, as in iOS Settings: two sliders, five switches, a choice. */
 #define SP_X 20
 #define SP_W (UI_W - 2 * SP_X)
 #define SP_IN 16
 #define SP_R16 (12 * 16)
-#define SROW_H 52                     /* a slider row */
-#define G1_Y 52
+#define SROW_H 48                     /* a slider row */
+#define G1_Y 50
 #define G1_H (2 * SROW_H)
-#define SWROW_H 44                    /* a switch row */
-#define G2_Y (G1_Y + G1_H + 12)
-#define G2_H (4 * SWROW_H)
-#define G3_Y (G2_Y + G2_H + 12)
-#define G3_H 76
+#define SWROW_H 40                    /* a switch row */
+#define G2_Y (G1_Y + G1_H + 10)
+#define G2_H (5 * SWROW_H)
+#define G3_Y (G2_Y + G2_H + 10)
+#define G3_H 72
 #define HS_W (SP_W - 2 * SP_IN)       /* slider track box */
 #define HS_H 26
 #define KNOB 11                       /* slider knob radius */
 #define SW_W 51                       /* switch, iOS size */
 #define SW_H 31
 #define SEG_X (SP_X + SP_IN)
-#define SEG_Y (G3_Y + 40)
+#define SEG_Y (G3_Y + 38)
 #define SEG_W HS_W
 #define SEG_H 28
 
@@ -1112,7 +1112,8 @@ static void draw_switch(int r) {
     bool on = r == 0   ? nexus_prefs.natural
               : r == 1 ? nexus_prefs.tap_to_click
               : r == 2 ? nexus_left_handed
-                       : nexus_palm_guard;
+              : r == 3 ? nexus_palm_guard
+                       : nexus_smooth_motion;
 
     paint(SP_X + SP_W - SP_IN - SW_W, G2_Y + r * SWROW_H + (SWROW_H - SW_H) / 2, SW_W, SW_H,
           switch_px, &on);
@@ -1154,10 +1155,10 @@ static void draw_settings(void) {
          C_BLACK);
 
     rrect(SP_X, G1_Y, SP_W, G1_H, SP_R16, C_TILE, C_BLACK);
-    row_label(G1_Y, 16, "Pointer speed");
+    row_label(G1_Y, 14, "Pointer speed");
     draw_hslider(0);
     fill(SP_X + SP_IN, G1_Y + SROW_H, SP_W - SP_IN, 1, C_FILL);
-    row_label(G1_Y + SROW_H, 16, "Scroll speed");
+    row_label(G1_Y + SROW_H, 14, "Scroll speed");
     draw_hslider(1);
 
     rrect(SP_X, G2_Y, SP_W, G2_H, SP_R16, C_TILE, C_BLACK);
@@ -1172,16 +1173,19 @@ static void draw_settings(void) {
     fill(SP_X + SP_IN, G2_Y + 3 * SWROW_H, SP_W - SP_IN, 1, C_FILL);
     row_label(G2_Y + 3 * SWROW_H, SWROW_H / 2, "Palm guard");
     draw_switch(3);
+    fill(SP_X + SP_IN, G2_Y + 4 * SWROW_H, SP_W - SP_IN, 1, C_FILL);
+    row_label(G2_Y + 4 * SWROW_H, SWROW_H / 2, "Smooth motion");
+    draw_switch(4);
 
     rrect(SP_X, G3_Y, SP_W, G3_H, SP_R16, C_TILE, C_BLACK);
-    row_label(G3_Y, 20, "Dim screen after");
+    row_label(G3_Y, 18, "Dim screen after");
     draw_dim_choice();
 
-    text(0, text_y(&font_s, 446), UI_W, AL_CENTER, &font_s,
+    text(0, text_y(&font_s, 452), UI_W, AL_CENTER, &font_s,
          NEXUS_DONGLE ? "Hold the Dongle tile to pair again"
                       : "Hold the Bluetooth tile to forget its device",
          0, C_GRAY3, C_BLACK);
-    rrect(UI_W / 2 - 60, 466, 120, 5, 40, C_GRAY, C_BLACK); /* home indicator */
+    rrect(UI_W / 2 - 60, 468, 120, 5, 40, C_GRAY, C_BLACK); /* home indicator */
     page = PAGE_SETTINGS;
 }
 
@@ -2427,6 +2431,9 @@ static int ui_settings_set(const char *name, size_t len, settings_read_cb read_c
     } else if (settings_name_steq(name, "palm", NULL) && len == sizeof(v) &&
                read_cb(cb_arg, &v, sizeof(v)) == sizeof(v)) {
         nexus_palm_guard = v != 0;
+    } else if (settings_name_steq(name, "smooth", NULL) && len == sizeof(v) &&
+               read_cb(cb_arg, &v, sizeof(v)) == sizeof(v)) {
+        nexus_smooth_motion = v != 0;
     } else if (settings_name_steq(name, "dim", NULL) && len == sizeof(d) &&
                read_cb(cb_arg, &d, sizeof(d)) == sizeof(d)) {
         for (int i = 0; i < ARRAY_SIZE(dim_choices); i++) {
@@ -2520,7 +2527,7 @@ void ui_panel_touch(uint8_t id, enum ui_touch phase, int16_t x, int16_t y) {
 enum target {
     T_NONE, T_BT, T_BATTERY, T_SLIDER, T_OUTPUT, T_SCREEN, T_DECK, T_SETTINGS, T_DONE,
     /* the Settings page */
-    T_BACK, T_SPEED, T_SCROLL, T_NATURAL, T_TAP, T_LEFT, T_PALM, T_DIM, T_PAGE,
+    T_BACK, T_SPEED, T_SCROLL, T_NATURAL, T_TAP, T_LEFT, T_PALM, T_SMOOTH, T_DIM, T_PAGE,
     /* the shortcut pad */
     T_KEY, T_PULL,
 };
@@ -2554,6 +2561,7 @@ static enum target hit(int x, int y) {
                : inside(x, y, SP_X, G2_Y + SWROW_H, SP_W, SWROW_H) ? T_TAP
                : inside(x, y, SP_X, G2_Y + 2 * SWROW_H, SP_W, SWROW_H) ? T_LEFT
                : inside(x, y, SP_X, G2_Y + 3 * SWROW_H, SP_W, SWROW_H) ? T_PALM
+               : inside(x, y, SP_X, G2_Y + 4 * SWROW_H, SP_W, SWROW_H) ? T_SMOOTH
                : inside(x, y, SEG_X, SEG_Y - 8, SEG_W, SEG_H + 16) ? T_DIM
                                                                    : T_PAGE;
     }
@@ -2573,6 +2581,7 @@ static void save_prefs(void) {
     settings_save_one("nexus_ui/dim", &dim_s, sizeof(dim_s));
     settings_save_one("nexus_ui/left", &nexus_left_handed, sizeof(nexus_left_handed));
     settings_save_one("nexus_ui/palm", &nexus_palm_guard, sizeof(nexus_palm_guard));
+    settings_save_one("nexus_ui/smooth", &nexus_smooth_motion, sizeof(nexus_smooth_motion));
 #endif
 }
 
@@ -2652,6 +2661,11 @@ static void tap(enum target t) {
     case T_PALM:
         nexus_palm_guard = !nexus_palm_guard;
         draw_switch(3);
+        save_prefs();
+        break;
+    case T_SMOOTH:
+        nexus_smooth_motion = !nexus_smooth_motion;
+        draw_switch(4);
         save_prefs();
         break;
     case T_DIM:

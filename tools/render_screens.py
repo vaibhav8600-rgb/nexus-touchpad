@@ -406,17 +406,17 @@ def deck(n):
         rrect(x0 + i * 14, 454, 8, 8, 64, C_WHITE if i == n + 1 else C_GRAY3, C_BLACK)
 
 
-SP_X, SP_IN, SROW_H, G1_Y = 20, 16, 52, 52
+SP_X, SP_IN, SROW_H, G1_Y = 20, 16, 48, 50
 SP_W = W - 2 * SP_X
 G1_H = 2 * SROW_H
-SWROW_H = 44
-G2_Y = G1_Y + G1_H + 12
-G2_H = 4 * SWROW_H
-G3_Y = G2_Y + G2_H + 12
-G3_H = 76
+SWROW_H = 40
+G2_Y = G1_Y + G1_H + 10
+G2_H = 5 * SWROW_H
+G3_Y = G2_Y + G2_H + 10
+G3_H = 72
 HS_W, HS_H, KNOB = SP_W - 2 * SP_IN, 26, 11
 SW_W, SW_H = 51, 31
-SEG_X, SEG_Y, SEG_W, SEG_H = SP_X + SP_IN, G3_Y + 40, SP_W - 2 * SP_IN, 28
+SEG_X, SEG_Y, SEG_W, SEG_H = SP_X + SP_IN, G3_Y + 38, SP_W - 2 * SP_IN, 28
 
 
 def settings():
@@ -449,10 +449,10 @@ def settings():
               SW_W, SW_H, fn)
 
     rrect(SP_X, G1_Y, SP_W, G1_H, 192, C_TILE, C_BLACK)
-    label(G1_Y, 16, "Pointer speed")
+    label(G1_Y, 14, "Pointer speed")
     hslider(0, (200 - 50) * 1000 // 350)
     fill(SP_X + SP_IN, G1_Y + SROW_H, SP_W - SP_IN, 1, C_FILL)
-    label(G1_Y + SROW_H, 16, "Scroll speed")
+    label(G1_Y + SROW_H, 14, "Scroll speed")
     hslider(1, (40 - 20) * 1000 // 32)
     rrect(SP_X, G2_Y, SP_W, G2_H, 192, C_TILE, C_BLACK)
     label(G2_Y, SWROW_H // 2, "Natural scrolling")
@@ -466,8 +466,11 @@ def settings():
     fill(SP_X + SP_IN, G2_Y + 3 * SWROW_H, SP_W - SP_IN, 1, C_FILL)
     label(G2_Y + 3 * SWROW_H, SWROW_H // 2, "Palm guard")
     switch(3, True)
+    fill(SP_X + SP_IN, G2_Y + 4 * SWROW_H, SP_W - SP_IN, 1, C_FILL)
+    label(G2_Y + 4 * SWROW_H, SWROW_H // 2, "Smooth motion")
+    switch(4, False)
     rrect(SP_X, G3_Y, SP_W, G3_H, 192, C_TILE, C_BLACK)
-    label(G3_Y, 20, "Dim screen after")
+    label(G3_Y, 18, "Dim screen after")
     names = ["15 s", "30 s", "1 min", "5 min"]
     sel, sw = 0, SEG_W // 4
     rrect(SEG_X, SEG_Y, SEG_W, SEG_H, 128, C_FILL, C_TILE)
@@ -476,9 +479,9 @@ def settings():
         tw = text_w("font_s", n, 0)
         text(SEG_X + i * sw + (sw - tw) // 2, text_y("font_s", SEG_Y + SEG_H // 2), tw, "L",
              "font_s", n, 0, C_WHITE, C_GRAY3 if i == sel else C_FILL)
-    text(0, text_y("font_s", 446), W, "C", "font_s", "Hold the Bluetooth tile to forget its device",
+    text(0, text_y("font_s", 452), W, "C", "font_s", "Hold the Bluetooth tile to forget its device",
          0, C_GRAY3, C_BLACK)
-    rrect(W // 2 - 60, 466, 120, 5, 40, C_GRAY, C_BLACK)
+    rrect(W // 2 - 60, 468, 120, 5, 40, C_GRAY, C_BLACK)
 
 
 # --- game pad, as ui.c draws it (the shortcut pad's last page) ---

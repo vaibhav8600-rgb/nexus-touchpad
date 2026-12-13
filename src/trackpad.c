@@ -65,6 +65,7 @@ struct nexus_prefs nexus_prefs = {
 
 bool nexus_left_handed;
 bool nexus_palm_guard = IS_ENABLED(CONFIG_NEXUS_TRACKPAD_PALM_GUARD);
+bool nexus_smooth_motion = IS_ENABLED(CONFIG_NEXUS_TRACKPAD_SMOOTH_MOTION);
 
 static const char *const zone_name[] = {"area", "strip", "corner", "control center",
                                          "shortcut corner"};
@@ -113,6 +114,8 @@ struct tp_data {
     uint32_t held_t;       /* since when */
     uint32_t sent_t;       /* when movement last went */
     struct k_work_delayable send_work;
+    int16_t smooth_x, smooth_y; /* Smooth motion: the half step still to go */
+    struct k_work_delayable smooth_work;
 };
 
 /*
@@ -383,8 +386,31 @@ static void add_rel(struct tp_data *data, int16_t x, int16_t y, int16_t w, int16
     send_rel(data, false);
 }
 
+/*
+ * Smooth motion (Settings): the chip reports every ~13.4 ms, which a 120 or
+ * 144 Hz screen shows as uneven steps. Half of each report's movement goes at
+ * once and the other half half a report later, so the pointer moves twice as
+ * often in even steps: ~0.25 report (~3 ms) later on average, never waiting
+ * for the next report. Off by default; off, nothing here runs.
+ */
+static void smooth_flush(struct tp_data *data) {
+    if (data->smooth_x || data->smooth_y) {
+        int16_t x = data->smooth_x, y = data->smooth_y;
+
+        data->smooth_x = data->smooth_y = 0;
+        add_rel(data, x, y, 0, 0);
+    }
+}
+
+static void smooth_work_fn(struct k_work *work) {
+    struct k_work_delayable *dwork = k_work_delayable_from_work(work);
+
+    smooth_flush(CONTAINER_OF(dwork, struct tp_data, smooth_work));
+}
+
 static void buttons(const struct device *dev, uint8_t mask, int value) {
     if (mask) {
+        smooth_flush(dev->data); /* a click lands where the pointer ends */
         send_rel(dev->data, true);
     }
     for (int b = 0; b < ARRAY_SIZE(button_code); b++) {
@@ -654,6 +680,14 @@ static void tp_work(struct k_work *work) {
     data->acc_zoom -= notches * CONFIG_NEXUS_TRACKPAD_ZOOM_PX;
     wy += notches * units_per_notch(false);
 
+    smooth_flush(data); /* the last half step, if this report came early */
+    if (nexus_smooth_motion && (mx || my)) {
+        data->smooth_x = mx - mx / 2;
+        data->smooth_y = my - my / 2;
+        mx /= 2;
+        my /= 2;
+        k_work_reschedule(&data->smooth_work, K_MSEC(CLAMP(dt / 2, 3, 10)));
+    }
     add_rel(data, mx, my, wy, wx);
 
     buttons(dev, out.click, 1);
@@ -713,6 +747,7 @@ static int tp_init(const struct device *dev) {
     gestures_init(&data->g, &gcfg);
     k_work_init_delayable(&data->work, tp_work);
     k_work_init_delayable(&data->send_work, send_work_fn);
+    k_work_init_delayable(&data->smooth_work, smooth_work_fn);
     dial_tp = data;
 
     if (cfg->reset_gpio.port) {
