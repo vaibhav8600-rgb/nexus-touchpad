@@ -33,7 +33,8 @@ screen pictures, no 3D package needed:
 | 4 | Screen UI: trackpad, control center, settings, strip, brightness | done on the glass |
 | 4b | Middle click on the strip, left-handed strip, low-battery pill | done on the glass |
 | 4c | Shortcut pad: four pages of 12 keys, top left pull | done on the glass |
-| 4d | Game pad page, palm guard on the bottom edge | **this build** |
+| 4d | Game pad page, palm guard on the bottom edge | done on the glass |
+| 4e | Jog dial page: scroll, tabs, volume, zoom | **this build** |
 | 5 | Bluetooth, battery level, screen and deep sleep | done on the glass |
 | 6 | NEXUS dongle third peripheral (`zmk,input-split`), optional | done on the glass |
 
@@ -290,6 +291,7 @@ warning shows at the top, as on the trackpad.
 | Media | play/pause, previous, next, volume -/+, mute, stop, Spotify, YouTube, Netflix, Media Player, sound settings |
 | Apps | Chrome, Edge, VS Code, Terminal, Notepad, Calculator, Mail, Slack, Teams, WhatsApp, Task Manager, Windows Settings |
 | Developer | VS Code: build, run, debug, stop, terminal, search, comment, format, Git, commands, go to file, rename |
+| Dial | see below |
 | Game pad | see below |
 
 **Changing the keys**: edit `src/shortcuts.c`, push, flash the new build.
@@ -301,6 +303,26 @@ all. Apps open only if they're installed; typing assumes a US keyboard
 layout. Icons are drawn by `tools/gen_icons.py` into `src/icons_aa.h`
 (add one there and re-run); then re-run `tools/render_screens.py` for the
 pictures.
+
+### Jog dial
+
+![The jog dial](docs/screens/dial.png)
+
+The page before the game pad. A glass ring turned with one finger, like an
+iPod's click wheel: the knob dot follows your finger in the mode's colour.
+Tap the centre, or a segment underneath, to change mode.
+
+| Mode | Turning clockwise / anticlockwise |
+|---|---|
+| Scroll | scroll down / up, smoothly (a notch per 15 degrees); a flick keeps it gliding |
+| Tabs | next / previous tab (Ctrl+Tab), a click per 30 degrees |
+| Volume | louder / quieter, a click per 15 degrees |
+| Zoom | in / out (Ctrl + wheel, as the pinch), a notch per 20 degrees |
+
+Touch the ring to stop a glide. Through the dongle the scroll and zoom go
+as the trackpad's own, and Tabs and Volume as key codes the dongle presses
+(`src/dial.h`, bound by `tools/gen_deck_dtsi.py`). Angles are integer
+maths in `src/dial.h`, checked by the host test.
 
 ### Game pad
 
@@ -496,6 +518,7 @@ src/font_aa.h                        fonts, from tools/gen_font.py
 src/shortcuts.c, src/deck.h          the shortcut pad's keys: edit these
 src/keys.c                           sends them (keys, or Win+R and a name)
 src/gamepad.h                        the game pad's buttons, held (keys.c sends them)
+src/dial.h                           the jog dial's keys and angle maths
 src/icons.h, src/icons_aa.h          its icons, from tools/gen_icons.py
 config/.../nexus_touchpad_dongle     the NEXUS dongle peripheral build (optional)
 dts/nexus_touchpad/dongle.dtsi       the dongle's side, from tools/gen_deck_dtsi.py

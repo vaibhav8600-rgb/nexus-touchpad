@@ -12,8 +12,9 @@
  * to the same keys as on the touchpad on its own; a key that opens an app is
  * a macro typing Win+R, its name and Enter (US layout). Codes 0x2f0 and up are
  * the game pad's buttons, held as NEXUS actions (the keyboard's game verbs):
- * they play the dongle's games and never reach the computer. INPUT_BTN_5 is
- * the pinch, held as Ctrl so the wheel zooms.
+ * they play the dongle's games and never reach the computer. Codes 0x2a0 and
+ * up are the jog dial's keys. INPUT_BTN_5 is the pinch (and the dial's zoom),
+ * held as Ctrl so the wheel zooms.
  */
 #include <dt-bindings/nexus.h>
 #include <dt-bindings/zmk/keys.h>
@@ -310,6 +311,10 @@
             0x2f6  /* game pad: GAMES */
             0x2f7  /* game pad: BACK */
             0x2f8  /* game pad: START */
+            0x2a0  /* jog dial: TAB_NEXT */
+            0x2a1  /* jog dial: TAB_PREV */
+            0x2a2  /* jog dial: VOL_UP */
+            0x2a3  /* jog dial: VOL_DOWN */
             >;
             bindings =
             <&kp LCTRL>,
@@ -369,7 +374,11 @@
             <&nexus_action NEXUS_ACT_DROP>,
             <&nexus_action NEXUS_ACT_GAME_CENTER>,
             <&nexus_action NEXUS_ACT_BACK>,
-            <&nexus_action NEXUS_ACT_SELECT>;
+            <&nexus_action NEXUS_ACT_SELECT>,
+            <&kp LC(TAB)>,
+            <&kp LC(LS(TAB))>,
+            <&kp C_VOL_UP>,
+            <&kp C_VOL_DN>;
         };
     };
 };

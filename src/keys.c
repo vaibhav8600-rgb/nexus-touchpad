@@ -15,6 +15,7 @@
 #include <zephyr/logging/log.h>
 
 #include "deck.h"
+#include "dial.h"
 #include "gamepad.h"
 #include "ui.h"
 
@@ -31,7 +32,18 @@ LOG_MODULE_REGISTER(deck_keys, LOG_LEVEL_INF);
 #define HOLD_MS 20     /* a key down this long: every host sees it */
 #define RUN_OPEN_MS 400 /* for the Run box to open before typing into it */
 
-K_MSGQ_DEFINE(key_q, sizeof(const struct shortcut *), 4, 4);
+/* 16: a quick turn of the jog dial is a run of taps. */
+K_MSGQ_DEFINE(key_q, sizeof(const struct shortcut *), 16, 4);
+
+/* The jog dial's keys, as shortcuts so they go the same way (and through
+ * the dongle as DIAL_CODE). */
+#if NEXUS_DONGLE
+#define DIAL_SC(name, key) {#name, 0, 0, 0, NULL},
+#else
+#define DIAL_SC(name, key) {#name, 0, 0, key, NULL},
+#endif
+static const struct shortcut dial_sc[] = {DIAL_KEYS(DIAL_SC)};
+#undef DIAL_SC
 
 #if NEXUS_DONGLE
 
@@ -39,6 +51,9 @@ static const struct device *const touch = DEVICE_DT_GET(DT_NODELABEL(touch));
 
 /* The key's code: its page and place in deck_pages. */
 static int deck_code(const struct shortcut *s) {
+    if (s >= dial_sc && s < dial_sc + ARRAY_SIZE(dial_sc)) {
+        return DIAL_CODE(s - dial_sc);
+    }
     for (int p = 0; p < deck_page_count; p++) {
         const struct deck_page *pg = &deck_pages[p];
 
@@ -158,6 +173,12 @@ void pad_key(enum pad_btn b, bool down) {
     }
 }
 #endif
+
+void dial_key(enum dial_key k) {
+    if (k < ARRAY_SIZE(dial_sc)) {
+        deck_send(&dial_sc[k]);
+    }
+}
 
 void deck_send(const struct shortcut *s) {
     if (k_msgq_put(&key_q, &s, K_NO_WAIT)) {

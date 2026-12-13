@@ -13,7 +13,7 @@ so they need no copying. Needs Pillow.
 """
 import re
 import sys
-from math import isqrt
+from math import isqrt, pi, sin
 from pathlib import Path
 
 from PIL import Image, ImageFont
@@ -400,7 +400,7 @@ def deck(n):
             c = mix(C_WHITE, colour, a + (a >> 3))
             return mix(c, C_BLACK, rr_cover(px, py, DK_KEY, DK_KEY, DK_R16))
         paint(x, y, DK_KEY, DK_KEY, fn)
-    dots = len(pages) + 2  # the trackpad first, the game pad last
+    dots = len(pages) + 3  # the trackpad, the shortcut pages, the dial, the game pad
     x0 = W // 2 - (dots - 1) * 7 - 4
     for i in range(dots):
         rrect(x0 + i * 14, 454, 8, 8, 64, C_WHITE if i == n + 1 else C_GRAY3, C_BLACK)
@@ -629,10 +629,104 @@ def gamepad(down=None, dongle=True, connected=True):
     dpad(down)
     round_btn(GB_X, GB_Y, GB_R, letter_ink("B", GB_R), down == "B")
     round_btn(GA_X, GA_Y, GA_R, letter_ink("A", GA_R), down == "A")
-    dots = len(deck_pages()) + 2
+    dots = len(deck_pages()) + 3
     x0 = W // 2 - (dots - 1) * 7 - 4
     for i in range(dots):
         rrect(x0 + i * 14, 454, 8, 8, 64, C_WHITE if i == dots - 1 else C_GRAY3, C_BLACK)
+
+
+# --- jog dial, as ui.c draws it (the page before the game pad) ---
+DL_X, DL_Y, DL_R, DL_IN, DL_TICK = 160, 236, 128, 56, 114
+DL_SEG_Y, DL_SEG_H = 392, 32
+DL_MODES = (("Scroll", RGB(10, 132, 255), "Turn to scroll, flick to glide"),
+            ("Tabs", RGB(94, 92, 230), "Turn for the next or previous tab"),
+            ("Volume", RGB(48, 209, 88), "Turn for louder or quieter"),
+            ("Zoom", RGB(255, 149, 0), "Turn to zoom in or out"))
+CORE_TOP, CORE_BOT = (18, 18, 20), (40, 40, 44)  # sunk: darker at the top
+SIN_Q = [round(4096 * sin(i * pi / 128)) for i in range(65)]  # dial.h's table
+
+
+def dial_sin(a):
+    a &= 1023
+    f = a & 255
+    if a & 256:
+        f = 256 - f
+    if f >= 256:
+        s = SIN_Q[64]
+    else:
+        lo, hi = SIN_Q[f >> 2], SIN_Q[(f >> 2) + 1]
+        s = lo + cdiv((hi - lo) * (f & 3), 4)
+    return -s if a & 512 else s
+
+
+def dial_point(a, r16, cx16, cy16):
+    return cx16 + cdiv(r16 * dial_sin(a), 4096), cy16 - cdiv(r16 * dial_sin(a + 256), 4096)
+
+
+def dial_angle(dx, dy):
+    x, y = dx, -dy
+    ax, ay = abs(x), abs(y)
+    if not ax and not ay:
+        return 0
+    t = cdiv(min(ax, ay) * 256, max(ax, ay))
+    a = cdiv(128 * t + cdiv(40 * t * (256 - t), 256), 256)
+    o = a if ay >= ax else 256 - a
+    if x >= 0:
+        return o if y >= 0 else 512 - o
+    return 512 + o if y < 0 else (1024 - o) & 1023
+
+
+def dial(mode, knob):
+    name, accent, hint = DL_MODES[mode]
+    r = DL_R
+    lx = r - text_w("font_m", name, 0) // 2
+    ly = text_y("font_m", r)
+    kx, ky = dial_point(knob, DL_TICK * 16, r * 16, r * 16)
+
+    def fn(px, py):
+        dx, dy = px * 16 + 8 - r * 16, py * 16 + 8 - r * 16
+        d = isqrt(dx * dx + dy * dy)
+        cov = clamp(r * 16 + 8 - d, 0, 16)
+        if not cov:
+            return C_BLACK
+        c = glass(px, py, 2 * r)
+        c = mix(rim(px, py, 2 * r), c, clamp(d - (r * 16 - 24), 0, 16))
+        # 24 ticks round the ring, and the knob, in the mode's colour
+        a = dial_angle(dx, dy)
+        tx, ty = dial_point((a * 24 + 512) // 1024 * 1024 // 24, DL_TICK * 16, r * 16, r * 16)
+        c = mix(M_ARROW, c, clamp(40 - isqrt((dx + r * 16 - tx) ** 2 + (dy + r * 16 - ty) ** 2),
+                                  0, 16))
+        kd = isqrt((px * 16 + 8 - kx) ** 2 + (py * 16 + 8 - ky) ** 2)
+        c = mix(accent, c, clamp((14 * 16 - kd) // 40, 0, 5))  # its glow
+        c = mix(accent, c, clamp(7 * 16 + 8 - kd, 0, 16))
+        # the core, sunk, with the mode's name
+        core = clamp(DL_IN * 16 + 8 - d, 0, 16)
+        if core:
+            cc = shade(CORE_TOP, CORE_BOT, px, py - (r - DL_IN), 2 * DL_IN)
+            ink = text_ink("font_m", name, 0, lx, ly, px, py)
+            cc = mix(C_WHITE, cc, ink + (ink >> 3))
+            c = mix(cc, c, core)
+            c = mix(M_DIV, c, clamp(16 - abs(d - DL_IN * 16), 0, 10))  # the core's edge
+        return mix(c, C_BLACK, cov)
+    paint(DL_X - r, DL_Y - r, 2 * r, 2 * r, fn)
+
+
+def dial_page(mode=0, knob=40):
+    fill(0, 0, W, H, C_BLACK)
+    text(20, text_y("font_m", 22), 92, "L", "font_m", "Dial", 0, C_WHITE, C_BLACK)
+    rrect(W - 16 - 36, 8, 36, 4, 32, C_GRAY, C_BLACK)
+    text(20, text_y("font_s", 46), 280, "L", "font_s", DL_MODES[mode][2], 0, C_GRAY, C_BLACK)
+    dial(mode, knob)
+    sx, sw = SP_X, (W - 2 * SP_X) // 4
+    rrect(sx, DL_SEG_Y, W - 2 * SP_X, DL_SEG_H, 128, C_TILE, C_BLACK)
+    rrect(sx + mode * sw + 2, DL_SEG_Y + 2, sw - 4, DL_SEG_H - 4, 112, C_FILL, C_TILE)
+    for i, (n, _, _) in enumerate(DL_MODES):
+        text(sx + i * sw + 4, text_y("font_s", DL_SEG_Y + DL_SEG_H // 2), sw - 8, "C", "font_s", n,
+             0, C_WHITE if i == mode else C_GRAY, C_FILL if i == mode else C_TILE)
+    dots = len(deck_pages()) + 3
+    x0 = W // 2 - (dots - 1) * 7 - 4
+    for i in range(dots):
+        rrect(x0 + i * 14, 454, 8, 8, 64, C_WHITE if i == dots - 2 else C_GRAY3, C_BLACK)
 
 
 def show(left=False, warn=False, label=None):
@@ -672,6 +766,12 @@ def main():
         deck(n)
         save(f"shortcuts_{name.lower()}")
         pads.append(shots.pop())
+    dial_page(0, 40)
+    save("dial")
+    pads.append(shots.pop())
+    dial_page(2, 300)
+    save("dial_volume")
+    shots.pop()
     gamepad()
     save("game_pad")
     pads.append(shots.pop())

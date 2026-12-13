@@ -4,6 +4,7 @@
 
 #include "ft6336_frame.h"
 #include "gestures.h"
+#include "dial.h"
 #include "layout.h"
 
 struct totals {
@@ -464,6 +465,26 @@ int main(void) {
     CHECK("zone strip right", ui_zone_at(UI_W - 1, 200, true) == ZONE_STRIP &&
                                   ui_zone_at(UI_W - UI_STRIP_W, UI_H - 1, true) == ZONE_STRIP &&
                                   ui_zone_at(UI_W - 1, 0, true) == ZONE_PULL);
+    /* Dial angles: clockwise from 12 o'clock in 1024ths of a turn, y down;
+     * within 2 of the true value at the octants and a 30-degree point. */
+    CHECK("dial angle axes", dial_angle(0, -50) == 0 && dial_angle(50, 0) == 256 &&
+                                 dial_angle(0, 50) == 512 && dial_angle(-50, 0) == 768);
+    CHECK("dial angle diagonals",
+          abs(dial_angle(40, -40) - 128) <= 2 && abs(dial_angle(40, 40) - 384) <= 2 &&
+              abs(dial_angle(-40, 40) - 640) <= 2 && abs(dial_angle(-40, -40) - 896) <= 2);
+    /* 30 degrees (85.3): x = 50, y = -86.6 */
+    CHECK("dial angle 30",
+          abs(dial_angle(50, -87) - 85) <= 2 && abs(dial_angle(-50, -87) - 939) <= 2);
+    CHECK("dial delta wraps", dial_delta(1000, 20) == 44 && dial_delta(20, 1000) == -44 &&
+                                  dial_delta(0, 511) == 511 && dial_delta(0, 512) == -512);
+    CHECK("dial sin", dial_sin(0) == 0 && dial_sin(256) == 4096 && dial_sin(512) == 0 &&
+                          dial_sin(768) == -4096 && abs(dial_sin(85) - 2048) <= 8 &&
+                          abs(dial_sin(384) - 2896) <= 2 && dial_sin(1024 + 256) == 4096);
+    int px16, py16;
+
+    dial_point(256, 1600, 3200, 3200, &px16, &py16);
+    CHECK("dial point", px16 == 4800 && py16 == 3200);
+
     /* Palm guard: the bottom edge of the area only; the strip keeps its
      * whole length, whichever side it is on. */
     CHECK("palm edge", ui_palm_at(160, UI_H - 1, false) &&

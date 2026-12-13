@@ -28,6 +28,7 @@
 #include <zephyr/input/input.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
+#include <zephyr/sys/atomic.h>
 
 #include "ui.h" /* first: NEXUS_HOST_BLE picks the headers below */
 
@@ -40,6 +41,7 @@
 #include <zmk/endpoints.h>
 #endif
 
+#include "dial.h"
 #include "ft6336_frame.h"
 #include "gestures.h"
 #include "layout.h"
@@ -106,6 +108,8 @@ struct tp_data {
     bool strip_tap;        /* a lone finger on the strip that hasn't moved: maybe a tap */
     uint32_t strip_t;      /* when it landed */
     int16_t rel[4];        /* x, y, wheel, pan not sent yet (Bluetooth busy) */
+    int16_t dial_rem;      /* the jog dial's scroll not yet a wheel unit, 1/16 */
+    bool dial_ctrl;        /* Ctrl (INPUT_BTN_5) held for the dial's zoom */
     uint32_t held_t;       /* since when */
     uint32_t sent_t;       /* when movement last went */
     struct k_work_delayable send_work;
@@ -305,10 +309,64 @@ static void send_rel(struct tp_data *data, bool now) {
     }
 }
 
+static void add_rel(struct tp_data *data, int16_t x, int16_t y, int16_t w, int16_t h);
+
+/*
+ * The jog dial (ui.c): its scroll, in 1/16 notch, and Ctrl held while it
+ * zooms. Asked for from the UI thread, sent from send_work, on the same queue
+ * as the finger's own movement, so the two never race. Ctrl goes down before
+ * the dial's wheel and up after it, as a pinch's does.
+ */
+static atomic_t dial_wheel16;
+static atomic_t dial_ctrl_want;
+static struct tp_data *dial_tp;
+
+void trackpad_dial_wheel(int16_t v) {
+    if (dial_tp) {
+        atomic_add(&dial_wheel16, v);
+        k_work_reschedule(&dial_tp->send_work, K_NO_WAIT);
+    }
+}
+
+void trackpad_dial_ctrl(bool held) {
+    if (dial_tp) {
+        atomic_set(&dial_ctrl_want, held);
+        k_work_reschedule(&dial_tp->send_work, K_NO_WAIT);
+    }
+}
+
+static void dial_flush(struct tp_data *data) {
+    bool ctrl = atomic_get(&dial_ctrl_want);
+    int v = atomic_clear(&dial_wheel16);
+
+    if (ctrl && !data->dial_ctrl) {
+        send_rel(data, true);
+        input_report_key(data->dev, INPUT_BTN_5, 1, true, K_FOREVER);
+        data->dial_ctrl = true;
+    }
+    if (v) {
+        int u;
+
+        data->dial_rem = CLAMP(data->dial_rem + v * units_per_notch(false), -32000, 32000);
+        u = data->dial_rem / 16;
+        data->dial_rem -= u * 16;
+        if (u) {
+            add_rel(data, 0, 0, CLAMP(u, INT16_MIN, INT16_MAX), 0);
+        }
+    }
+    if (!ctrl && data->dial_ctrl) {
+        send_rel(data, true); /* the last of the zoom first */
+        input_report_key(data->dev, INPUT_BTN_5, 0, true, K_FOREVER);
+        data->dial_ctrl = false;
+    }
+}
+
 static void send_work_fn(struct k_work *work) {
     struct k_work_delayable *dwork = k_work_delayable_from_work(work);
+    struct tp_data *data = CONTAINER_OF(dwork, struct tp_data, send_work);
 
-    send_rel(CONTAINER_OF(dwork, struct tp_data, send_work), false);
+    dial_flush(data);
+    send_rel(data, false);
 }
 
 static void add_rel(struct tp_data *data, int16_t x, int16_t y, int16_t w, int16_t h) {
@@ -655,6 +713,7 @@ static int tp_init(const struct device *dev) {
     gestures_init(&data->g, &gcfg);
     k_work_init_delayable(&data->work, tp_work);
     k_work_init_delayable(&data->send_work, send_work_fn);
+    dial_tp = data;
 
     if (cfg->reset_gpio.port) {
         err = gpio_pin_configure_dt(&cfg->reset_gpio, GPIO_OUTPUT_ACTIVE);

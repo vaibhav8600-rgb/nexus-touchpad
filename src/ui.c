@@ -79,6 +79,7 @@
 #endif
 
 #include "deck.h"
+#include "dial.h"
 #include "gamepad.h"
 #include "font_aa.h"
 #include "icons_aa.h"
@@ -1259,10 +1260,10 @@ static int key_hit(int x, int y) {
     return -1;
 }
 
-/* One dot per page, the trackpad first and the game pad last, the one
- * showing white. */
+/* One dot per page: the trackpad, the shortcut pages, the dial and the game
+ * pad, the one showing white. */
 static void draw_dots(void) {
-    int n = deck_page_count + 2, x0 = UI_W / 2 - (n - 1) * 7 - 4;
+    int n = deck_page_count + 3, x0 = UI_W / 2 - (n - 1) * 7 - 4;
 
     for (int i = 0; i < n; i++) {
         rrect(x0 + i * 14, DOTS_Y - 4, 8, 8, 64, i == deck_page + 1 ? C_WHITE : C_GRAY3, C_BLACK);
@@ -1298,7 +1299,7 @@ static void deck_status(void) {
  * its own. A finger landing anywhere else turns the page or pulls the control
  * center, as on the shortcut pages.
  */
-#define PAD_PAGE deck_page_count /* after the shortcut pages */
+#define PAD_PAGE (deck_page_count + 1) /* last: after the shortcut pages and the dial */
 #define GP_SYS_Y 112             /* Games, Back, Start */
 #define GP_SYS_R 22
 #define GP_SYS_X(i) (80 + (i) * 80)
@@ -1626,9 +1627,334 @@ static bool pad_touch(uint8_t id, enum ui_touch phase, int16_t x, int16_t y) {
     return true;
 }
 
+/* --- jog dial: the page before the game pad ------------------------------------ */
+
+/*
+ * A glass ring turned with one finger, Apple style like the game pad: 24
+ * ticks, a knob dot in the mode's colour, the mode's name in a sunk centre,
+ * and a segmented control under it. Scroll (a flick keeps it gliding), Tabs
+ * and Volume (one click per detent), Zoom (Ctrl + wheel, as a pinch). Tap
+ * the centre, or a segment, to change. Clockwise is down, next, louder and
+ * in. Angles: dial.h. tools/render_screens.py draws the same.
+ */
+#define DIAL_PAGE deck_page_count
+#define DL_X 160
+#define DL_Y 236
+#define DL_R 128
+#define DL_IN 56   /* the centre */
+#define DL_TICK 114 /* radius of the ticks and the knob */
+#define DL_SEG_Y 392
+#define DL_SEG_H 32
+#define DL_SLOP 14 /* px outside the ring that still turns it */
+#define DL_GLIDE_MIN 400 /* 1024ths of a turn a second: slower lifts don't glide */
+#define DL_GLIDE_MS 10
+
+enum { DM_SCROLL, DM_TABS, DM_VOLUME, DM_ZOOM, DM_COUNT };
+
+static const struct {
+    const char *name, *hint;
+    uint16_t accent;
+    uint8_t step; /* 1024ths of a turn per click (per notch when scrolling) */
+} dial_modes[DM_COUNT] = {
+    {"Scroll", "Turn to scroll, flick to glide", RGB(10, 132, 255), 43},
+    {"Tabs", "Turn for the next or previous tab", RGB(94, 92, 230), 85},
+    {"Volume", "Turn for louder or quieter", RGB(48, 209, 88), 43},
+    {"Zoom", "Turn to zoom in or out", RGB(255, 149, 0), 57},
+};
+
+static const struct rgb CORE_TOP = {18, 18, 20}, CORE_BOT = {40, 40, 44}; /* sunk */
+
+static uint8_t dial_mode;
+static int dial_knob16;      /* the knob's angle, 1/16 of a 1024th */
+static int dial_knob_drawn;  /* where it was last drawn, 1024ths */
+
+/* The finger turning the dial, or tapping its centre. */
+static struct {
+    uint8_t id;
+    bool ring, core;
+    int prev;        /* its last angle */
+    int acc;         /* turn not yet a click: 1/16 for Scroll, else 1024ths */
+    int16_t x0, y0, x, y;
+    uint32_t t;      /* its last move */
+    int vel;         /* 1024ths of a turn a second, smoothed */
+} df = {GP_NO_ID};
+
+static int glide_vel;
+
+static struct k_work_q ui_q; /* defined with the status events below */
+
+struct dial_look {
+    int ox, oy; /* this box within the dial's */
+    int knob;
+    uint8_t mode;
+};
+
+static uint16_t dial_px(int px, int py, const void *p) {
+    const struct dial_look *l = p;
+    int r = DL_R;
+
+    px += l->ox;
+    py += l->oy;
+    int dx = px * 16 + 8 - r * 16, dy = py * 16 + 8 - r * 16;
+    int d = isqrt(dx * dx + dy * dy), cov = CLAMP(r * 16 + 8 - d, 0, 16);
+
+    if (!cov) {
+        return C_BLACK;
+    }
+    uint16_t c = shade(M_TOP, M_BOT, px, py, 2 * r);
+
+    c = mix(shade(M_RIM_TOP, M_RIM_BOT, px, py, 2 * r), c, CLAMP(d - (r * 16 - 24), 0, 16));
+    if (abs(d - DL_TICK * 16) < 16 * 16) {
+        /* the nearest of 24 ticks, and the knob with its glow */
+        int a = dial_angle(dx, dy), tx, ty, kx, ky;
+
+        dial_point((a * 24 + 512) / 1024 * 1024 / 24, DL_TICK * 16, r * 16, r * 16, &tx, &ty);
+        tx -= r * 16;
+        ty -= r * 16;
+        c = mix(M_ARROW, c,
+                CLAMP(40 - (int)isqrt((dx - tx) * (dx - tx) + (dy - ty) * (dy - ty)), 0, 16));
+        dial_point(l->knob, DL_TICK * 16, r * 16, r * 16, &kx, &ky);
+        kx -= r * 16;
+        ky -= r * 16;
+        int kd = isqrt((dx - kx) * (dx - kx) + (dy - ky) * (dy - ky));
+
+        c = mix(dial_modes[l->mode].accent, c, CLAMP((14 * 16 - kd) / 40, 0, 5));
+        c = mix(dial_modes[l->mode].accent, c, CLAMP(7 * 16 + 8 - kd, 0, 16));
+    }
+    int core = CLAMP(DL_IN * 16 + 8 - d, 0, 16);
+
+    if (core) {
+        const char *s = dial_modes[l->mode].name;
+        uint16_t cc = shade(CORE_TOP, CORE_BOT, px, py - (r - DL_IN), 2 * DL_IN);
+        int ink = text_ink(&font_m, s, 0, r - text_w(&font_m, s, 0) / 2, text_y(&font_m, r), px,
+                           py);
+
+        cc = mix(C_WHITE, cc, ink + (ink >> 3));
+        c = mix(cc, c, core);
+        c = mix(M_DIV, c, CLAMP(16 - abs(d - DL_IN * 16), 0, 10)); /* the centre's edge */
+    }
+    return mix(c, C_BLACK, cov);
+}
+
+static bool dial_shown(void) {
+    return panel && page == PAGE_DECK && deck_page == DIAL_PAGE;
+}
+
+/* A box of the dial: x, y, w, h within it. */
+static void dial_box(int x, int y, int w, int h) {
+    if (x < 0) {
+        w += x;
+        x = 0;
+    }
+    if (y < 0) {
+        h += y;
+        y = 0;
+    }
+    w = MIN(w, 2 * DL_R - x);
+    h = MIN(h, 2 * DL_R - y);
+
+    const struct dial_look l = {x, y, dial_knob_drawn, dial_mode};
+
+    if (w > 0 && h > 0) {
+        paint(DL_X - DL_R + x, DL_Y - DL_R + y, w, h, dial_px, &l);
+    }
+}
+
+/* Around the knob at angle a. */
+static void dial_knob_box(int a) {
+    int kx, ky;
+
+    dial_point(a, DL_TICK * 16, DL_R * 16, DL_R * 16, &kx, &ky);
+    dial_box(kx / 16 - 15, ky / 16 - 15, 30, 30);
+}
+
+/* The knob has moved: redraw where it was and where it is. */
+static void dial_knob_update(void) {
+    int now = (dial_knob16 >> 4) & (DIAL_TURN - 1), was = dial_knob_drawn;
+
+    if (!dial_shown() || abs(dial_delta(was, now)) < 6) {
+        return;
+    }
+    dial_knob_drawn = now;
+    dial_knob_box(was);
+    dial_knob_box(now);
+}
+
+static void draw_dial_mode(void) {
+    int sw = (UI_W - 2 * SP_X) / DM_COUNT;
+
+    text(20, text_y(&font_s, 46), 280, AL_LEFT, &font_s, dial_modes[dial_mode].hint, 0, C_GRAY,
+         C_BLACK);
+    rrect(SP_X, DL_SEG_Y, UI_W - 2 * SP_X, DL_SEG_H, 8 * 16, C_TILE, C_BLACK);
+    rrect(SP_X + dial_mode * sw + 2, DL_SEG_Y + 2, sw - 4, DL_SEG_H - 4, 7 * 16, C_FILL, C_TILE);
+    for (int i = 0; i < DM_COUNT; i++) {
+        text(SP_X + i * sw + 4, text_y(&font_s, DL_SEG_Y + DL_SEG_H / 2), sw - 8, AL_CENTER,
+             &font_s, dial_modes[i].name, 0, i == dial_mode ? C_WHITE : C_GRAY,
+             i == dial_mode ? C_FILL : C_TILE);
+    }
+}
+
+static void draw_dial(void) {
+    page = PAGE_DECK;
+    fill(0, 0, UI_W, UI_H, C_BLACK);
+    text(20, text_y(&font_m, 22), 92, AL_LEFT, &font_m, "Dial", 0, C_WHITE, C_BLACK);
+    rrect(UI_W - 16 - 36, 8, 36, 4, 32, C_GRAY, C_BLACK); /* pull the control center from here */
+    dial_knob_drawn = (dial_knob16 >> 4) & (DIAL_TURN - 1);
+    dial_box(0, 0, 2 * DL_R, 2 * DL_R);
+    draw_dial_mode();
+    draw_dots();
+    deck_status();
+}
+
+static void dial_set_mode(int m) {
+    if (m == dial_mode) {
+        return;
+    }
+    dial_mode = m;
+    df.acc = 0;
+    if (df.ring) {
+        trackpad_dial_ctrl(m == DM_ZOOM); /* a finger still on the ring */
+    }
+    if (dial_shown()) {
+        draw_dial_mode();
+        dial_box(DL_R - DL_IN, DL_R - DL_IN, 2 * DL_IN, 2 * DL_IN); /* the name */
+        dial_knob_box(dial_knob_drawn);                         /* its colour */
+    }
+}
+
+/* d 1024ths of a turn (d16: in 1/16 of those), clockwise positive. */
+static void dial_turn16(int d16) {
+    const int step = dial_modes[dial_mode].step;
+
+    dial_knob16 += d16;
+    if (dial_mode == DM_SCROLL) {
+        /* 1/16 notch per step/16: clockwise scrolls down */
+        int n;
+
+        df.acc += d16;
+        n = df.acc / step;
+        df.acc -= n * step;
+        if (n) {
+            trackpad_dial_wheel(CLAMP(-n, INT16_MIN, INT16_MAX));
+        }
+    } else {
+        df.acc += d16 / 16;
+        while (df.acc >= step || df.acc <= -step) {
+            bool cw = df.acc > 0;
+
+            df.acc += cw ? -step : step;
+            if (dial_mode == DM_TABS) {
+                dial_key(cw ? DIAL_TAB_NEXT : DIAL_TAB_PREV);
+            } else if (dial_mode == DM_VOLUME) {
+                dial_key(cw ? DIAL_VOL_UP : DIAL_VOL_DOWN);
+            } else {
+                trackpad_dial_wheel(cw ? 16 : -16); /* Ctrl is held: a notch zooms */
+            }
+        }
+    }
+    dial_knob_update();
+}
+
+static void glide_fn(struct k_work *work);
+static K_WORK_DELAYABLE_DEFINE(glide_work, glide_fn);
+
+/* A flick in Scroll keeps it turning, slowing down, as on the trackpad. */
+static void glide_fn(struct k_work *work) {
+    if (!dial_shown() || dial_mode != DM_SCROLL || abs(glide_vel) < DL_GLIDE_MIN / 4) {
+        glide_vel = 0;
+        return;
+    }
+    dial_turn16(glide_vel * 16 * DL_GLIDE_MS / 1000);
+    glide_vel = glide_vel * 31 / 32;
+    k_work_reschedule_for_queue(&ui_q, &glide_work, K_MSEC(DL_GLIDE_MS));
+}
+
+/* Let go of everything: leaving the page, the panel closing. */
+static void dial_release(void) {
+    glide_vel = 0;
+    k_work_cancel_delayable(&glide_work);
+    if (df.ring) {
+        trackpad_dial_ctrl(false);
+    }
+    df.id = GP_NO_ID;
+    df.ring = df.core = false;
+}
+
+/* A finger on the dial's page. True if it is the dial's; false leaves it to
+ * the page (turning, the pull). */
+static bool dial_touch(uint8_t id, enum ui_touch phase, int16_t x, int16_t y) {
+    int dx = x - DL_X, dy = y - DL_Y, r2 = dx * dx + dy * dy;
+    uint32_t now = k_uptime_get_32();
+
+    if (phase == UI_DOWN) {
+        if (df.id != GP_NO_ID) {
+            return r2 <= (DL_R + DL_SLOP) * (DL_R + DL_SLOP); /* one finger turns it */
+        }
+        if (y >= DL_SEG_Y - 8 && y < DL_SEG_Y + DL_SEG_H + 8 && x >= SP_X && x < UI_W - SP_X) {
+            dial_set_mode((x - SP_X) * DM_COUNT / (UI_W - 2 * SP_X));
+            return true;
+        }
+        if (r2 > (DL_R + DL_SLOP) * (DL_R + DL_SLOP)) {
+            return false;
+        }
+        glide_vel = 0; /* a touch stops a glide */
+        df.id = id;
+        df.x0 = df.x = x;
+        df.y0 = df.y = y;
+        df.core = r2 < DL_IN * DL_IN;
+        df.ring = !df.core;
+        df.prev = dial_angle(dx, dy);
+        df.t = now;
+        df.vel = 0;
+        df.acc = 0;
+        if (df.ring && dial_mode == DM_ZOOM) {
+            trackpad_dial_ctrl(true);
+        }
+        return true;
+    }
+    if (id != df.id) {
+        return false;
+    }
+    if (phase == UI_MOVE) {
+        df.x = x;
+        df.y = y;
+        if (df.ring) {
+            int a = dial_angle(dx, dy), d = dial_delta(df.prev, a), dt = now - df.t;
+
+            df.prev = a;
+            if (d) {
+                dial_turn16(d * 16);
+                if (dt > 0) {
+                    df.vel = (df.vel * 3 + d * 1000 / dt) / 4;
+                }
+                df.t = now;
+            }
+        }
+        return true;
+    }
+    /* UI_UP */
+    if (df.ring) {
+        trackpad_dial_ctrl(false); /* the end of a zoom, or nothing */
+    }
+    if (df.core && abs(df.x - df.x0) < TAP_PX && abs(df.y - df.y0) < TAP_PX) {
+        dial_set_mode((dial_mode + 1) % DM_COUNT);
+    } else if (df.ring && dial_mode == DM_SCROLL && now - df.t < 60 &&
+               abs(df.vel) >= DL_GLIDE_MIN) {
+        glide_vel = df.vel;
+        k_work_reschedule_for_queue(&ui_q, &glide_work, K_MSEC(DL_GLIDE_MS));
+    }
+    df.id = GP_NO_ID;
+    df.ring = df.core = false;
+    return true;
+}
+
 static void draw_deck(void) {
     uint32_t t = k_uptime_get_32();
 
+    if (deck_page == DIAL_PAGE) {
+        draw_dial();
+        return;
+    }
     if (deck_page == PAD_PAGE) {
         draw_pad();
         return;
@@ -1719,6 +2045,7 @@ static void panel_close(void) {
     uint32_t t = k_uptime_get_32();
 
     pad_release_all();
+    dial_release();
     if (deck) {
         draw_deck();
         return;
@@ -2075,6 +2402,7 @@ static void deck_turn(int dir) {
     int next = deck_page + dir;
 
     pad_release_all(); /* nothing stays held off the game pad */
+    dial_release();
     if (next < 0) {
         deck = false;
         panel_close();
@@ -2133,11 +2461,15 @@ static void panel_touch(uint8_t id, enum ui_touch phase, int16_t x, int16_t y) {
     if (!ready || !panel) {
         pt.down = false;
         pad_release_all();
+        dial_release();
         return;
     }
     /* The game pad takes every finger on its buttons; everything else
      * follows one finger, the first down. */
     if (page == PAGE_DECK && deck_page == PAD_PAGE && pad_touch(id, phase, x, y)) {
+        return;
+    }
+    if (page == PAGE_DECK && deck_page == DIAL_PAGE && dial_touch(id, phase, x, y)) {
         return;
     }
     if (phase == UI_DOWN) {
