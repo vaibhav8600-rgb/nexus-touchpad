@@ -79,6 +79,7 @@
 #endif
 
 #include "deck.h"
+#include "gamepad.h"
 #include "font_aa.h"
 #include "icons_aa.h"
 #include "layout.h"
@@ -1040,19 +1041,19 @@ static void draw_panel(void) {
 
 /* --- settings page --------------------------------------------------------- */
 
-/* Grouped rows, as in iOS Settings: two sliders, two switches, a choice. */
+/* Grouped rows, as in iOS Settings: two sliders, four switches, a choice. */
 #define SP_X 20
 #define SP_W (UI_W - 2 * SP_X)
 #define SP_IN 16
 #define SP_R16 (12 * 16)
-#define SROW_H 56                     /* a slider row */
-#define G1_Y 56
+#define SROW_H 52                     /* a slider row */
+#define G1_Y 52
 #define G1_H (2 * SROW_H)
-#define SWROW_H 48                    /* a switch row */
-#define G2_Y (G1_Y + G1_H + 14)
-#define G2_H (3 * SWROW_H)
-#define G3_Y (G2_Y + G2_H + 14)
-#define G3_H 80
+#define SWROW_H 44                    /* a switch row */
+#define G2_Y (G1_Y + G1_H + 12)
+#define G2_H (4 * SWROW_H)
+#define G3_Y (G2_Y + G2_H + 12)
+#define G3_H 76
 #define HS_W (SP_W - 2 * SP_IN)       /* slider track box */
 #define HS_H 26
 #define KNOB 11                       /* slider knob radius */
@@ -1094,7 +1095,7 @@ static uint16_t hslider_px(int px, int py, const void *p) {
 static void draw_hslider(int r) {
     int vx = KNOB + slider_value(r) * (HS_W - 2 * KNOB) / 1000;
 
-    paint(SP_X + SP_IN, G1_Y + r * SROW_H + 28, HS_W, HS_H, hslider_px, &vx);
+    paint(SP_X + SP_IN, G1_Y + r * SROW_H + SROW_H - HS_H, HS_W, HS_H, hslider_px, &vx);
 }
 
 /* An iOS switch: green with the knob right when on. */
@@ -1107,8 +1108,10 @@ static uint16_t switch_px(int px, int py, const void *p) {
 }
 
 static void draw_switch(int r) {
-    bool on = r == 0 ? nexus_prefs.natural : r == 1 ? nexus_prefs.tap_to_click
-                                                    : nexus_left_handed;
+    bool on = r == 0   ? nexus_prefs.natural
+              : r == 1 ? nexus_prefs.tap_to_click
+              : r == 2 ? nexus_left_handed
+                       : nexus_palm_guard;
 
     paint(SP_X + SP_W - SP_IN - SW_W, G2_Y + r * SWROW_H + (SWROW_H - SW_H) / 2, SW_W, SW_H,
           switch_px, &on);
@@ -1150,10 +1153,10 @@ static void draw_settings(void) {
          C_BLACK);
 
     rrect(SP_X, G1_Y, SP_W, G1_H, SP_R16, C_TILE, C_BLACK);
-    row_label(G1_Y, 18, "Pointer speed");
+    row_label(G1_Y, 16, "Pointer speed");
     draw_hslider(0);
     fill(SP_X + SP_IN, G1_Y + SROW_H, SP_W - SP_IN, 1, C_FILL);
-    row_label(G1_Y + SROW_H, 18, "Scroll speed");
+    row_label(G1_Y + SROW_H, 16, "Scroll speed");
     draw_hslider(1);
 
     rrect(SP_X, G2_Y, SP_W, G2_H, SP_R16, C_TILE, C_BLACK);
@@ -1165,16 +1168,19 @@ static void draw_settings(void) {
     fill(SP_X + SP_IN, G2_Y + 2 * SWROW_H, SP_W - SP_IN, 1, C_FILL);
     row_label(G2_Y + 2 * SWROW_H, SWROW_H / 2, "Left-handed");
     draw_switch(2);
+    fill(SP_X + SP_IN, G2_Y + 3 * SWROW_H, SP_W - SP_IN, 1, C_FILL);
+    row_label(G2_Y + 3 * SWROW_H, SWROW_H / 2, "Palm guard");
+    draw_switch(3);
 
     rrect(SP_X, G3_Y, SP_W, G3_H, SP_R16, C_TILE, C_BLACK);
     row_label(G3_Y, 20, "Dim screen after");
     draw_dim_choice();
 
-    text(0, text_y(&font_s, 438), UI_W, AL_CENTER, &font_s,
+    text(0, text_y(&font_s, 446), UI_W, AL_CENTER, &font_s,
          NEXUS_DONGLE ? "Hold the Dongle tile to pair again"
                       : "Hold the Bluetooth tile to forget its device",
          0, C_GRAY3, C_BLACK);
-    rrect(UI_W / 2 - 60, 458, 120, 5, 40, C_GRAY, C_BLACK); /* home indicator */
+    rrect(UI_W / 2 - 60, 466, 120, 5, 40, C_GRAY, C_BLACK); /* home indicator */
     page = PAGE_SETTINGS;
 }
 
@@ -1221,12 +1227,13 @@ static void key_at(int i, int *x, int *y) {
 }
 
 static void draw_key(int i, bool pressed) {
-    const struct deck_page *pg = &deck_pages[deck_page];
     int x, y;
 
-    if (i < 0 || i >= pg->n) {
-        return;
+    if (deck_page >= deck_page_count || i < 0 || i >= deck_pages[deck_page].n) {
+        return; /* the game pad's page has no keys */
     }
+    const struct deck_page *pg = &deck_pages[deck_page];
+
     uint16_t c = pg->keys[i].color;
     const struct key_look k = {
         &pg->keys[i], pressed ? mix(C_BLACK, c, 6) : c,
@@ -1238,6 +1245,9 @@ static void draw_key(int i, bool pressed) {
 
 /* The key under (x, y), or -1. */
 static int key_hit(int x, int y) {
+    if (deck_page >= deck_page_count) {
+        return -1;
+    }
     for (int i = 0; i < deck_pages[deck_page].n; i++) {
         int kx, ky;
 
@@ -1249,9 +1259,10 @@ static int key_hit(int x, int y) {
     return -1;
 }
 
-/* One dot per page, the trackpad first, the one showing white. */
+/* One dot per page, the trackpad first and the game pad last, the one
+ * showing white. */
 static void draw_dots(void) {
-    int n = deck_page_count + 1, x0 = UI_W / 2 - (n - 1) * 7 - 4;
+    int n = deck_page_count + 2, x0 = UI_W / 2 - (n - 1) * 7 - 4;
 
     for (int i = 0; i < n; i++) {
         rrect(x0 + i * 14, DOTS_Y - 4, 8, 8, 64, i == deck_page + 1 ? C_WHITE : C_GRAY3, C_BLACK);
@@ -1272,9 +1283,240 @@ static void deck_status(void) {
     }
 }
 
+/* --- game pad: the shortcut pad's last page ---------------------------------- */
+
+/*
+ * A D-pad and A / B at the bottom, where thumbs reach, and three pills at the
+ * top. Each button is held as long as a finger is on it, two fingers at once,
+ * and a finger can roll from one D-pad direction (or button) to the next.
+ * What they send is in gamepad.h: NEXUS actions through the dongle, keys on
+ * its own. A finger landing anywhere else turns the page or pulls the control
+ * center, as on the shortcut pages.
+ */
+#define PAD_PAGE deck_page_count /* after the shortcut pages */
+#define GP_PILL_Y 60
+#define GP_PILL_H 40
+#define GP_PILL_W 88
+#define GP_PILL_X(i) (16 + (i) * (GP_PILL_W + 12))
+#define GP_ARM 52       /* D-pad arm width; the cross is three across */
+#define GP_DX 90        /* D-pad centre */
+#define GP_DY 330
+#define GP_R 34         /* A and B */
+#define GP_AX 218
+#define GP_AY 364
+#define GP_BX 278
+#define GP_BY 298
+#define GP_SLOP 12      /* px around a button that still hits it */
+#define GP_CENTRE PAD_COUNT /* on the D-pad's middle: no direction yet */
+#define GP_NONE (-1)
+#define GP_NO_ID 0xFF
+
+#define PAD_LABEL(name, label, act, key) label,
+static const char *const pad_label[] = {PAD_BUTTONS(PAD_LABEL)};
+#undef PAD_LABEL
+
+static uint16_t pad_down; /* buttons held: drawn lit */
+
+/* Up to two fingers on the buttons, each on one (or GP_NONE). */
+static struct {
+    uint8_t id;
+    int8_t btn;
+} pad_f[2] = {{GP_NO_ID, GP_NONE}, {GP_NO_ID, GP_NONE}};
+
+/* On its own the touchpad has no Game Center to open: that pill is dim. */
+static bool pad_off(int b) {
+    return !NEXUS_DONGLE && b == PAD_GAMES;
+}
+
+/* The cross, an arrow in each arm, the held arm lit. Origin: its top left. */
+static uint16_t dpad_px(int px, int py, const void *p) {
+    uint16_t down = *(const uint16_t *)p;
+    int a = GP_ARM, s = 3 * GP_ARM;
+    int cov = MAX(rr_cover(px - a, py, a, s, 12 * 16), rr_cover(px, py - a, s, a, 12 * 16));
+
+    if (!cov) {
+        return C_BLACK;
+    }
+    int dx16 = px * 16 + 8 - s * 8, dy16 = py * 16 + 8 - s * 8;
+    bool vert = abs(dy16) >= abs(dx16);
+    int dir = vert ? (dy16 < 0 ? PAD_UP : PAD_DOWN) : (dx16 < 0 ? PAD_LEFT : PAD_RIGHT);
+    bool middle = abs(dx16) < a * 8 && abs(dy16) < a * 8;
+    uint16_t c = !middle && (down & BIT(dir)) ? C_BLUE : C_TILE;
+
+    /* The arrow: a triangle pointing out, its tip 14 px from the arm's end,
+     * 22 px wide at its base. Anti-aliased along its sides. */
+    int u16 = vert ? abs(dy16) : abs(dx16), v16 = vert ? abs(dx16) : abs(dy16);
+    int tip16 = (s / 2 - 14) * 16, base16 = tip16 - 14 * 16;
+
+    if (!middle && u16 >= base16 && u16 <= tip16) {
+        int half16 = (tip16 - u16) * 11 / 14;
+        int ink = CLAMP(half16 - v16 + 8, 0, 16);
+
+        c = mix(C_WHITE, c, ink);
+    }
+    return mix(c, C_BLACK, cov);
+}
+
+struct gp_round {
+    int r;
+    uint16_t c;
+    const char *s;
+    int lx, ly;
+};
+
+static uint16_t round_px(int px, int py, const void *p) {
+    const struct gp_round *b = p;
+    int ink = text_ink(&font_m, b->s, 0, b->lx, b->ly, px, py);
+    uint16_t c = mix(C_WHITE, b->c, ink + (ink >> 3));
+
+    return mix(c, C_BLACK, disc(px, py, b->r * 16, b->r * 16, b->r * 16));
+}
+
+static bool pad_shown(void) {
+    return panel && page == PAGE_DECK && deck_page == PAD_PAGE;
+}
+
+static void draw_pad_btn(int b) {
+    if (!pad_shown() || b < 0 || b >= PAD_COUNT) {
+        return;
+    }
+    bool on = pad_down & BIT(b);
+
+    if (b <= PAD_RIGHT) {
+        uint16_t d = pad_down;
+
+        paint(GP_DX - 3 * GP_ARM / 2, GP_DY - 3 * GP_ARM / 2, 3 * GP_ARM, 3 * GP_ARM, dpad_px,
+              &d);
+    } else if (b == PAD_A || b == PAD_B) {
+        /* A blue, B red, as a console's cross and circle; lighter held. */
+        uint16_t c = b == PAD_A ? K_BLUE : K_RED;
+        const struct gp_round r = {GP_R, on ? mix(C_WHITE, c, 5) : c, pad_label[b],
+                                   GP_R - text_w(&font_m, pad_label[b], 0) / 2,
+                                   text_y(&font_m, GP_R)};
+
+        paint((b == PAD_A ? GP_AX : GP_BX) - GP_R, (b == PAD_A ? GP_AY : GP_BY) - GP_R, 2 * GP_R,
+              2 * GP_R, round_px, &r);
+    } else {
+        int i = b - PAD_GAMES, x = GP_PILL_X(i);
+        uint16_t bg = on && !pad_off(b) ? C_GRAY3 : C_TILE;
+
+        rrect(x, GP_PILL_Y, GP_PILL_W, GP_PILL_H, GP_PILL_H * 8, bg, C_BLACK);
+        text(x + 8, text_y(&font_s, GP_PILL_Y + GP_PILL_H / 2), GP_PILL_W - 16, AL_CENTER, &font_s,
+             pad_label[b], 0, pad_off(b) ? C_GRAY3 : C_WHITE, bg);
+    }
+}
+
+static void draw_pad(void) {
+    page = PAGE_DECK; /* first: draw_pad_btn draws only on this page */
+    fill(0, 0, UI_W, UI_H, C_BLACK);
+    text(20, text_y(&font_m, 22), 96, AL_LEFT, &font_m, "Game pad", 0, C_WHITE, C_BLACK);
+    rrect(UI_W - 16 - 36, 8, 36, 4, 32, C_GRAY, C_BLACK); /* pull the control center from here */
+    for (int b = PAD_RIGHT; b < PAD_COUNT; b++) {
+        draw_pad_btn(b);
+    }
+    text(0, text_y(&font_s, 160), UI_W, AL_CENTER, &font_s,
+         NEXUS_DONGLE ? "Plays the games on the NEXUS dongle" : "Arrows, X, Z, Enter and Esc", 0,
+         C_GRAY, C_BLACK);
+    draw_dots();
+    deck_status();
+}
+
+/* The button under (x, y): a D-pad direction (GP_CENTRE on its middle), A,
+ * B, a pill, or GP_NONE. */
+static int pad_hit(int x, int y) {
+    int dx = x - GP_DX, dy = y - GP_DY, h = 3 * GP_ARM / 2 + GP_SLOP, r = GP_R + GP_SLOP;
+
+    if (abs(dx) <= h && abs(dy) <= h) {
+        if (abs(dx) < 10 && abs(dy) < 10) {
+            return GP_CENTRE;
+        }
+        return abs(dy) >= abs(dx) ? (dy < 0 ? PAD_UP : PAD_DOWN) : (dx < 0 ? PAD_LEFT : PAD_RIGHT);
+    }
+    if ((x - GP_AX) * (x - GP_AX) + (y - GP_AY) * (y - GP_AY) <= r * r) {
+        return PAD_A;
+    }
+    if ((x - GP_BX) * (x - GP_BX) + (y - GP_BY) * (y - GP_BY) <= r * r) {
+        return PAD_B;
+    }
+    for (int i = 0; i < 3; i++) {
+        if (x >= GP_PILL_X(i) - 6 && x < GP_PILL_X(i) + GP_PILL_W + 6 && y >= GP_PILL_Y - 8 &&
+            y < GP_PILL_Y + GP_PILL_H + 8) {
+            return PAD_GAMES + i;
+        }
+    }
+    return GP_NONE;
+}
+
+static bool real_btn(int b) {
+    return b >= 0 && b < PAD_COUNT;
+}
+
+/* The finger in slot is now on b: release what it left and press what it
+ * reached, unless the other finger holds that too. */
+static void pad_set(int slot, int b) {
+    int old = pad_f[slot].btn, other = pad_f[!slot].btn;
+
+    if (old == b) {
+        return;
+    }
+    pad_f[slot].btn = b;
+    if (real_btn(old) && other != old) {
+        pad_down &= ~BIT(old);
+        pad_key(old, false);
+        draw_pad_btn(old);
+    }
+    if (real_btn(b) && other != b) {
+        pad_down |= BIT(b);
+        pad_key(b, true);
+        draw_pad_btn(b);
+    }
+}
+
+/* Let go of everything: leaving the page, the panel closing. */
+static void pad_release_all(void) {
+    for (int i = 0; i < 2; i++) {
+        pad_set(i, GP_NONE);
+        pad_f[i].id = GP_NO_ID;
+    }
+}
+
+/* A finger on the game pad's page. True if it is a button's; false leaves it
+ * to the page (turning, the pull). */
+static bool pad_touch(uint8_t id, enum ui_touch phase, int16_t x, int16_t y) {
+    int slot = pad_f[0].id == id ? 0 : pad_f[1].id == id ? 1 : -1;
+
+    if (phase == UI_DOWN) {
+        int b = pad_hit(x, y);
+
+        if (b == GP_NONE) {
+            return false;
+        }
+        slot = pad_f[0].id == GP_NO_ID ? 0 : pad_f[1].id == GP_NO_ID ? 1 : -1;
+        if (slot >= 0) {
+            pad_f[slot].id = id;
+            pad_set(slot, b);
+        }
+        return true; /* a third finger on a button: nothing */
+    }
+    if (slot < 0) {
+        return false;
+    }
+    if (phase == UI_MOVE) {
+        pad_set(slot, pad_hit(x, y)); /* rolls to the next, or lets go off the buttons */
+    } else {
+        pad_set(slot, GP_NONE);
+        pad_f[slot].id = GP_NO_ID;
+    }
+    return true;
+}
+
 static void draw_deck(void) {
     uint32_t t = k_uptime_get_32();
 
+    if (deck_page == PAD_PAGE) {
+        draw_pad();
+        return;
+    }
     fill(0, 0, UI_W, UI_H, C_BLACK);
     text(20, text_y(&font_m, 22), 200, AL_LEFT, &font_m, deck_pages[deck_page].name, 0, C_WHITE,
          C_BLACK);
@@ -1357,6 +1599,7 @@ static void deep_sleep(void) {
 static void panel_close(void) {
     uint32_t t = k_uptime_get_32();
 
+    pad_release_all();
     if (deck) {
         draw_deck();
         return;
@@ -1439,6 +1682,9 @@ static int ui_settings_set(const char *name, size_t len, settings_read_cb read_c
     } else if (settings_name_steq(name, "left", NULL) && len == sizeof(v) &&
                read_cb(cb_arg, &v, sizeof(v)) == sizeof(v)) {
         nexus_left_handed = v != 0;
+    } else if (settings_name_steq(name, "palm", NULL) && len == sizeof(v) &&
+               read_cb(cb_arg, &v, sizeof(v)) == sizeof(v)) {
+        nexus_palm_guard = v != 0;
     } else if (settings_name_steq(name, "dim", NULL) && len == sizeof(d) &&
                read_cb(cb_arg, &d, sizeof(d)) == sizeof(d)) {
         for (int i = 0; i < ARRAY_SIZE(dim_choices); i++) {
@@ -1462,7 +1708,7 @@ static volatile uint8_t want_mode;
 static volatile bool want_strip;
 
 struct touch_msg {
-    uint8_t phase;
+    uint8_t id, phase;
     int16_t x, y;
 };
 
@@ -1517,8 +1763,8 @@ void ui_deck_show(void) {
     }
 }
 
-void ui_panel_touch(enum ui_touch phase, int16_t x, int16_t y) {
-    const struct touch_msg m = {phase, x, y};
+void ui_panel_touch(uint8_t id, enum ui_touch phase, int16_t x, int16_t y) {
+    const struct touch_msg m = {id, phase, x, y};
 
     if (k_msgq_put(&touch_q, &m, K_NO_WAIT) && phase != UI_MOVE) {
         /* Full of moves: a press or lift must not be lost. */
@@ -1532,14 +1778,15 @@ void ui_panel_touch(enum ui_touch phase, int16_t x, int16_t y) {
 enum target {
     T_NONE, T_BT, T_BATTERY, T_SLIDER, T_OUTPUT, T_SCREEN, T_DECK, T_SETTINGS, T_DONE,
     /* the Settings page */
-    T_BACK, T_SPEED, T_SCROLL, T_NATURAL, T_TAP, T_LEFT, T_DIM, T_PAGE,
+    T_BACK, T_SPEED, T_SCROLL, T_NATURAL, T_TAP, T_LEFT, T_PALM, T_DIM, T_PAGE,
     /* the shortcut pad */
     T_KEY, T_PULL,
 };
 
-/* The finger on the control center. */
+/* The finger on the control center: the first one down. */
 static struct {
     bool down;
+    uint8_t id;
     uint8_t target;
     int8_t key;   /* T_KEY: which */
     int16_t x0, y0, x, y;
@@ -1564,6 +1811,7 @@ static enum target hit(int x, int y) {
                : inside(x, y, SP_X, G2_Y, SP_W, SWROW_H)          ? T_NATURAL
                : inside(x, y, SP_X, G2_Y + SWROW_H, SP_W, SWROW_H) ? T_TAP
                : inside(x, y, SP_X, G2_Y + 2 * SWROW_H, SP_W, SWROW_H) ? T_LEFT
+               : inside(x, y, SP_X, G2_Y + 3 * SWROW_H, SP_W, SWROW_H) ? T_PALM
                : inside(x, y, SEG_X, SEG_Y - 8, SEG_W, SEG_H + 16) ? T_DIM
                                                                    : T_PAGE;
     }
@@ -1582,6 +1830,7 @@ static void save_prefs(void) {
     settings_save_one("nexus_ui/prefs", &nexus_prefs, sizeof(nexus_prefs));
     settings_save_one("nexus_ui/dim", &dim_s, sizeof(dim_s));
     settings_save_one("nexus_ui/left", &nexus_left_handed, sizeof(nexus_left_handed));
+    settings_save_one("nexus_ui/palm", &nexus_palm_guard, sizeof(nexus_palm_guard));
 #endif
 }
 
@@ -1658,6 +1907,11 @@ static void tap(enum target t) {
         draw_switch(2);
         save_prefs();
         break;
+    case T_PALM:
+        nexus_palm_guard = !nexus_palm_guard;
+        draw_switch(3);
+        save_prefs();
+        break;
     case T_DIM:
         dim_s = dim_choices[CLAMP((pt.x - SEG_X) * (int)ARRAY_SIZE(dim_choices) / SEG_W, 0,
                                   (int)ARRAY_SIZE(dim_choices) - 1)];
@@ -1701,10 +1955,11 @@ static bool still(void) {
 static void deck_turn(int dir) {
     int next = deck_page + dir;
 
+    pad_release_all(); /* nothing stays held off the game pad */
     if (next < 0) {
         deck = false;
         panel_close();
-    } else if (next < deck_page_count) {
+    } else if (next <= PAD_PAGE) {
         deck_page = next;
         draw_deck();
     }
@@ -1755,9 +2010,23 @@ static void deck_touch(enum ui_touch phase, int16_t x, int16_t y) {
     }
 }
 
-static void panel_touch(enum ui_touch phase, int16_t x, int16_t y) {
+static void panel_touch(uint8_t id, enum ui_touch phase, int16_t x, int16_t y) {
     if (!ready || !panel) {
         pt.down = false;
+        pad_release_all();
+        return;
+    }
+    /* The game pad takes every finger on its buttons; everything else
+     * follows one finger, the first down. */
+    if (page == PAGE_DECK && deck_page == PAD_PAGE && pad_touch(id, phase, x, y)) {
+        return;
+    }
+    if (phase == UI_DOWN) {
+        if (pt.down) {
+            return;
+        }
+        pt.id = id;
+    } else if (!pt.down || id != pt.id) {
         return;
     }
     if (page == PAGE_DECK) {
@@ -1846,11 +2115,12 @@ static void ui_work_fn(struct k_work *work) {
         LOG_INF("control center drawn in %u ms", k_uptime_get_32() - t);
     }
     while (!k_msgq_get(&touch_q, &m, K_NO_WAIT)) {
-        /* Only the latest of a run of moves matters. */
-        if (m.phase == UI_MOVE && !k_msgq_peek(&touch_q, &next) && next.phase == UI_MOVE) {
+        /* Only the latest of a run of moves of one finger matters. */
+        if (m.phase == UI_MOVE && !k_msgq_peek(&touch_q, &next) && next.phase == UI_MOVE &&
+            next.id == m.id) {
             continue;
         }
-        panel_touch(m.phase, m.x, m.y);
+        panel_touch(m.id, m.phase, m.x, m.y);
     }
     if (atomic_test_and_clear_bit(&todo, DO_MODE)) {
         shown_mode = want_mode;

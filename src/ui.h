@@ -29,9 +29,10 @@ bool ui_panel_shown(void);
 /* The shortcut pad, pulled down from the top left corner. Its touches go
  * through ui_panel_touch, as the control center's do. */
 void ui_deck_show(void);
-/* One finger that landed while it was open: taps and the brightness slider.
- * x and y are ignored on UI_UP. */
-void ui_panel_touch(enum ui_touch phase, int16_t x, int16_t y);
+/* A finger (touch ID id) that landed while it was open: taps, the
+ * brightness slider, the game pad's buttons. Every such finger comes here;
+ * only the game pad uses more than the first. x and y are ignored on UI_UP. */
+void ui_panel_touch(uint8_t id, enum ui_touch phase, int16_t x, int16_t y);
 #else
 static inline bool ui_activity(void) { return false; }
 static inline void ui_mode(enum gesture_mode mode) { (void)mode; }
@@ -39,7 +40,8 @@ static inline void ui_strip(bool active) { (void)active; }
 static inline void ui_panel_show(void) {}
 static inline bool ui_panel_shown(void) { return false; }
 static inline void ui_deck_show(void) {}
-static inline void ui_panel_touch(enum ui_touch phase, int16_t x, int16_t y) {
+static inline void ui_panel_touch(uint8_t id, enum ui_touch phase, int16_t x, int16_t y) {
+    (void)id;
     (void)phase;
     (void)x;
     (void)y;

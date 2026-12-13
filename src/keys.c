@@ -7,11 +7,15 @@
  * an input key code (DECK_CODE), which the dongle turns into the same key,
  * or for a key that opens an app, into a macro typing Win+R, the name and
  * Enter (dts/nexus_touchpad/dongle.dtsi, written from shortcuts.c).
+ *
+ * The game pad's buttons (gamepad.h) are held, not tapped: pad_key() sends
+ * the press and the release as the finger lands and lifts.
  */
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 
 #include "deck.h"
+#include "gamepad.h"
 #include "ui.h"
 
 #if NEXUS_DONGLE
@@ -137,6 +141,23 @@ static void key_thread(void *a, void *b, void *c) {
 /* 2 KB, as ZMK's own work queue: the whole key event path (listeners, HID,
  * USB or Bluetooth send) runs on it. */
 K_THREAD_DEFINE(key_sender, 2048, key_thread, NULL, NULL, NULL, 9, 0, 0);
+
+#if NEXUS_DONGLE
+void pad_key(enum pad_btn b, bool down) {
+    /* The dongle turns it into a NEXUS action: games, never the computer. */
+    input_report_key(touch, PAD_CODE(b), down, true, K_FOREVER);
+}
+#else
+#define PAD_KEY(name, label, act, key) key,
+static const uint32_t pad_keys[] = {PAD_BUTTONS(PAD_KEY)};
+#undef PAD_KEY
+
+void pad_key(enum pad_btn b, bool down) {
+    if (b < PAD_COUNT && pad_keys[b]) {
+        raise_zmk_keycode_state_changed_from_encoded(pad_keys[b], down, k_uptime_get());
+    }
+}
+#endif
 
 void deck_send(const struct shortcut *s) {
     if (k_msgq_put(&key_q, &s, K_NO_WAIT)) {

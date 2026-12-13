@@ -464,6 +464,16 @@ int main(void) {
     CHECK("zone strip right", ui_zone_at(UI_W - 1, 200, true) == ZONE_STRIP &&
                                   ui_zone_at(UI_W - UI_STRIP_W, UI_H - 1, true) == ZONE_STRIP &&
                                   ui_zone_at(UI_W - 1, 0, true) == ZONE_PULL);
+    /* Palm guard: the bottom edge of the area only; the strip keeps its
+     * whole length, whichever side it is on. */
+    CHECK("palm edge", ui_palm_at(160, UI_H - 1, false) &&
+                           ui_palm_at(160, UI_H - UI_PALM_H, false) &&
+                           !ui_palm_at(160, UI_H - UI_PALM_H - 1, false) &&
+                           !ui_palm_at(160, 200, false));
+    CHECK("palm not strip", !ui_palm_at(0, UI_H - 1, false) &&
+                                !ui_palm_at(UI_W - 1, UI_H - 1, true) &&
+                                ui_palm_at(0 + UI_STRIP_W, UI_H - 1, false) &&
+                                ui_palm_at(0, UI_H - 1, true));
 
     /* Scroll direction. Natural: fingers up (sy < 0) -> wheel down (< 0),
      * fingers down -> wheel up, fingers left (sx < 0) -> pan right (> 0). */
