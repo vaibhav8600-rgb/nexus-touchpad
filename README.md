@@ -25,12 +25,11 @@ slightly from the real thing. `docs/screens/` has the exact screens.
 ![The screens: trackpad, scrolling, left-handed with low battery, control center, settings, shortcut pad](docs/screens/overview.png)
 
 More in `docs/hero/graphite/` and `docs/hero/black/`, one set per case
-colour: every screen on the glass, the shortcut pad's pages, and the USB-C
-end with the port, reset button and power switch in place.
-`tools/render_hero.py` renders them from the case STL and the screen
-pictures, no 3D package needed. They show the earlier, magnetic case
-(v7.4.1); the one to print now is v11.4 (Hardware, below):
-`python tools/render_hero.py hardware/case/nexus_touchpad_case_v7_4_1_reset6x6x8.stl`
+colour, rendered from the v11.4 case: every screen on the glass, the
+shortcut pad's pages, the jog dial and game pad, and the USB-C end with the
+port, reset button and power switch in place. `tools/render_hero.py`
+renders them from the case STL and the screen pictures, no 3D package
+needed: `python tools/render_hero.py hardware/case/nexus_touchpad_case_v11_4.stl`
 (add `black` or `graphite` for one colour only).
 
 ## Status
