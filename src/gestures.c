@@ -464,11 +464,16 @@ void gestures_update(struct gestures *g, uint8_t n, const struct gesture_point *
     }
     g->last_step = step;
 
-    if (!g->moved && further_than(p, g->start, GESTURE_SLOP_PX)) {
-        g->moved = true;
-    }
     if (!g->moved) {
-        return;
+        if (!further_than(p, g->start, GESTURE_SLOP_PX)) {
+            return; /* still a tap's wander */
+        }
+        /* Past the slop: a move, from where the finger landed. The way here
+         * counts too, so the pointer starts with the finger, not ~1 mm
+         * behind it. */
+        g->moved = true;
+        dx = p.x - g->start.x;
+        dy = p.y - g->start.y;
     }
     if (g->drag_armed) {
         g->dragging = true; /* a held tap becomes a drag, button already down */

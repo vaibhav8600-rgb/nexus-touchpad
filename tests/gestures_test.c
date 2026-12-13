@@ -92,9 +92,9 @@ int main(void) {
         frame(1, 100 + 5 * i, 200, 0, 0, i * 10);
     }
     frame(0, 0, 0, 0, 0, 80);
-    /* Steps of 5: the second one (10 px from start) crosses the slop, and
-     * counts; the first does not. 5 steps x 5 px. */
-    CHECK("move", sum.dx == 25 && sum.dy == 0 && sum.click == 0 && sum.press == 0);
+    /* Steps of 5: the second one (10 px from start) crosses the slop and
+     * brings the way from where the finger landed: all 30 px, none lost. */
+    CHECK("move", sum.dx == 30 && sum.dy == 0 && sum.click == 0 && sum.press == 0);
 
     /* Hold still 600 ms: right click. */
     reset(true, true);
@@ -390,7 +390,8 @@ int main(void) {
                                           sum.click == 0);
 
     /* One report leaps 60 px (two fingers merged), the next is back in
-     * place: the leap is ignored, the real 2 px steps all count. */
+     * place: the leap is ignored, the real way counts, all 16 px of it
+     * (100 to 116: past the slop, the way from landing comes too). */
     reset(true, true);
     for (int i = 0; i <= 6; i++) {
         frame(1, 100 + 2 * i, 100, 0, 0, i * 10);
@@ -399,7 +400,7 @@ int main(void) {
     frame(1, 114, 100, 0, 0, 80);
     frame(1, 116, 100, 0, 0, 90);
     frame(0, 0, 0, 0, 0, 100);
-    CHECK("jump ignored", sum.dx == 8);
+    CHECK("jump ignored", sum.dx == 16);
 
     /* Tap, then touch again and drag: one press from the tap, held through
      * the drag, let go on lift. No click, so the host never sees a
