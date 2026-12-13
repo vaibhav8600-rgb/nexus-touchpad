@@ -720,8 +720,55 @@ def seg_level(s, lit, turn):
     return (256, 170, 105, 60)[behind] if behind < 4 else 34
 
 
-def hud(mode, lit, turn):
+SPOKES = ((3547, -2048), (0, 4096), (-3547, -2048))  # 60, 180, 300 degrees: (sin, -cos)
+
+
+def hud_light(mode, dx, dy, d):
+    """All but the segments, added up from nothing, as ui.c's hud_light()."""
     _, _, tint, ice, accent, _ = DL_MODES[mode]
+    c = (0, 0, 0)
+    outer, arcs = 127 * 16 <= d <= 146 * 16, 95 * 16 <= d <= 100 * 16
+    inner = 63 * 16 <= d <= 71 * 16
+    a = dial_angle(dx, dy) if outer or arcs or inner else 0
+    if outer:
+        t = cdiv(a * 72 + 512, 1024)
+        b = ring_band(d, 136 if t % 6 else 129, 144)
+        if b:
+            ink = clamp(20 - arc16(abs(a * 72 - t * 1024), d, 72) + 8, 0, 16) * 16
+            q = t % 18 == 0
+            c = lite(c, accent if q else tint, cdiv(ink * (230 if q else 150), 256) * b // 256)
+    c = lite(c, tint, ring_line(d, 126, 8) * 120 // 256)
+    c = lite(c, tint, ramp(256 - cdiv(abs(d - 112 * 16) * 256, 14 * 16)) * 18 // 256)
+    if arcs:
+        b, off = ring_band(d, 96, 99), 456 - abs(a * 4 % 1024 - 512)
+        if b and off > 0:
+            c = lite(c, accent, b * 210 // 256 * clamp(arc16(off // 4, d, 1) + 8, 0, 16) // 16)
+    c = lite(c, tint, ring_line(d, 90, 8) * 150 // 256)
+    if 40 * 16 <= d <= 90 * 16:
+        for ux, uy in SPOKES:
+            if dx * ux + dy * uy <= 0:
+                continue
+            off = cdiv(abs(dx * uy - dy * ux), 4096)
+            u = 86 * 16 - d
+            c = lite(c, tint, clamp(10 - off + 8, 0, 16) * 9)
+            if 0 <= u <= 12 * 16:
+                c = lite(c, ice, clamp(cdiv(u * 8, 12) - off + 8, 0, 16) * 12)
+    if inner:
+        b, t = ring_band(d, 64, 70), cdiv(a * 48 + 512, 1024)
+        if b:
+            e = arc16(abs(a * 48 - t * 1024), d, 48)
+            c = lite(c, tint, clamp(14 - e + 8, 0, 16) * 16 * b // 256 * 140 // 256)
+    c = lite(c, tint, ring_line(d, 58, 8) * 160 // 256)
+    c = lite(c, tint, ring_line(d, 46, 6) * 110 // 256)
+    if d < 44 * 16:
+        c = lite(c, tint, ramp(256 - d * 256 // (44 * 16)) * 200 // 256)
+        c = lite(c, ice, ramp(256 - d * 256 // (24 * 16)))
+        c = lite(c, HUD_WHITE, ramp(256 - d * 256 // (12 * 16)))
+    return c
+
+
+def hud(mode, lit, turn):
+    _, _, tint, ice, _, _ = DL_MODES[mode]
 
     def fn(px, py):
         x, y = DL_X - HB + px, DL_Y - HB + py
@@ -730,49 +777,18 @@ def hud(mode, lit, turn):
         d = isqrt(dx * dx + dy * dy)
         if d > 150 * 16:
             return pack(c, x, y)
-        a = dial_angle(dx, dy) if d >= 40 * 16 else 0
-        if 128 * 16 <= d <= 145 * 16:
-            s, f = a * 72 // 1024, a * 72 % 1024
-            b = ring_band(d, 136 if s % 6 else 129, 144)
-            if b:
-                ink = clamp(20 - arc16(abs(f - 512), d, 72) + 8, 0, 16) * 16
-                q = s % 18 == 0
-                c = lite(c, accent if q else tint, cdiv(ink * (230 if q else 150), 256) * b // 256)
-        c = lite(c, tint, ring_line(d, 126, 8) * 120 // 256)
+        lt = hud_light(mode, dx, dy, d)
         b = ring_band(d, 104, 120)
         if b:
+            a = dial_angle(dx, dy)
             s, f = a * NSEG // 1024, a * NSEG % 1024
             gap = clamp(arc16(min(f, 1024 - f), d, NSEG) - 32 + 8, 0, 16) * 16
             lv = seg_level(s, lit, turn)
             k = b * gap // 256 * lv // 256
-            c = lite(c, tint, k)
+            lt = lite(lt, tint, k)
             if lv == 256:
-                c = lite(c, ice, k * 2 // 3)
-        c = lite(c, tint, ramp(256 - cdiv(abs(d - 112 * 16) * 256, 14 * 16)) * 18 // 256)
-        b = ring_band(d, 96, 99)
-        if b:
-            off = 456 - abs(a * 4 % 1024 - 512)
-            if off > 0:
-                c = lite(c, accent, b * 210 // 256 * clamp(arc16(off // 4, d, 1) + 8, 0, 16) // 16)
-        c = lite(c, tint, ring_line(d, 90, 8) * 150 // 256)
-        if 40 * 16 <= d <= 90 * 16:
-            for k in range(3):
-                off = arc16(abs(dial_delta(k * 1024 // 3 + 171, a)), d, 1)
-                u = 86 * 16 - d
-                c = lite(c, tint, clamp(10 - off + 8, 0, 16) * 9)
-                if 0 <= u <= 12 * 16:
-                    c = lite(c, ice, clamp(cdiv(u * 8, 12) - off + 8, 0, 16) * 12)
-        b = ring_band(d, 64, 70)
-        if b:
-            f = a * 48 % 1024
-            e = arc16(abs(f - 512), d, 48)
-            c = lite(c, tint, clamp(14 - e + 8, 0, 16) * 16 * b // 256 * 140 // 256)
-        c = lite(c, tint, ring_line(d, 58, 8) * 160 // 256)
-        c = lite(c, tint, ring_line(d, 46, 6) * 110 // 256)
-        c = lite(c, tint, ramp(256 - d * 256 // (44 * 16)) * 200 // 256)
-        c = lite(c, ice, ramp(256 - d * 256 // (24 * 16)))
-        c = lite(c, HUD_WHITE, ramp(256 - d * 256 // (12 * 16)))
-        return pack(c, x, y)
+                lt = lite(lt, ice, k * 2 // 3)
+        return pack(tuple(min(255, u + v) for u, v in zip(c, lt)), x, y)
     paint(DL_X - HB, DL_Y - HB, 2 * HB, 2 * HB, fn)
 
 

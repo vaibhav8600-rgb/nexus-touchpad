@@ -1747,90 +1747,135 @@ static int seg_level(int s, int lit, int dir) {
 struct hud_look {
     int ox, oy; /* this box within the HUD's square */
     int lit, dir;
+    bool mirror; /* the whole square: the right half reuses the left's light */
 };
 
-static uint16_t hud_px(int px, int py, const void *p) {
-    const struct hud_look *l = p;
+/*
+ * Everything but the segments is mirror-symmetric (left to right), so a
+ * whole-square paint works the light out for the left half only and reuses it
+ * for the right: paint() goes row by row, left to right, so each row's left
+ * half is ready before its right. ~40% less work for the page.
+ */
+static struct {
+    uint8_t r, g, b;
+} hud_row[HB];
+
+/* The spokes at 60, 180 and 300 degrees: their (sin, -cos), times 4096. */
+static const int16_t spoke[3][2] = {{3547, -2048}, {0, 4096}, {-3547, -2048}};
+
+/* The light of the rings, spokes and core at (dx, dy) (1/16 px from the
+ * centre), d16 out: all but the segments. Added up from nothing. */
+static struct rgb hud_light(int dx, int dy, int d) {
     const struct rgb tint = dial_modes[dial_mode].main, ice = dial_modes[dial_mode].ice;
     const struct rgb accent = dial_modes[dial_mode].accent;
+    struct rgb c = {0, 0, 0};
+    bool outer = d >= 127 * 16 && d <= 146 * 16, arcs = d >= 95 * 16 && d <= 100 * 16;
+    bool inner = d >= 63 * 16 && d <= 71 * 16;
+    int a = outer || arcs || inner ? dial_angle(dx, dy) : 0;
 
-    px += l->ox;
-    py += l->oy;
-    int x = DL_X - HB + px, y = DL_Y - HB + py;
-    struct rgb c = hud_bg(x, y);
-    int dx = px * 16 + 8 - HB * 16, dy = py * 16 + 8 - HB * 16;
-    int d = isqrt(dx * dx + dy * dy);
-
-    if (d > 150 * 16) {
-        return pack(&c, x, y);
-    }
-    int a = d >= 40 * 16 ? dial_angle(dx, dy) : 0;
-
-    /* 1. the outer ticks, every sixth long, the accent at the quarters */
-    if (d >= 128 * 16 && d <= 145 * 16) {
-        int s = a * 72 / 1024, f = a * 72 % 1024;
-        int b = ring_band(d, s % 6 ? 136 : 129, 144);
+    /* 1. the outer ticks, on the 72 marks, every sixth long, the accent at
+     * the quarters */
+    if (outer) {
+        int t = (a * 72 + 512) / 1024, b = ring_band(d, t % 6 ? 136 : 129, 144);
 
         if (b) {
-            int e = arc16(abs(f - 512), d, 72); /* to the tick's centre line */
+            int e = arc16(abs(a * 72 - t * 1024), d, 72); /* to the tick's line */
             int ink = CLAMP(20 - e + 8, 0, 16) * 16;
-            bool quarter = s % 18 == 0;
+            bool quarter = t % 18 == 0;
 
             c = lite(c, quarter ? accent : tint, ink * (quarter ? 230 : 150) / 256 * b / 256);
         }
     }
-    /* 2. a thin ring under them */
+    /* 2. a thin ring under them, and the segments' glow */
     c = lite(c, tint, ring_line(d, 126, 8) * 120 / 256);
-    /* 3. the 24 segments, the knob's lit with its trail, and their glow */
-    int b = ring_band(d, 104, 120);
-
-    if (b) {
-        int s = a * NSEG / 1024, f = a * NSEG % 1024;
-        int gap = CLAMP(arc16(MIN(f, 1024 - f), d, NSEG) - 32 + 8, 0, 16) * 16;
-        int lv = seg_level(s, l->lit, l->dir), k = b * gap / 256 * lv / 256;
-
-        c = lite(c, tint, k);
-        if (lv == 256) {
-            c = lite(c, ice, k * 2 / 3);
-        }
-    }
     c = lite(c, tint, ramp(256 - abs(d - 112 * 16) * 256 / (14 * 16)) * 18 / 256);
-    /* 4. accent arcs, 80 degrees, centred on the diagonals */
-    b = ring_band(d, 96, 99);
-    if (b) {
-        int off = 456 - abs(a * 4 % 1024 - 512);
+    /* 3. accent arcs, 80 degrees, centred on the diagonals */
+    if (arcs) {
+        int b = ring_band(d, 96, 99), off = 456 - abs(a * 4 % 1024 - 512);
 
-        if (off > 0) {
+        if (b && off > 0) {
             c = lite(c, accent, b * 210 / 256 * CLAMP(arc16(off / 4, d, 1) + 8, 0, 16) / 16);
         }
     }
-    /* 5. a thin ring, three spokes and their arrowheads */
+    /* 4. a thin ring, three spokes and their arrowheads */
     c = lite(c, tint, ring_line(d, 90, 8) * 150 / 256);
     if (d >= 40 * 16 && d <= 90 * 16) {
         for (int k = 0; k < 3; k++) {
-            int off = arc16(abs(dial_delta(k * 1024 / 3 + 171, a)), d, 1);
+            int along = dx * spoke[k][0] + dy * spoke[k][1];
+            int off = abs(dx * spoke[k][1] - dy * spoke[k][0]) / 4096; /* 1/16 px */
             int u = 86 * 16 - d;
 
+            if (along <= 0) {
+                continue;
+            }
             c = lite(c, tint, CLAMP(10 - off + 8, 0, 16) * 9);
             if (u >= 0 && u <= 12 * 16) {
                 c = lite(c, ice, CLAMP(u * 8 / 12 - off + 8, 0, 16) * 12);
             }
         }
     }
-    /* 6. the inner ticks and two rings */
-    b = ring_band(d, 64, 70);
-    if (b) {
-        int f = a * 48 % 1024;
-        int e = arc16(abs(f - 512), d, 48);
+    /* 5. the inner ticks and two rings */
+    if (inner) {
+        int b = ring_band(d, 64, 70), t = (a * 48 + 512) / 1024;
 
-        c = lite(c, tint, CLAMP(14 - e + 8, 0, 16) * 16 * b / 256 * 140 / 256);
+        if (b) {
+            int e = arc16(abs(a * 48 - t * 1024), d, 48);
+
+            c = lite(c, tint, CLAMP(14 - e + 8, 0, 16) * 16 * b / 256 * 140 / 256);
+        }
     }
     c = lite(c, tint, ring_line(d, 58, 8) * 160 / 256);
     c = lite(c, tint, ring_line(d, 46, 6) * 110 / 256);
-    /* 7. the core */
-    c = lite(c, tint, ramp(256 - d * 256 / (44 * 16)) * 200 / 256);
-    c = lite(c, ice, ramp(256 - d * 256 / (24 * 16)));
-    c = lite(c, HUD_WHITE, ramp(256 - d * 256 / (12 * 16)));
+    /* 6. the core */
+    if (d < 44 * 16) {
+        c = lite(c, tint, ramp(256 - d * 256 / (44 * 16)) * 200 / 256);
+        c = lite(c, ice, ramp(256 - d * 256 / (24 * 16)));
+        c = lite(c, HUD_WHITE, ramp(256 - d * 256 / (12 * 16)));
+    }
+    return c;
+}
+
+static uint16_t hud_px(int px, int py, const void *p) {
+    const struct hud_look *l = p;
+    const struct rgb tint = dial_modes[dial_mode].main, ice = dial_modes[dial_mode].ice;
+
+    px += l->ox;
+    py += l->oy;
+    int x = DL_X - HB + px, y = DL_Y - HB + py;
+    struct rgb c = hud_bg(x, y), lt;
+    int dx = px * 16 + 8 - HB * 16, dy = py * 16 + 8 - HB * 16;
+    int d = isqrt(dx * dx + dy * dy);
+
+    if (d > 150 * 16) {
+        return pack(&c, x, y);
+    }
+    if (l->mirror && px >= HB) {
+        lt = (struct rgb){hud_row[2 * HB - 1 - px].r, hud_row[2 * HB - 1 - px].g,
+                          hud_row[2 * HB - 1 - px].b};
+    } else {
+        lt = hud_light(dx, dy, d);
+        if (l->mirror) {
+            hud_row[px].r = lt.r;
+            hud_row[px].g = lt.g;
+            hud_row[px].b = lt.b;
+        }
+    }
+    /* the 24 segments: the knob's lit, with its trail */
+    int b = ring_band(d, 104, 120);
+
+    if (b) {
+        int a = dial_angle(dx, dy), s = a * NSEG / 1024, f = a * NSEG % 1024;
+        int gap = CLAMP(arc16(MIN(f, 1024 - f), d, NSEG) - 32 + 8, 0, 16) * 16;
+        int lv = seg_level(s, l->lit, l->dir), k = b * gap / 256 * lv / 256;
+
+        lt = lite(lt, tint, k);
+        if (lv == 256) {
+            lt = lite(lt, ice, k * 2 / 3);
+        }
+    }
+    c.r = MIN(255, c.r + lt.r);
+    c.g = MIN(255, c.g + lt.g);
+    c.b = MIN(255, c.b + lt.b);
     return pack(&c, x, y);
 }
 
@@ -1851,7 +1896,7 @@ static void hud_box(int x, int y, int w, int h) {
     w = MIN(w, 2 * HB - x);
     h = MIN(h, 2 * HB - y);
 
-    const struct hud_look l = {x, y, lit_drawn, dir_drawn};
+    const struct hud_look l = {x, y, lit_drawn, dir_drawn, x == 0 && w == 2 * HB};
 
     if (w > 0 && h > 0) {
         paint(DL_X - HB + x, DL_Y - HB + y, w, h, hud_px, &l);
@@ -1967,12 +2012,12 @@ static void draw_dial(void) {
     page = PAGE_DECK;
     lit_drawn = ((dial_knob16 >> 4) & (DIAL_TURN - 1)) * NSEG / DIAL_TURN;
     dir_drawn = dial_dir;
-    /* the grid round the HUD's square, then the HUD */
+    /* the grid round the HUD's square and the words first, so the page
+     * answers at once; the HUD, the slow part, last */
     hud_fill(0, 0, UI_W, DL_Y - HB);
     hud_fill(0, DL_Y - HB, DL_X - HB, 2 * HB);
     hud_fill(DL_X + HB, DL_Y - HB, UI_W - DL_X - HB, 2 * HB);
     hud_fill(0, DL_Y + HB, UI_W, UI_H - DL_Y - HB);
-    hud_box(0, 0, 2 * HB, 2 * HB);
 
     hud_text(16, 22, 150, AL_LEFT, &font_m, "JOG DIAL", 3, ice);
     snprintf(mode, sizeof(mode), "MODE: %s", dial_modes[dial_mode].name);
@@ -1992,6 +2037,7 @@ static void draw_dial(void) {
                  i == DIAL_PAGE + 1 ? HUD_WHITE : (struct rgb){50, 80, 100});
     }
     dial_status();
+    hud_box(0, 0, 2 * HB, 2 * HB);
 }
 
 static void dial_set_mode(int m) {
