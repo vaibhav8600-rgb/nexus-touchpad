@@ -304,12 +304,16 @@ pictures.
 
 ### Game pad
 
-The shortcut pad's last page: swipe left past Developer. A D-pad and A / B
-at the bottom, where thumbs reach, and Games, Back and Start along the top.
-A button is held as long as a finger is on it, two at once (D-pad and A),
-and a finger rolls from one D-pad direction to the next, as on a console.
-Swipe from anywhere else on the page to turn it or go back, as on the
-others.
+![The game pad: resting, holding Left, holding A](docs/screens/game_pad.png)
+
+The shortcut pad's last page: swipe left past Developer. Drawn the way
+Apple draws on-screen game controls: monochrome glass lit from above, a
+round D-pad whose held quarter lights up, A and B that flash white while
+held, and Games, Back and Start as small round icons. The line under the
+title says whether the NEXUS dongle is connected. A button is held as long
+as a finger is on it, two at once (D-pad and A), and a finger rolls from
+one D-pad direction to the next, as on a console. Swipe from anywhere else
+on the page to turn it or go back, as on the others.
 
 | Button | With the NEXUS dongle | On its own |
 |---|---|---|

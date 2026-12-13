@@ -1286,30 +1286,54 @@ static void deck_status(void) {
 /* --- game pad: the shortcut pad's last page ---------------------------------- */
 
 /*
- * A D-pad and A / B at the bottom, where thumbs reach, and three pills at the
- * top. Each button is held as long as a finger is on it, two fingers at once,
+ * In Apple's style for on-screen controls (iOS's virtual game controller):
+ * monochrome glass lit from above, a round D-pad whose held quarter lights
+ * up, A and B that flash white while held, and Games / Back / Start as small
+ * round icons with captions. tools/render_screens.py draws the same, for the
+ * README; keep the two in step.
+ *
+ * Each button is held as long as a finger is on it, two fingers at once,
  * and a finger can roll from one D-pad direction (or button) to the next.
  * What they send is in gamepad.h: NEXUS actions through the dongle, keys on
  * its own. A finger landing anywhere else turns the page or pulls the control
  * center, as on the shortcut pages.
  */
 #define PAD_PAGE deck_page_count /* after the shortcut pages */
-#define GP_PILL_Y 60
-#define GP_PILL_H 40
-#define GP_PILL_W 88
-#define GP_PILL_X(i) (16 + (i) * (GP_PILL_W + 12))
-#define GP_ARM 52       /* D-pad arm width; the cross is three across */
-#define GP_DX 90        /* D-pad centre */
-#define GP_DY 330
-#define GP_R 34         /* A and B */
-#define GP_AX 218
-#define GP_AY 364
-#define GP_BX 278
-#define GP_BY 298
-#define GP_SLOP 12      /* px around a button that still hits it */
+#define GP_SYS_Y 112             /* Games, Back, Start */
+#define GP_SYS_R 22
+#define GP_SYS_X(i) (80 + (i) * 80)
+#define GP_CAP_CY 146
+#define GD_X 96 /* the D-pad */
+#define GD_Y 340
+#define GD_R 86
+#define GD_CORE 24
+#define GA_X 228
+#define GA_Y 386
+#define GA_R 42
+#define GB_X 278
+#define GB_Y 300
+#define GB_R 38
+#define GP_SLOP 10          /* px around a button that still hits it */
 #define GP_CENTRE PAD_COUNT /* on the D-pad's middle: no direction yet */
 #define GP_NONE (-1)
 #define GP_NO_ID 0xFF
+
+/* The glass, in 8-bit colour: shade() dithers it down to RGB565, whose few
+ * dark greys would otherwise show as bands. */
+struct rgb8 {
+    uint8_t r, g, b;
+};
+
+static const struct rgb8 M_TOP = {74, 74, 80}, M_BOT = {30, 30, 34};
+static const struct rgb8 M_RIM_TOP = {136, 136, 144}, M_RIM_BOT = {50, 50, 56};
+#define M_DOWN RGB(236, 236, 242) /* held: white, the glyph dark */
+#define M_INK RGB(18, 18, 20)
+#define M_ARROW RGB(168, 168, 176)
+#define M_DIV RGB(22, 22, 24)
+#define M_CORE RGB(26, 26, 28)
+
+static const uint8_t bayer[4][4] = {
+    {0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
 
 #define PAD_LABEL(name, label, act, key) label,
 static const char *const pad_label[] = {PAD_BUTTONS(PAD_LABEL)};
@@ -1323,57 +1347,139 @@ static struct {
     int8_t btn;
 } pad_f[2] = {{GP_NO_ID, GP_NONE}, {GP_NO_ID, GP_NONE}};
 
-/* On its own the touchpad has no Game Center to open: that pill is dim. */
+/* On its own the touchpad has no Game Center to open: that button is empty. */
 static bool pad_off(int b) {
     return !NEXUS_DONGLE && b == PAD_GAMES;
 }
 
-/* The cross, an arrow in each arm, the held arm lit. Origin: its top left. */
-static uint16_t dpad_px(int px, int py, const void *p) {
-    uint16_t down = *(const uint16_t *)p;
-    int a = GP_ARM, s = 3 * GP_ARM;
-    int cov = MAX(rr_cover(px - a, py, a, s, 12 * 16), rr_cover(px, py - a, s, a, 12 * 16));
+/* top at row 0 to bot at row h, ordered-dithered. */
+static uint16_t shade(struct rgb8 top, struct rgb8 bot, int px, int py, int h) {
+    int t = py * 256 / h, d = bayer[py & 3][px & 3];
+    int r = top.r + (bot.r - top.r) * t / 256;
+    int g = top.g + (bot.g - top.g) * t / 256;
+    int b = top.b + (bot.b - top.b) * t / 256;
+
+    return MIN(31, (r + (d >> 1)) >> 3) << 11 | MIN(63, (g + (d >> 2)) >> 2) << 5 |
+           MIN(31, (b + (d >> 1)) >> 3);
+}
+
+/* A round-capped stroke w16 / 16 px wide from a to b (1/16 px): ink 0-16. */
+static int seg_ink(int px, int py, int ax, int ay, int bx, int by, int w16) {
+    int x = px * 16 + 8, y = py * 16 + 8, dx = bx - ax, dy = by - ay;
+    int t = CLAMP(((x - ax) * dx + (y - ay) * dy) * 256 / (dx * dx + dy * dy), 0, 256);
+    int qx = ax + dx * t / 256, qy = ay + dy * t / 256;
+
+    return CLAMP(w16 / 2 + 8 - (int)isqrt((x - qx) * (x - qx) + (y - qy) * (y - qy)), 0, 16);
+}
+
+/* A triangle pointing along u: its tip at tip16, its base len16 back and
+ * half16 wide each side there. */
+static int tri_ink(int u16, int v16, int tip16, int len16, int half16) {
+    if (u16 > tip16 + 8 || u16 < tip16 - len16) {
+        return 0;
+    }
+    return CLAMP((tip16 - u16) * half16 / len16 - v16 + 8, 0, 16);
+}
+
+enum gp_glyph { G_NONE, G_LETTER, G_GRID, G_CHEVRON, G_PLAY };
+
+struct gp_round {
+    int r;
+    bool down;
+    uint8_t glyph;
+    const char *s; /* G_LETTER */
+    int lx, ly;
+};
+
+static int glyph_ink(const struct gp_round *b, int px, int py) {
+    int c = b->r * 16;
+
+    switch (b->glyph) {
+    case G_LETTER: {
+        int a = text_ink(&font_l, b->s, 0, b->lx, b->ly, px, py);
+
+        return a + (a >> 3);
+    }
+    case G_GRID: { /* Games: four rounded squares, 8 px, a 4 px gap */
+        int x = px - (b->r - 10), y = py - (b->r - 10);
+
+        if (x < 0 || x >= 20 || y < 0 || y >= 20 || (x >= 8 && x < 12) || (y >= 8 && y < 12)) {
+            return 0;
+        }
+        return rr_cover(x % 12, y % 12, 8, 8, 40);
+    }
+    case G_CHEVRON: /* Back */
+        return MAX(seg_ink(px, py, c + 48, c - 136, c - 72, c, 56),
+                   seg_ink(px, py, c - 72, c, c + 48, c + 136, 56));
+    case G_PLAY: /* Start */
+        return tri_ink(px * 16 + 8 - c + 40, abs(py * 16 + 8 - c), 168, 240, 144);
+    default:
+        return 0;
+    }
+}
+
+/* A round glass button, or white while held; its glyph white, or dark. */
+static uint16_t round_px(int px, int py, const void *p) {
+    const struct gp_round *b = p;
+    int dx = px * 16 + 8 - b->r * 16, dy = py * 16 + 8 - b->r * 16;
+    int d = isqrt(dx * dx + dy * dy), cov = CLAMP(b->r * 16 + 8 - d, 0, 16);
+    uint16_t c, ink = C_WHITE;
 
     if (!cov) {
         return C_BLACK;
     }
-    int dx16 = px * 16 + 8 - s * 8, dy16 = py * 16 + 8 - s * 8;
-    bool vert = abs(dy16) >= abs(dx16);
-    int dir = vert ? (dy16 < 0 ? PAD_UP : PAD_DOWN) : (dx16 < 0 ? PAD_LEFT : PAD_RIGHT);
-    bool middle = abs(dx16) < a * 8 && abs(dy16) < a * 8;
-    uint16_t c = !middle && (down & BIT(dir)) ? C_BLUE : C_TILE;
-
-    /* The arrow: a triangle pointing out, its tip 14 px from the arm's end,
-     * 22 px wide at its base. Anti-aliased along its sides. */
-    int u16 = vert ? abs(dy16) : abs(dx16), v16 = vert ? abs(dx16) : abs(dy16);
-    int tip16 = (s / 2 - 14) * 16, base16 = tip16 - 14 * 16;
-
-    if (!middle && u16 >= base16 && u16 <= tip16) {
-        int half16 = (tip16 - u16) * 11 / 14;
-        int ink = CLAMP(half16 - v16 + 8, 0, 16);
-
-        c = mix(C_WHITE, c, ink);
+    if (b->down) {
+        c = M_DOWN;
+        ink = M_INK;
+    } else {
+        c = shade(M_TOP, M_BOT, px, py, 2 * b->r);
+        c = mix(shade(M_RIM_TOP, M_RIM_BOT, px, py, 2 * b->r), c,
+                CLAMP(d - (b->r * 16 - 24), 0, 16));
     }
-    return mix(c, C_BLACK, cov);
+    return mix(mix(ink, c, glyph_ink(b, px, py)), C_BLACK, cov);
 }
 
-struct gp_round {
-    int r;
-    uint16_t c;
-    const char *s;
-    int lx, ly;
-};
+/* The D-pad: a glass disc in four quarters, the held one lit, an arrow in
+ * each, a sunk core. */
+static uint16_t dpad_px(int px, int py, const void *p) {
+    uint16_t down = *(const uint16_t *)p;
+    int dx = px * 16 + 8 - GD_R * 16, dy = py * 16 + 8 - GD_R * 16;
+    int d = isqrt(dx * dx + dy * dy), cov = CLAMP(GD_R * 16 + 8 - d, 0, 16);
 
-static uint16_t round_px(int px, int py, const void *p) {
-    const struct gp_round *b = p;
-    int ink = text_ink(&font_m, b->s, 0, b->lx, b->ly, px, py);
-    uint16_t c = mix(C_WHITE, b->c, ink + (ink >> 3));
+    if (!cov) {
+        return C_BLACK;
+    }
+    bool vert = abs(dy) >= abs(dx);
+    int way = vert ? (dy < 0 ? PAD_UP : PAD_DOWN) : (dx < 0 ? PAD_LEFT : PAD_RIGHT);
+    bool held = down & BIT(way);
+    uint16_t c = shade(M_TOP, M_BOT, px, py, 2 * GD_R);
 
-    return mix(c, C_BLACK, disc(px, py, b->r * 16, b->r * 16, b->r * 16));
+    if (held && d > GD_CORE * 16) {
+        c = mix(C_WHITE, c, 5);
+    }
+    if (d > GD_CORE * 16) { /* dividers along the diagonals */
+        int line = abs(abs(dx) - abs(dy)) * 181 / 256;
+
+        c = mix(M_DIV, c, CLAMP(20 - line, 0, 12));
+    }
+    c = mix(M_CORE, c, CLAMP(GD_CORE * 16 + 8 - d, 0, 16));
+    c = mix(shade(M_RIM_TOP, M_RIM_BOT, px, py, 2 * GD_R), c, CLAMP(d - (GD_R * 16 - 24), 0, 16));
+    c = mix(held ? C_WHITE : M_ARROW, c,
+            tri_ink(vert ? abs(dy) : abs(dx), vert ? abs(dx) : abs(dy), (GD_R - 17) * 16, 14 * 16,
+                    11 * 16));
+    return mix(c, C_BLACK, cov);
 }
 
 static bool pad_shown(void) {
     return panel && page == PAGE_DECK && deck_page == PAD_PAGE;
+}
+
+static void draw_round(int cx, int cy, int r, uint8_t glyph, const char *s, bool down) {
+    const struct gp_round b = {r, down, glyph, s,
+                               s ? r - text_w(&font_l, s, 0) / 2 : 0,
+                               s ? text_y(&font_l, r) : 0};
+
+    paint(cx - r, cy - r, 2 * r, 2 * r, round_px, &b);
 }
 
 static void draw_pad_btn(int b) {
@@ -1385,62 +1491,81 @@ static void draw_pad_btn(int b) {
     if (b <= PAD_RIGHT) {
         uint16_t d = pad_down;
 
-        paint(GP_DX - 3 * GP_ARM / 2, GP_DY - 3 * GP_ARM / 2, 3 * GP_ARM, 3 * GP_ARM, dpad_px,
-              &d);
-    } else if (b == PAD_A || b == PAD_B) {
-        /* A blue, B red, as a console's cross and circle; lighter held. */
-        uint16_t c = b == PAD_A ? K_BLUE : K_RED;
-        const struct gp_round r = {GP_R, on ? mix(C_WHITE, c, 5) : c, pad_label[b],
-                                   GP_R - text_w(&font_m, pad_label[b], 0) / 2,
-                                   text_y(&font_m, GP_R)};
-
-        paint((b == PAD_A ? GP_AX : GP_BX) - GP_R, (b == PAD_A ? GP_AY : GP_BY) - GP_R, 2 * GP_R,
-              2 * GP_R, round_px, &r);
+        paint(GD_X - GD_R, GD_Y - GD_R, 2 * GD_R, 2 * GD_R, dpad_px, &d);
+    } else if (b == PAD_A) {
+        draw_round(GA_X, GA_Y, GA_R, G_LETTER, pad_label[b], on);
+    } else if (b == PAD_B) {
+        draw_round(GB_X, GB_Y, GB_R, G_LETTER, pad_label[b], on);
     } else {
-        int i = b - PAD_GAMES, x = GP_PILL_X(i);
-        uint16_t bg = on && !pad_off(b) ? C_GRAY3 : C_TILE;
+        static const uint8_t glyphs[] = {G_GRID, G_CHEVRON, G_PLAY};
+        int i = b - PAD_GAMES;
 
-        rrect(x, GP_PILL_Y, GP_PILL_W, GP_PILL_H, GP_PILL_H * 8, bg, C_BLACK);
-        text(x + 8, text_y(&font_s, GP_PILL_Y + GP_PILL_H / 2), GP_PILL_W - 16, AL_CENTER, &font_s,
-             pad_label[b], 0, pad_off(b) ? C_GRAY3 : C_WHITE, bg);
+        draw_round(GP_SYS_X(i), GP_SYS_Y, GP_SYS_R, pad_off(b) ? G_NONE : glyphs[i], NULL,
+                   on && !pad_off(b));
     }
+}
+
+/* Under the title: whether the dongle is there, or what the keys are. */
+static void draw_pad_status(void) {
+    bool up = true;
+    const char *s = "Arrows, X, Z, Enter, Esc";
+
+#if NEXUS_DONGLE
+    up = zmk_split_bt_peripheral_is_connected();
+    s = up ? "NEXUS connected" : "NEXUS not connected";
+#endif
+    rrect(20, 42, 8, 8, 64, up ? C_GREEN : C_GRAY3, C_BLACK);
+    text(34, text_y(&font_s, 46), 220, AL_LEFT, &font_s, s, 0, C_GRAY, C_BLACK);
 }
 
 static void draw_pad(void) {
     page = PAGE_DECK; /* first: draw_pad_btn draws only on this page */
     fill(0, 0, UI_W, UI_H, C_BLACK);
-    text(20, text_y(&font_m, 22), 96, AL_LEFT, &font_m, "Game pad", 0, C_WHITE, C_BLACK);
+    text(20, text_y(&font_m, 22), 92, AL_LEFT, &font_m, "Game Pad", 0, C_WHITE, C_BLACK);
     rrect(UI_W - 16 - 36, 8, 36, 4, 32, C_GRAY, C_BLACK); /* pull the control center from here */
+    draw_pad_status();
     for (int b = PAD_RIGHT; b < PAD_COUNT; b++) {
         draw_pad_btn(b);
     }
-    text(0, text_y(&font_s, 160), UI_W, AL_CENTER, &font_s,
-         NEXUS_DONGLE ? "Plays the games on the NEXUS dongle" : "Arrows, X, Z, Enter and Esc", 0,
-         C_GRAY, C_BLACK);
+    for (int i = 0; i < 3; i++) {
+        text(GP_SYS_X(i) - 40, text_y(&font_s, GP_CAP_CY), 80, AL_CENTER, &font_s,
+             pad_label[PAD_GAMES + i], 0, pad_off(PAD_GAMES + i) ? C_GRAY3 : C_GRAY, C_BLACK);
+    }
     draw_dots();
     deck_status();
 }
 
-/* The button under (x, y): a D-pad direction (GP_CENTRE on its middle), A,
- * B, a pill, or GP_NONE. */
-static int pad_hit(int x, int y) {
-    int dx = x - GP_DX, dy = y - GP_DY, h = 3 * GP_ARM / 2 + GP_SLOP, r = GP_R + GP_SLOP;
+static bool in_circle(int x, int y, int cx, int cy, int r) {
+    return (x - cx) * (x - cx) + (y - cy) * (y - cy) <= r * r;
+}
 
-    if (abs(dx) <= h && abs(dy) <= h) {
-        if (abs(dx) < 10 && abs(dy) < 10) {
+/* The button under (x, y): a D-pad direction (GP_CENTRE on its core), A, B,
+ * Games / Back / Start, or GP_NONE. A and B win where their edges meet the
+ * D-pad's slop. */
+static int pad_hit(int x, int y) {
+    int dx = x - GD_X, dy = y - GD_Y;
+
+    if (in_circle(x, y, GA_X, GA_Y, GA_R)) {
+        return PAD_A;
+    }
+    if (in_circle(x, y, GB_X, GB_Y, GB_R)) {
+        return PAD_B;
+    }
+    if (in_circle(x, y, GD_X, GD_Y, GD_R + GP_SLOP)) {
+        if (in_circle(x, y, GD_X, GD_Y, GD_CORE / 2)) {
             return GP_CENTRE;
         }
         return abs(dy) >= abs(dx) ? (dy < 0 ? PAD_UP : PAD_DOWN) : (dx < 0 ? PAD_LEFT : PAD_RIGHT);
     }
-    if ((x - GP_AX) * (x - GP_AX) + (y - GP_AY) * (y - GP_AY) <= r * r) {
+    if (in_circle(x, y, GA_X, GA_Y, GA_R + GP_SLOP)) {
         return PAD_A;
     }
-    if ((x - GP_BX) * (x - GP_BX) + (y - GP_BY) * (y - GP_BY) <= r * r) {
+    if (in_circle(x, y, GB_X, GB_Y, GB_R + GP_SLOP)) {
         return PAD_B;
     }
     for (int i = 0; i < 3; i++) {
-        if (x >= GP_PILL_X(i) - 6 && x < GP_PILL_X(i) + GP_PILL_W + 6 && y >= GP_PILL_Y - 8 &&
-            y < GP_PILL_Y + GP_PILL_H + 8) {
+        /* The icon and its caption, and a little round them. */
+        if (abs(x - GP_SYS_X(i)) <= 36 && y >= GP_SYS_Y - GP_SYS_R - 10 && y <= GP_CAP_CY + 12) {
             return PAD_GAMES + i;
         }
     }
@@ -1541,6 +1666,9 @@ static void status_work_fn(struct k_work *work) {
         draw_tiles();
     } else if (panel && page == PAGE_DECK) {
         deck_status();
+        if (deck_page == PAD_PAGE) {
+            draw_pad_status(); /* the dongle came or went */
+        }
     } else if (!panel) {
         draw_pill(shown_mode); /* the low-battery warning comes and goes */
     }

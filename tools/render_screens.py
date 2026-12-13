@@ -6,7 +6,8 @@ A Python copy of src/ui.c's painting (same palette, fonts, geometry and
 integer maths, from the same font renderer as tools/gen_font.py), so the
 pictures match the glass to the pixel. Keep the two in step: a change to a
 screen in ui.c wants the same change here, then a re-run. Writes
-docs/screens/*.png and docs/screens/overview.png. The shortcut pad's pages
+docs/screens/*.png and docs/screens/overview.png (and the game pad, the
+shortcut pad's last page). The shortcut pad's pages
 come straight from src/shortcuts.c and its icons from tools/gen_icons.py,
 so they need no copying. Needs Pillow.
 """
@@ -399,20 +400,20 @@ def deck(n):
             c = mix(C_WHITE, colour, a + (a >> 3))
             return mix(c, C_BLACK, rr_cover(px, py, DK_KEY, DK_KEY, DK_R16))
         paint(x, y, DK_KEY, DK_KEY, fn)
-    dots = len(pages) + 1
+    dots = len(pages) + 2  # the trackpad first, the game pad last
     x0 = W // 2 - (dots - 1) * 7 - 4
     for i in range(dots):
         rrect(x0 + i * 14, 454, 8, 8, 64, C_WHITE if i == n + 1 else C_GRAY3, C_BLACK)
 
 
-SP_X, SP_IN, SROW_H, G1_Y = 20, 16, 56, 56
+SP_X, SP_IN, SROW_H, G1_Y = 20, 16, 52, 52
 SP_W = W - 2 * SP_X
 G1_H = 2 * SROW_H
-SWROW_H = 48
-G2_Y = G1_Y + G1_H + 14
-G2_H = 3 * SWROW_H
-G3_Y = G2_Y + G2_H + 14
-G3_H = 80
+SWROW_H = 44
+G2_Y = G1_Y + G1_H + 12
+G2_H = 4 * SWROW_H
+G3_Y = G2_Y + G2_H + 12
+G3_H = 76
 HS_W, HS_H, KNOB = SP_W - 2 * SP_IN, 26, 11
 SW_W, SW_H = 51, 31
 SEG_X, SEG_Y, SEG_W, SEG_H = SP_X + SP_IN, G3_Y + 40, SP_W - 2 * SP_IN, 28
@@ -437,7 +438,7 @@ def settings():
                 c = mix(C_BLUE if px < vx else C_FILL, C_TILE,
                         rr_cover(px - (KNOB - 2), py - ty, HS_W - 2 * KNOB + 4, 4, 32))
             return mix(C_WHITE, c, disc(px, py, vx * 16 + 8, HS_H * 8, KNOB * 16))
-        paint(SP_X + SP_IN, G1_Y + r * SROW_H + 28, HS_W, HS_H, fn)
+        paint(SP_X + SP_IN, G1_Y + r * SROW_H + SROW_H - HS_H, HS_W, HS_H, fn)
 
     def switch(r, on):
         def fn(px, py):
@@ -448,10 +449,10 @@ def settings():
               SW_W, SW_H, fn)
 
     rrect(SP_X, G1_Y, SP_W, G1_H, 192, C_TILE, C_BLACK)
-    label(G1_Y, 18, "Pointer speed")
+    label(G1_Y, 16, "Pointer speed")
     hslider(0, (200 - 50) * 1000 // 350)
     fill(SP_X + SP_IN, G1_Y + SROW_H, SP_W - SP_IN, 1, C_FILL)
-    label(G1_Y + SROW_H, 18, "Scroll speed")
+    label(G1_Y + SROW_H, 16, "Scroll speed")
     hslider(1, (40 - 20) * 1000 // 32)
     rrect(SP_X, G2_Y, SP_W, G2_H, 192, C_TILE, C_BLACK)
     label(G2_Y, SWROW_H // 2, "Natural scrolling")
@@ -462,6 +463,9 @@ def settings():
     fill(SP_X + SP_IN, G2_Y + 2 * SWROW_H, SP_W - SP_IN, 1, C_FILL)
     label(G2_Y + 2 * SWROW_H, SWROW_H // 2, "Left-handed")
     switch(2, LEFT)
+    fill(SP_X + SP_IN, G2_Y + 3 * SWROW_H, SP_W - SP_IN, 1, C_FILL)
+    label(G2_Y + 3 * SWROW_H, SWROW_H // 2, "Palm guard")
+    switch(3, True)
     rrect(SP_X, G3_Y, SP_W, G3_H, 192, C_TILE, C_BLACK)
     label(G3_Y, 20, "Dim screen after")
     names = ["15 s", "30 s", "1 min", "5 min"]
@@ -472,9 +476,163 @@ def settings():
         tw = text_w("font_s", n, 0)
         text(SEG_X + i * sw + (sw - tw) // 2, text_y("font_s", SEG_Y + SEG_H // 2), tw, "L",
              "font_s", n, 0, C_WHITE, C_GRAY3 if i == sel else C_FILL)
-    text(0, text_y("font_s", 438), W, "C", "font_s", "Hold the Bluetooth tile to forget its device",
+    text(0, text_y("font_s", 446), W, "C", "font_s", "Hold the Bluetooth tile to forget its device",
          0, C_GRAY3, C_BLACK)
-    rrect(W // 2 - 60, 458, 120, 5, 40, C_GRAY, C_BLACK)
+    rrect(W // 2 - 60, 466, 120, 5, 40, C_GRAY, C_BLACK)
+
+
+# --- game pad, as ui.c draws it (the shortcut pad's last page) ---
+GP_SYS_Y, GP_SYS_R, GP_CAP_CY = 112, 22, 146  # Games, Back, Start: small round buttons
+GD_X, GD_Y, GD_R, GD_CORE = 96, 340, 86, 24   # the D-pad
+GA_X, GA_Y, GA_R, GB_X, GB_Y, GB_R = 228, 386, 42, 278, 300, 38
+M_TOP, M_BOT = (74, 74, 80), (30, 30, 34)  # glass, lit from above (8-bit: dithered)
+M_RIM_TOP, M_RIM_BOT = (136, 136, 144), (50, 50, 56)
+BAYER = ((0, 8, 2, 10), (12, 4, 14, 6), (3, 11, 1, 9), (15, 7, 13, 5))
+M_DOWN, M_INK = RGB(236, 236, 242), RGB(18, 18, 20)
+M_ARROW, M_DIV, M_CORE = RGB(168, 168, 176), RGB(22, 22, 24), RGB(26, 26, 28)
+
+
+def cdiv(a, b):
+    """C's integer division (towards zero)."""
+    q = abs(a) // abs(b)
+    return q if (a >= 0) == (b >= 0) else -q
+
+
+def seg_ink(px, py, ax, ay, bx, by, w16):
+    """A round-capped stroke w16/16 px wide from a to b (1/16 px), 0-16."""
+    x, y = px * 16 + 8, py * 16 + 8
+    dx, dy = bx - ax, by - ay
+    t = clamp(cdiv(((x - ax) * dx + (y - ay) * dy) * 256, dx * dx + dy * dy), 0, 256)
+    qx, qy = ax + cdiv(dx * t, 256), ay + cdiv(dy * t, 256)
+    return clamp(w16 // 2 + 8 - isqrt((x - qx) ** 2 + (y - qy) ** 2), 0, 16)
+
+
+def tri_ink(u16, v16, tip16, len16, half16):
+    """A triangle pointing along u: tip at tip16, base len16 back, half16 wide there."""
+    if u16 > tip16 + 8 or u16 < tip16 - len16:
+        return 0
+    return clamp(cdiv((tip16 - u16) * half16, len16) - v16 + 8, 0, 16)
+
+
+def shade(top, bot, px, py, h):
+    """top at row 0 to bot at row h, ordered-dithered to RGB565 so the few
+    shades of dark grey it has don't show as bands."""
+    t = py * 256 // h
+    d = BAYER[py & 3][px & 3]
+    r, g, b = (a + cdiv((z - a) * t, 256) for a, z in zip(top, bot))
+    return (min(31, (r + (d >> 1)) >> 3) << 11 | min(63, (g + (d >> 2)) >> 2) << 5
+            | min(31, (b + (d >> 1)) >> 3))
+
+
+def glass(px, py, h):
+    """The resting surface, lighter at the top."""
+    return shade(M_TOP, M_BOT, px, py, h)
+
+
+def rim(px, py, h):
+    return shade(M_RIM_TOP, M_RIM_BOT, px, py, h)
+
+
+def round_btn(cx, cy, r, ink_fn, down):
+    def fn(px, py):
+        dx, dy = px * 16 + 8 - r * 16, py * 16 + 8 - r * 16
+        d = isqrt(dx * dx + dy * dy)
+        cov = clamp(r * 16 + 8 - d, 0, 16)
+        if not cov:
+            return C_BLACK
+        if down:
+            c, ink = M_DOWN, M_INK
+        else:
+            c = glass(px, py, 2 * r)
+            c = mix(rim(px, py, 2 * r), c, clamp(d - (r * 16 - 24), 0, 16))
+            ink = C_WHITE
+        a = ink_fn(px, py)
+        return mix(mix(ink, c, a), C_BLACK, cov)
+    paint(cx - r, cy - r, 2 * r, 2 * r, fn)
+
+
+def letter_ink(s, r):
+    lx = r - text_w("font_l", s, 0) // 2
+    ly = text_y("font_l", r)
+
+    def ink(px, py):
+        a = text_ink("font_l", s, 0, lx, ly, px, py)
+        return a + (a >> 3)
+    return ink
+
+
+def grid_ink(px, py):
+    """Games: four rounded squares, 8 px with a 4 px gap."""
+    x, y = px - (GP_SYS_R - 10), py - (GP_SYS_R - 10)
+    if not (0 <= x < 20 and 0 <= y < 20) or 8 <= x < 12 or 8 <= y < 12:
+        return 0
+    return rr_cover(x % 12, y % 12, 8, 8, 40)
+
+
+def chevron_ink(px, py):
+    """Back: a chevron pointing left."""
+    c = GP_SYS_R * 16
+    return max(seg_ink(px, py, c + 48, c - 136, c - 72, c, 56),
+               seg_ink(px, py, c - 72, c, c + 48, c + 136, 56))
+
+
+def play_ink(px, py):
+    """Start: a play triangle."""
+    c = GP_SYS_R * 16
+    u, v = px * 16 + 8 - c + 40, abs(py * 16 + 8 - c)
+    return tri_ink(u, v, 168, 240, 144)
+
+
+def dpad(down):
+    r = GD_R
+
+    def fn(px, py):
+        dx, dy = px * 16 + 8 - r * 16, py * 16 + 8 - r * 16
+        d = isqrt(dx * dx + dy * dy)
+        cov = clamp(r * 16 + 8 - d, 0, 16)
+        if not cov:
+            return C_BLACK
+        vert = abs(dy) >= abs(dx)
+        way = ("up" if dy < 0 else "down") if vert else ("left" if dx < 0 else "right")
+        c = glass(px, py, 2 * r)
+        if way == down and d > GD_CORE * 16:
+            c = mix(C_WHITE, c, 5)  # the held quarter
+        # dividers along the diagonals, fading out at the core
+        line = cdiv(abs(abs(dx) - abs(dy)) * 181, 256)
+        c = mix(M_DIV, c, clamp(20 - line, 0, 12) if d > GD_CORE * 16 else 0)
+        # the core, sunk
+        c = mix(M_CORE, c, clamp(GD_CORE * 16 + 8 - d, 0, 16))
+        c = mix(rim(px, py, 2 * r), c, clamp(d - (r * 16 - 24), 0, 16))
+        u, v = (abs(dy), abs(dx)) if vert else (abs(dx), abs(dy))
+        a = tri_ink(u, v, (r - 17) * 16, 14 * 16, 11 * 16)
+        c = mix(C_WHITE if way == down else M_ARROW, c, a)
+        return mix(c, C_BLACK, cov)
+    paint(GD_X - r, GD_Y - r, 2 * r, 2 * r, fn)
+
+
+def gamepad(down=None, dongle=True, connected=True):
+    fill(0, 0, W, H, C_BLACK)
+    text(20, text_y("font_m", 22), 92, "L", "font_m", "Game Pad", 0, C_WHITE, C_BLACK)
+    rrect(W - 16 - 36, 8, 36, 4, 32, C_GRAY, C_BLACK)
+    dot = C_GREEN if not dongle or connected else C_GRAY3
+    status = ("NEXUS connected" if connected else "NEXUS not connected") if dongle \
+        else "Arrows, X, Z, Enter, Esc"
+    rrect(20, 42, 8, 8, 64, dot, C_BLACK)
+    text(34, text_y("font_s", 46), 220, "L", "font_s", status, 0, C_GRAY, C_BLACK)
+    for i, (name, ink) in enumerate((("Games", grid_ink), ("Back", chevron_ink),
+                                     ("Start", play_ink))):
+        x = 80 + i * 80
+        off = not dongle and name == "Games"
+        round_btn(x, GP_SYS_Y, GP_SYS_R, (lambda px, py: 0) if off else ink, down == name)
+        text(x - 40, text_y("font_s", GP_CAP_CY), 80, "C", "font_s", name, 0,
+             C_GRAY3 if off else C_GRAY, C_BLACK)
+    dpad(down)
+    round_btn(GB_X, GB_Y, GB_R, letter_ink("B", GB_R), down == "B")
+    round_btn(GA_X, GA_Y, GA_R, letter_ink("A", GA_R), down == "A")
+    dots = len(deck_pages()) + 2
+    x0 = W // 2 - (dots - 1) * 7 - 4
+    for i in range(dots):
+        rrect(x0 + i * 14, 454, 8, 8, 64, C_WHITE if i == dots - 1 else C_GRAY3, C_BLACK)
 
 
 def show(left=False, warn=False, label=None):
@@ -514,6 +672,15 @@ def main():
         deck(n)
         save(f"shortcuts_{name.lower()}")
         pads.append(shots.pop())
+    gamepad()
+    save("game_pad")
+    pads.append(shots.pop())
+    gamepad("left")
+    save("game_pad_left")
+    shots.pop()
+    gamepad("A")
+    save("game_pad_a")
+    shots.pop()
     shots.append(pads[0])
 
     def sheet(name, imgs):
