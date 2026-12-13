@@ -1,6 +1,6 @@
 # NEXUS Touchpad
 
-![NEXUS Touchpad](docs/hero/graphite/hero.png)
+![NEXUS Touchpad between the two Sofle halves, showing the control center](docs/photos/setup_top.jpg)
 
 A clip-on trackpad for the Sofle. It's a Waveshare 3.5" capacitive touch
 LCD (ST7796S display, FT6336U two-finger touch) with its own nice!nano and
@@ -12,13 +12,24 @@ or USB; or it joins the NEXUS dongle as a third peripheral beside the
 halves ("With the NEXUS dongle (optional)" below). One firmware each:
 switch by flashing the other and holding the Bluetooth or Dongle tile 1 s.
 
+<table><tr>
+<td><img src="docs/photos/game_pad_hand.jpg" alt="The game pad page in use on the right half" width="260"></td>
+<td><img src="docs/photos/apps_right_half.jpg" alt="The shortcut pad's Apps page on the right half" width="260"></td>
+<td><img src="docs/photos/developer_setup.jpg" alt="The Developer page between the two halves" width="260"></td>
+</tr></table>
+
+The pictures of the build (`docs/photos/`) are AI-generated product images
+based on photos of the real build and its screens; details may differ
+slightly from the real thing. `docs/screens/` has the exact screens.
+
 ![The screens: trackpad, scrolling, left-handed with low battery, control center, settings, shortcut pad](docs/screens/overview.png)
 
 More in `docs/hero/graphite/` and `docs/hero/black/`, one set per case
 colour: every screen on the glass, the shortcut pad's pages, and the USB-C
 end with the port, reset button and power switch in place.
-`tools/render_hero.py` renders them from the case STL (v7.4.1) and the
-screen pictures, no 3D package needed:
+`tools/render_hero.py` renders them from the case STL and the screen
+pictures, no 3D package needed. They show the earlier, magnetic case
+(v7.4.1); the one to print now is v11.4 (Hardware, below):
 `python tools/render_hero.py hardware/case/nexus_touchpad_case_v7_4_1_reset6x6x8.stl`
 (add `black` or `graphite` for one colour only).
 
