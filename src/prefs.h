@@ -30,5 +30,5 @@ extern bool nexus_left_handed;
  * on its own too. */
 extern bool nexus_palm_guard;
 
-/* Smooth motion (trackpad.c): each report's movement in two half steps. */
+/* Smooth motion (trackpad.c): two thirds of each report now, a third with the next. */
 extern bool nexus_smooth_motion;

@@ -164,8 +164,9 @@ static enum ui_zone zone_at(int16_t x, int16_t y) {
 #endif
 }
 
-/* Acceleration grows with the step only up to here: uncapped, one 47 px
- * report (a finger rolling off the glass) flung the pointer 740 counts. */
+/* Acceleration grows with the finger's speed only up to here, px per 10 ms:
+ * uncapped, one 47 px report (a finger rolling off the glass) flung the
+ * pointer 740 counts. */
 #define ACCEL_CAP_PX 24
 
 /* Counts for d touch px at pct percent, keeping the fraction for next time. */
