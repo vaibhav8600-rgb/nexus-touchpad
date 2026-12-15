@@ -84,6 +84,8 @@ struct tp_data {
     struct k_work_delayable work;
     struct gestures g;
     int32_t rem_x, rem_y;   /* pointer remainders, 1/100 count */
+    int16_t carry_x, carry_y; /* a stroke's held-back start still to go, touch px */
+    uint32_t speed;           /* finger speed, 1/100 px per 10 ms, over two reports */
     int32_t acc_sx, acc_sy; /* scroll travel not yet a wheel unit, px x units */
     int32_t acc_zoom;       /* pinch travel not yet a notch, px */
     uint8_t mode;           /* enum gesture_mode last shown */
@@ -114,7 +116,7 @@ struct tp_data {
     uint32_t held_t;       /* since when */
     uint32_t sent_t;       /* when movement last went */
     struct k_work_delayable send_work;
-    int16_t smooth_x, smooth_y; /* Smooth motion: the half step still to go */
+    int16_t smooth_x, smooth_y; /* Smooth motion: the third held for the next report */
     struct k_work_delayable smooth_work;
 };
 
@@ -166,12 +168,44 @@ static enum ui_zone zone_at(int16_t x, int16_t y) {
  * report (a finger rolling off the glass) flung the pointer 740 counts. */
 #define ACCEL_CAP_PX 24
 
-/* ponytail: linear speed + accel; tune on the real glass. Acceleration goes
- * by speed in px per 10 ms (d over dt ms), so it feels the same whatever
- * rate the chip reports at. */
-static int16_t pointer(int16_t d, uint32_t dt, int32_t *rem) {
-    int32_t a = MIN(abs(d) * 10 / (int32_t)dt, ACCEL_CAP_PX);
-    int32_t v = d * (nexus_prefs.speed + CONFIG_NEXUS_TRACKPAD_ACCEL * a) + *rem;
+/*
+ * Pointer gain, percent: speed + accel by the finger's own speed in px per
+ * 10 ms (so it feels the same whatever rate the chip reports at), averaged
+ * over two reports. Not by the report's size: the chip's steps come in lumps
+ * (2, 3, 7 px at a steady hand) and a stroke's held-back start comes out in
+ * one report, and gain by those made the pointer surge. One gain for both
+ * axes keeps the direction. Less half a px/10 ms, it matches the old
+ * per-report gain at a steady speed (replayed strokes: 99%).
+ * ponytail: linear speed + accel; tune on the real glass.
+ */
+static int32_t gain(struct tp_data *data, uint16_t step, uint32_t dt) {
+    data->speed = (data->speed + step * 1000 / dt) / 2; /* 1/100 px per 10 ms */
+
+    int32_t a = CLAMP((int32_t)data->speed - 50, 0, ACCEL_CAP_PX * 100);
+
+    return nexus_prefs.speed + CONFIG_NEXUS_TRACKPAD_ACCEL * a / 100;
+}
+
+/* The movement held back at a stroke's start goes out over a few reports,
+ * at most 1.5 of the finger's steps each, not in one leap; a steady stroke
+ * passes untouched. Everything left goes when the finger lifts. */
+static void pace_catch_up(struct tp_data *data, struct gesture_out *out, bool lifted) {
+    int32_t cx = data->carry_x + out->dx, cy = data->carry_y + out->dy;
+    int32_t len = MAX(abs(cx), abs(cy)), lim = out->step * 3 / 2 + 2;
+
+    if (!lifted && len > lim) {
+        out->dx = cx * lim / len;
+        out->dy = cy * lim / len;
+    } else {
+        out->dx = cx;
+        out->dy = cy;
+    }
+    data->carry_x = cx - out->dx;
+    data->carry_y = cy - out->dy;
+}
+
+static int16_t pointer(int16_t d, int32_t pct, int32_t *rem) {
+    int32_t v = d * pct + *rem;
     int32_t out = v / 100;
 
     *rem = v - out * 100;
@@ -660,8 +694,12 @@ static void tp_work(struct k_work *work) {
     buttons(dev, out.release, 0);
     buttons(dev, out.press, 1);
 
-    int16_t mx = pointer(out.dx, dt, &data->rem_x);
-    int16_t my = pointer(out.dy, dt, &data->rem_y);
+    int32_t pct = gain(data, out.step, dt);
+
+    pace_catch_up(data, &out, !n);
+
+    int16_t mx = pointer(out.dx, pct, &data->rem_x);
+    int16_t my = pointer(out.dy, pct, &data->rem_y);
 
     /* Two-finger scroll, its glide, and the strip: same direction rule (as
      * the phone app), see gesture_scroll_dir. */
@@ -680,13 +718,17 @@ static void tp_work(struct k_work *work) {
     data->acc_zoom -= notches * CONFIG_NEXUS_TRACKPAD_ZOOM_PX;
     wy += notches * units_per_notch(false);
 
-    smooth_flush(data); /* the last half step, if this report came early */
+    /* Smooth motion evens out the chip's lumpy steps: each report goes two
+     * thirds now, a third with the next (or a report's time later, if the
+     * finger stops). Replayed strokes: speed change between reports p90 82%
+     * -> 54%, for ~4.5 ms. */
+    smooth_flush(data); /* the third held from the last report */
     if (nexus_smooth_motion && (mx || my)) {
-        data->smooth_x = mx - mx / 2;
-        data->smooth_y = my - my / 2;
-        mx /= 2;
-        my /= 2;
-        k_work_reschedule(&data->smooth_work, K_MSEC(CLAMP(dt / 2, 3, 10)));
+        data->smooth_x = mx / 3;
+        data->smooth_y = my / 3;
+        mx -= data->smooth_x;
+        my -= data->smooth_y;
+        k_work_reschedule(&data->smooth_work, K_MSEC(CLAMP(dt + 4, 10, 34)));
     }
     add_rel(data, mx, my, wy, wx);
 
@@ -711,6 +753,7 @@ static void tp_work(struct k_work *work) {
         return;
     }
     data->rem_x = data->rem_y = 0;
+    data->speed = 0;
     if (mode == MODE_IDLE) {
         data->acc_sx = data->acc_sy = data->acc_zoom = 0;
     }

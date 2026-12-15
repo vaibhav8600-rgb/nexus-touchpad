@@ -180,7 +180,11 @@ on the trackpad node in the overlay, and turn the screen to match with
   ~75 Hz, the same as before the setting. That is the chip's own scan rate,
   and the most real touch data there is; USB and BLE pass it on as is.
   Pointer acceleration goes by finger speed per 10 ms, so it feels the
-  same at any rate. The probe build's `down:` lines show the rate setting
+  same at any rate: the finger's own speed over two reports, one gain for
+  both axes. Not by the report's size, which surged the pointer on the
+  chip's lumpy steps and bent diagonals. A stroke's held-back start (the
+  60 ms wait for a second finger) goes out over a few reports, not in one
+  leap: replayed strokes, start jump 5x a normal step -> 1.3x. The probe build's `down:` lines show the rate setting
   the chip took.
 - **Repeated reports are skipped.** The 10 ms poll and the interrupt can both
   read before the chip has a new report. A repeat would be a zero step and
@@ -379,7 +383,7 @@ survives restarts and deep sleep.
 | Tap to click | on / off (the strip's middle click too) |
 | Left-handed | the scroll strip on the right edge |
 | Palm guard | ignore touches that land on the bottom edge (above) |
-| Smooth motion | the pointer moves in half steps, twice as often (off; see "Latency" below) |
+| Smooth motion | evens out the chip's lumpy steps, ~4.5 ms later (off; see "Latency" below) |
 | Dim screen after | 15 s, 30 s, 1 min, 5 min; off 30 s later, deep sleep at 10 min on battery |
 
 The Kconfig values are only the starting point now; acceleration, zoom and
@@ -472,9 +476,9 @@ dongle to computer. With the dongle on USB the second trip is ~1 ms; on
 Bluetooth it is another 7.5-15 ms, so plug the dongle in for the quickest
 pointer. The touch chip itself reports ~75 times a second (its own scan
 rate, whatever it is asked for): that is the most real updates there are.
-Settings' Smooth motion sends each report's movement in two half steps,
-for even motion on a 120 or 144 Hz screen (a pointer tester reads ~130-150
-Hz), ~3 ms later on average; it is off unless you turn it on.
+Settings' Smooth motion evens out the chip's lumpy steps (2, 3, 7 px at a
+steady hand): each report goes two thirds at once, a third with the next,
+~4.5 ms later on average; it is off unless you turn it on.
 
 **Pairing**: ZMK numbers peripherals in the order they first pair, and the
 NEXUS dashboard shows numbers 0 and 1 as the halves. With the halves already

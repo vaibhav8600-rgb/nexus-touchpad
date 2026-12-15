@@ -99,13 +99,12 @@ config NEXUS_TRACKPAD_PALM_GUARD
       edge is the tell. A switch on the Settings page turns it off.
 
 config NEXUS_TRACKPAD_SMOOTH_MOTION
-    bool "Smooth motion on at first: the pointer moves in half steps"
+    bool "Smooth motion on at first: the chip's lumpy steps evened out"
     help
-      Half of each touch report's movement goes at once, the other half
-      half a report (~7 ms) later: twice the pointer updates, in even steps
-      on a 120 or 144 Hz screen, ~3 ms later on average. The chip itself
-      reports ~75 times a second; this doesn't add touch data. A switch on
-      the Settings page turns it on and off.
+      The chip's steps come in lumps (2, 3, 7 px at a steady hand). Each
+      report's movement goes two thirds at once, a third with the next
+      report: report-to-report speed changes drop by about a third, for
+      ~4.5 ms. A switch on the Settings page turns it on and off.
 
 config NEXUS_TRACKPAD_LONG_PRESS_RIGHT
     bool "Hold still 550 ms to right click"
@@ -119,8 +118,8 @@ config NEXUS_TRACKPAD_DONGLE_PACE_MS
     help
       Movement and scroll add up between sends. The touchpad's link to the
       dongle checks in every 7.5 ms (nexus_touchpad_dongle.conf), and the
-      chip reports every ~13.4 ms: 6 sends every report at once, and with
-      Smooth motion each half-step too, without ever piling up a backlog
+      chip reports every ~13.4 ms: 6 sends every report at once, without
+      ever piling up a backlog
       (15 did, and the queue overflowed, when every frame went at once).
 
 config NEXUS_TRACKPAD_POLL_MS
