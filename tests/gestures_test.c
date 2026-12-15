@@ -6,6 +6,7 @@
 #include "gestures.h"
 #include "dial.h"
 #include "layout.h"
+#include "pointer.h"
 
 struct totals {
     int dx, dy, sx, sy, zoom;
@@ -607,6 +608,72 @@ int main(void) {
     CHECK("ghost same point", ft6336_ghost(2, gh2));
     CHECK("not a ghost", !ft6336_ghost(2, real) && !ft6336_ghost(1, gh2));
 
-    puts("gestures, zones, frames and tracking: all passed");
+    /* Pointer shaping (pointer.h). A steady stroke passes untouched. */
+    struct pointer_shape ps = {0};
+    int16_t px, py;
+    int tot = 0;
+
+    for (int i = 0; i < 5; i++) {
+        px = 3;
+        py = -2;
+        pointer_pace(&ps, &px, &py, 3, false);
+        CHECK("pace steady", px == 3 && py == -2 && ps.carry_x == 0 && ps.carry_y == 0);
+    }
+
+    /* A held-back start of 15 px goes out over reports, none of it lost, in
+     * the same direction; a lift sends the rest at once. */
+    ps = (struct pointer_shape){0};
+    px = 15;
+    py = 5;
+    pointer_pace(&ps, &px, &py, 3, false);
+    CHECK("pace start capped", px == 6 && py == 2 && ps.carry_x == 9 && ps.carry_y == 3);
+    tot = px;
+    px = 3;
+    py = 1;
+    pointer_pace(&ps, &px, &py, 3, false);
+    tot += px;
+    CHECK("pace drains", px == 6 && ps.carry_x == 6);
+    px = 0;
+    py = 0;
+    pointer_pace(&ps, &px, &py, 0, true);
+    tot += px;
+    CHECK("pace flush", tot == 18 && ps.carry_x == 0 && ps.carry_y == 0);
+
+    /* A scroll taking over drops what was still to go. */
+    px = 20;
+    py = 0;
+    pointer_pace(&ps, &px, &py, 2, false);
+    pointer_drop(&ps);
+    CHECK("pace dropped", ps.carry_x == 0 && ps.turn_x == 0);
+
+    /* A 1 px turn waits: undone it cancels, confirmed it goes. */
+    int16_t held = 0;
+    int8_t dir = 0;
+
+    CHECK("turn first", pointer_turn(3, &held, &dir) == 3 && dir == 1);
+    CHECK("turn held", pointer_turn(-1, &held, &dir) == 0 && held == -1);
+    CHECK("turn cancels", pointer_turn(1, &held, &dir) == 0 && held == 0 && dir == 1);
+    CHECK("turn held again", pointer_turn(-1, &held, &dir) == 0);
+    CHECK("turn confirmed", pointer_turn(-1, &held, &dir) == -2 && dir == -1);
+    CHECK("turn 2 px goes", pointer_turn(2, &held, &dir) == 2 && dir == 1);
+    CHECK("turn same way 1 px", pointer_turn(1, &held, &dir) == 1);
+
+    /* Acceleration by the finger's own speed, over two reports, capped. */
+    ps = (struct pointer_shape){0};
+    for (int i = 0; i < 12; i++) {
+        pointer_accel(&ps, 3, 13, 24);
+    }
+    int32_t acc = pointer_accel(&ps, 3, 13, 24); /* 3 px / 13 ms = 230, less 50 */
+
+    CHECK("accel steady", acc == 179 || acc == 180);
+    ps = (struct pointer_shape){0};
+    CHECK("accel slow none", pointer_accel(&ps, 0, 13, 24) == 0);
+    for (int i = 0; i < 12; i++) {
+        pointer_accel(&ps, 200, 13, 24);
+    }
+    CHECK("accel capped", pointer_accel(&ps, 200, 13, 24) == 2400);
+    CHECK("accel dt 0 safe", pointer_accel(&ps, 5, 0, 24) == 2400);
+
+    puts("gestures, zones, frames, tracking and pointer: all passed");
     return 0;
 }
