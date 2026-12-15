@@ -184,7 +184,9 @@ on the trackpad node in the overlay, and turn the screen to match with
   both axes. Not by the report's size, which surged the pointer on the
   chip's lumpy steps and bent diagonals. A stroke's held-back start (the
   60 ms wait for a second finger) goes out over a few reports, not in one
-  leap: replayed strokes, start jump 5x a normal step -> 1.3x. The probe build's `down:` lines show the rate setting
+  leap: replayed strokes, start jump 5x a normal step -> 1.3x. A 1 px
+  turn waits for the next report, which confirms or cancels it, so the
+  chip's +-1 px noise doesn't shiver the pointer. The probe build's `down:` lines show the rate setting
   the chip took.
 - **Repeated reports are skipped.** The 10 ms poll and the interrupt can both
   read before the chip has a new report. A repeat would be a zero step and

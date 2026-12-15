@@ -86,6 +86,8 @@ struct tp_data {
     int32_t rem_x, rem_y;   /* pointer remainders, 1/100 count */
     int16_t carry_x, carry_y; /* a stroke's held-back start still to go, touch px */
     uint32_t speed;           /* finger speed, 1/100 px per 10 ms, over two reports */
+    int16_t turn_x, turn_y;   /* a 1 px turn waiting for the next report */
+    int8_t dir_x, dir_y;      /* the way each axis last moved: -1, 0, 1 */
     int32_t acc_sx, acc_sy; /* scroll travel not yet a wheel unit, px x units */
     int32_t acc_zoom;       /* pinch travel not yet a notch, px */
     uint8_t mode;           /* enum gesture_mode last shown */
@@ -202,6 +204,22 @@ static void pace_catch_up(struct tp_data *data, struct gesture_out *out, bool li
     }
     data->carry_x = cx - out->dx;
     data->carry_y = cy - out->dy;
+}
+
+/* The chip's +-1 px noise shivered the pointer back and forth, 2 counts a
+ * px: a 1 px turn waits for the next report, which either confirms it or
+ * cancels it out. Replayed strokes: tiny reversals 4.5 -> 0.6 per 100. */
+static int16_t steady_turn(int16_t d, int16_t *held, int8_t *dir) {
+    d += *held;
+    *held = 0;
+    if (d && *dir && (d > 0) != (*dir > 0) && abs(d) <= 1) {
+        *held = d;
+        return 0;
+    }
+    if (d) {
+        *dir = d > 0 ? 1 : -1;
+    }
+    return d;
 }
 
 static int16_t pointer(int16_t d, int32_t pct, int32_t *rem) {
@@ -697,6 +715,8 @@ static void tp_work(struct k_work *work) {
     int32_t pct = gain(data, out.step, dt);
 
     pace_catch_up(data, &out, !n);
+    out.dx = steady_turn(out.dx, &data->turn_x, &data->dir_x);
+    out.dy = steady_turn(out.dy, &data->turn_y, &data->dir_y);
 
     int16_t mx = pointer(out.dx, pct, &data->rem_x);
     int16_t my = pointer(out.dy, pct, &data->rem_y);
@@ -754,6 +774,7 @@ static void tp_work(struct k_work *work) {
     }
     data->rem_x = data->rem_y = 0;
     data->speed = 0;
+    data->turn_x = data->turn_y = data->dir_x = data->dir_y = 0;
     if (mode == MODE_IDLE) {
         data->acc_sx = data->acc_sy = data->acc_zoom = 0;
     }
