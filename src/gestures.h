@@ -104,6 +104,7 @@ struct gesture_out {
     int16_t zoom;   /* pinch: change in the fingers' gap, px (+ = apart = zoom in) */
     uint8_t press, release, click;
     uint16_t wake_ms;
+    uint16_t step;  /* the pointing finger's own move this report, px (larger axis) */
 };
 
 enum gesture_pair { PAIR_NONE, PAIR_UNDECIDED, PAIR_REST };

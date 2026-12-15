@@ -463,6 +463,7 @@ void gestures_update(struct gestures *g, uint8_t n, const struct gesture_point *
         return;
     }
     g->last_step = step;
+    out->step = step;
 
     if (!g->moved) {
         if (!further_than(p, g->start, GESTURE_SLOP_PX)) {

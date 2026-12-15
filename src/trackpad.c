@@ -45,6 +45,7 @@
 #include "ft6336_frame.h"
 #include "gestures.h"
 #include "layout.h"
+#include "pointer.h"
 #include "prefs.h"
 
 LOG_MODULE_REGISTER(trackpad, CONFIG_NEXUS_TRACKPAD_LOG_LEVEL);
@@ -84,6 +85,7 @@ struct tp_data {
     struct k_work_delayable work;
     struct gestures g;
     int32_t rem_x, rem_y;   /* pointer remainders, 1/100 count */
+    struct pointer_shape ps; /* speed, paced start, held 1 px turns: pointer.h */
     int32_t acc_sx, acc_sy; /* scroll travel not yet a wheel unit, px x units */
     int32_t acc_zoom;       /* pinch travel not yet a notch, px */
     uint8_t mode;           /* enum gesture_mode last shown */
@@ -114,7 +116,7 @@ struct tp_data {
     uint32_t held_t;       /* since when */
     uint32_t sent_t;       /* when movement last went */
     struct k_work_delayable send_work;
-    int16_t smooth_x, smooth_y; /* Smooth motion: the half step still to go */
+    int16_t smooth_x, smooth_y; /* Smooth motion: the third held for the next report */
     struct k_work_delayable smooth_work;
 };
 
@@ -162,16 +164,14 @@ static enum ui_zone zone_at(int16_t x, int16_t y) {
 #endif
 }
 
-/* Acceleration grows with the step only up to here: uncapped, one 47 px
- * report (a finger rolling off the glass) flung the pointer 740 counts. */
+/* Acceleration grows with the finger's speed only up to here, px per 10 ms:
+ * uncapped, one 47 px report (a finger rolling off the glass) flung the
+ * pointer 740 counts. */
 #define ACCEL_CAP_PX 24
 
-/* ponytail: linear speed + accel; tune on the real glass. Acceleration goes
- * by speed in px per 10 ms (d over dt ms), so it feels the same whatever
- * rate the chip reports at. */
-static int16_t pointer(int16_t d, uint32_t dt, int32_t *rem) {
-    int32_t a = MIN(abs(d) * 10 / (int32_t)dt, ACCEL_CAP_PX);
-    int32_t v = d * (nexus_prefs.speed + CONFIG_NEXUS_TRACKPAD_ACCEL * a) + *rem;
+/* Counts for d touch px at pct percent, keeping the fraction for next time. */
+static int16_t pointer(int16_t d, int32_t pct, int32_t *rem) {
+    int32_t v = d * pct + *rem;
     int32_t out = v / 100;
 
     *rem = v - out * 100;
@@ -655,13 +655,32 @@ static void tp_work(struct k_work *work) {
     data->g.cfg.tap_to_click = nexus_prefs.tap_to_click; /* the Settings page can change it */
     gestures_update(&data->g, n_area, area, now, &out);
 
+    /* Gain by the finger's own speed, the start paced out, 1 px turns held
+     * (pointer.h). Speed + accel, percent; ponytail: linear, tune on the
+     * real glass. */
+    enum gesture_mode mode = gestures_mode(&data->g);
+    int32_t accel = pointer_accel(&data->ps, out.step, dt, ACCEL_CAP_PX);
+    int32_t pct = nexus_prefs.speed + CONFIG_NEXUS_TRACKPAD_ACCEL * accel / 100;
+
+    if (mode == MODE_SCROLL || mode == MODE_ZOOM) {
+        pointer_drop(&data->ps);
+    }
+    pointer_pace(&data->ps, &out.dx, &out.dy, out.step, !n || out.release);
+    out.dx = pointer_turn(out.dx, &data->ps.turn_x, &data->ps.dir_x);
+    out.dy = pointer_turn(out.dy, &data->ps.turn_y, &data->ps.dir_y);
+
+    int16_t mx = pointer(out.dx, pct, &data->rem_x);
+    int16_t my = pointer(out.dy, pct, &data->rem_y);
+
+    /* A drag drops where the pointer ends: what was still to go first. */
+    if (out.release && (mx || my)) {
+        add_rel(data, mx, my, 0, 0);
+        mx = my = 0;
+    }
     /* Release before press: a double tap releases the held first click and
      * clicks again in the same frame. */
     buttons(dev, out.release, 0);
     buttons(dev, out.press, 1);
-
-    int16_t mx = pointer(out.dx, dt, &data->rem_x);
-    int16_t my = pointer(out.dy, dt, &data->rem_y);
 
     /* Two-finger scroll, its glide, and the strip: same direction rule (as
      * the phone app), see gesture_scroll_dir. */
@@ -680,13 +699,17 @@ static void tp_work(struct k_work *work) {
     data->acc_zoom -= notches * CONFIG_NEXUS_TRACKPAD_ZOOM_PX;
     wy += notches * units_per_notch(false);
 
-    smooth_flush(data); /* the last half step, if this report came early */
+    /* Smooth motion evens out the chip's lumpy steps: each report goes two
+     * thirds now, a third with the next (or a report's time later, if the
+     * finger stops). Replayed strokes: speed change between reports p90 82%
+     * -> 54%, for ~4.5 ms. */
+    smooth_flush(data); /* the third held from the last report */
     if (nexus_smooth_motion && (mx || my)) {
-        data->smooth_x = mx - mx / 2;
-        data->smooth_y = my - my / 2;
-        mx /= 2;
-        my /= 2;
-        k_work_reschedule(&data->smooth_work, K_MSEC(CLAMP(dt / 2, 3, 10)));
+        data->smooth_x = mx / 3;
+        data->smooth_y = my / 3;
+        mx -= data->smooth_x;
+        my -= data->smooth_y;
+        k_work_reschedule(&data->smooth_work, K_MSEC(CLAMP(dt + 4, 10, 34)));
     }
     add_rel(data, mx, my, wy, wx);
 
@@ -694,7 +717,6 @@ static void tp_work(struct k_work *work) {
     buttons(dev, out.click, 0);
 
     /* The screen shows the mode and the strip while they're in use. */
-    enum gesture_mode mode = gestures_mode(&data->g);
     bool strip_on = strip_dy != 0 || (data->strip_on && n == 1 && data->touch_max == 1);
 
     if (mode != data->mode) {
@@ -711,6 +733,7 @@ static void tp_work(struct k_work *work) {
         return;
     }
     data->rem_x = data->rem_y = 0;
+    data->ps = (struct pointer_shape){0}; /* the pace flushed its carry above */
     if (mode == MODE_IDLE) {
         data->acc_sx = data->acc_sy = data->acc_zoom = 0;
     }
