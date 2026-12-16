@@ -27,7 +27,10 @@
  * The FT6336U can also report one point that leaps to the other finger, or
  * halfway, when two are close. A leap no finger makes in one report
  * (GESTURE_JUMP_PX, and well beyond the last step) is ignored unless the
- * next report confirms it.
+ * next report confirms it: lands near it, or carries on the same way (a
+ * fast flick, whose every report leaps). A leap the pointer then sees is
+ * held one report too: a flick carries on and moves it all, a merge stays
+ * put or comes back and is dropped.
  *
  * Deciding what a pair is doing, from recorded touches: both moving
  * together scroll even if one starts ~50 ms late; a pinch needs the gap to
@@ -144,6 +147,7 @@ struct gestures {
     int32_t s_rx, s_ry;                  /* scroll: movement not yet sent (x fingers) */
     int16_t gap;                         /* pinch: the fingers' gap last frame */
     int16_t pend_dx, pend_dy; /* pointer movement held back */
+    int16_t leap_dx, leap_dy; /* a pointer leap held one report: a flick, or a merge */
     int32_t vx, vy;           /* scroll velocity, px/ms x 256 */
     uint32_t scroll_t;        /* last scroll frame */
     uint32_t glide_t;

@@ -403,6 +403,37 @@ int main(void) {
     frame(0, 0, 0, 0, 0, 100);
     CHECK("jump ignored", sum.dx == 16);
 
+    /* A fast flick from rest: every report leaps 50 px. It moves all the
+     * way, the first leaps a report or two late. */
+    reset(true, true);
+    for (int i = 0; i <= 5; i++) {
+        frame(1, 100 + 50 * i, 100, 0, 0, i * 10);
+    }
+    frame(0, 0, 0, 0, 0, 60);
+    CHECK("flick from rest", sum.dx == 250 && sum.dy == 0 && sum.press == 0 && sum.click == 0);
+
+    /* A flick mid-stroke, slowing down: 10s, then 60, 30, 10. All of it. */
+    reset(true, true);
+    for (int i = 0; i <= 8; i++) {
+        frame(1, 100 + 10 * i, 200, 0, 0, i * 10);
+    }
+    frame(1, 240, 200, 0, 0, 90);
+    frame(1, 270, 200, 0, 0, 100);
+    frame(1, 280, 200, 0, 0, 110);
+    frame(0, 0, 0, 0, 0, 120);
+    CHECK("flick mid-stroke", sum.dx == 180 && sum.dy == 0);
+
+    /* A leap that then stays put (a merge) is still dropped mid-stroke. */
+    reset(true, true);
+    for (int i = 0; i <= 8; i++) {
+        frame(1, 100 + 10 * i, 200, 0, 0, i * 10);
+    }
+    frame(1, 240, 200, 0, 0, 90);
+    frame(1, 242, 200, 0, 0, 100);
+    frame(1, 244, 200, 0, 0, 110);
+    frame(0, 0, 0, 0, 0, 120);
+    CHECK("merge leap dropped", sum.dx == 82 && sum.dy == 0); /* 80, then 2 */
+
     /* Tap, then touch again and drag: one press from the tap, held through
      * the drag, let go on lift. No click, so the host never sees a
      * double-click. */
@@ -673,6 +704,16 @@ int main(void) {
     }
     CHECK("accel capped", pointer_accel(&ps, 200, 13, 24) == 2400);
     CHECK("accel dt 0 safe", pointer_accel(&ps, 5, 0, 24) == 2400);
+
+    /* One report far above the recent speed counts for at most twice it. */
+    ps = (struct pointer_shape){0};
+    for (int i = 0; i < 12; i++) {
+        pointer_accel(&ps, 5, 13, 24); /* ~385 */
+    }
+    acc = pointer_accel(&ps, 40, 13, 24);
+    CHECK("accel spike clamped", acc < 700 && acc > 400);
+    ps = (struct pointer_shape){0};
+    CHECK("accel floor from rest", pointer_accel(&ps, 40, 13, 24) == 750 / 2 - 50);
 
     puts("gestures, zones, frames, tracking and pointer: all passed");
     return 0;

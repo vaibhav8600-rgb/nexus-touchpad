@@ -186,8 +186,11 @@ on the trackpad node in the overlay, and turn the screen to match with
   60 ms wait for a second finger) goes out over a few reports, not in one
   leap: replayed strokes, start jump 5x a normal step -> 1.3x. A 1 px
   turn waits for the next report, which confirms or cancels it, so the
-  chip's +-1 px noise doesn't shiver the pointer. The probe build's `down:` lines show the rate setting
-  the chip took.
+  chip's +-1 px noise doesn't shiver the pointer. One report counts for at
+  most twice the recent speed: the chip's catch-up after a stall moves in
+  full but doesn't spike the gain (four logs: biggest leap 486 -> 101
+  counts). The probe build's `down:` lines show the rate setting the chip
+  took.
 - **Repeated reports are skipped.** The 10 ms poll and the interrupt can both
   read before the chip has a new report. A repeat would be a zero step and
   then a double one, and acceleration would make the pointer lurch.
@@ -216,11 +219,13 @@ on the trackpad node in the overlay, and turn the screen to match with
   being lost. The pointer moves only on its own finger's reports, and the
   other finger takes over only after the first has been unreported for
   100 ms (the chip skips a finger for up to ~8 reports).
-- **Leaps are ignored.** With two fingers close together the chip can
-  report one point that jumps to the other finger, or halfway. A step over
-  ~6 mm in one report, far beyond the step before it, is not a finger: the
-  pointer stays put. Frames reporting only the other finger are waited out
-  the same way.
+- **Leaps are held one report.** With two fingers close together the chip
+  can report one point that jumps to the other finger, or halfway. A step
+  over ~6 mm in one report, far beyond the step before it, waits for the
+  next report: if that carries on the same way, it was a fast flick and
+  all of it moves; if it stays put or comes back, it was a merge or a
+  ghost and the pointer stays put. Frames reporting only the other finger
+  are waited out the same way.
 - **A failed read is not a lift.** The driver retries; only five failures in
   a row count as nothing down. A fake lift would click or drop a drag.
 
