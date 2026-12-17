@@ -194,7 +194,6 @@ const char *deck_parse_icon_row(char *line, int *slot, int *row, uint8_t *bits) 
 const char *deck_parse_icon_rgb(char *line, int *slot, int *row, int *half, uint16_t *px) {
     unsigned long s, r, h;
     char *at = line + 1;
-    const int n = ICON_SIZE / 2; /* pixels in half a row */
 
     line[strcspn(line, "\r\n")] = '\0';
     if (line[0] != 'C' || !number(&at, 10, DECK_USER_ICONS - 1, &s) ||
@@ -202,10 +201,13 @@ const char *deck_parse_icon_rgb(char *line, int *slot, int *row, int *half, uint
         return "bad colour line";
     }
     at++;
-    if (strlen(at) != 4 * n || strspn(at, "0123456789abcdefABCDEF") != 4 * n) {
+    /* 4 hex digits for each of half a row's pixels (a constant: gcc's sign
+     * check takes a const int for signed). */
+    if (strlen(at) != 4 * (ICON_SIZE / 2) ||
+        strspn(at, "0123456789abcdefABCDEF") != 4 * (ICON_SIZE / 2)) {
         return "colour row: 80 hex digits";
     }
-    for (int i = 0; i < n; i++) {
+    for (int i = 0; i < ICON_SIZE / 2; i++) {
         char quad[5] = {at[4 * i], at[4 * i + 1], at[4 * i + 2], at[4 * i + 3], '\0'};
 
         px[i] = strtoul(quad, NULL, 16);
