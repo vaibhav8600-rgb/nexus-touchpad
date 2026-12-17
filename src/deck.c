@@ -3,7 +3,7 @@
  * then whatever the web editor or the on-glass picker made of them, kept in
  * settings as nexus_deck/<page>.
  *
- * The web editor (docs/editor/index.html, Chrome or Edge) talks to the
+ * The web editor (Anastasia UI's Touchpad view, Chrome or Edge) talks to the
  * touchpad over a USB serial port of its own, a line at a time, each
  * answered "ok" or "ERR <why>":
  *

@@ -336,9 +336,10 @@ through restarts, deep sleep and firmware updates.
   button away and the ones after it move up; swipe up to leave it as it
   was. Hold an empty place to add a button there.
 - **The web editor**, for anything else: plug the touchpad into the
-  computer with USB and open `docs/editor/index.html` in Chrome or Edge
-  (they can talk to USB serial ports; Firefox and Safari can't). Press
-  Connect and pick the touchpad. Every page and button is there: rename a
+  computer with USB and open [Anastasia UI](https://github.com/vaibhav8600-rgb/anastesia-ui)
+  in Chrome or Edge (they can talk to USB serial ports; Firefox and Safari
+  can't). On its connect screen choose "Edit its shortcut buttons", then
+  Connect over USB and pick the touchpad. Every page and button is there: rename a
   page, change a label (11 characters), an icon, a colour, add, move or
   remove buttons, and set what each sends: a key combo (press it, or tick
   Ctrl/Shift/Alt/Win, as Windows keeps Win+letter from the browser), a
@@ -587,7 +588,6 @@ src/prefs.h                          Settings page values the trackpad reads
 src/font_aa.h                        fonts, from tools/gen_font.py
 src/shortcuts.c, src/deck.h          the shortcut pad's starting keys
 src/deck.c, src/deck_text.c          kept pages, the web editor's USB port
-docs/editor/index.html               the web editor (Chrome or Edge)
 src/keys.c                           sends them (keys, or Win+R and a name)
 src/ip_keys.c                        the dongle's side: presses the lanes
 src/gamepad.h                        the game pad's buttons, held (keys.c sends them)

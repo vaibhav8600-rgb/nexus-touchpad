@@ -181,7 +181,7 @@
 };
 
 /*
- * The shortcut editor's USB serial port (src/deck.c, docs/editor). Flow
+ * The shortcut editor's USB serial port (src/deck.c, Anastasia UI). Flow
  * control so a long answer waits for the computer instead of being cut.
  */
 &zephyr_udc0 {

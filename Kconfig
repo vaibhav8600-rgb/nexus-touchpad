@@ -168,7 +168,7 @@ config NEXUS_TOUCHPAD_SLEEP_AFTER_S
       restarts the touchpad (about a second); that touch only wakes it.
 
 config NEXUS_TOUCHPAD_EDITOR
-    bool "Shortcut editor over USB (docs/editor)"
+    bool "Shortcut editor over USB (Anastasia UI)"
     default y
     # What ZMK's USB logging selects, so it builds as a dongle peripheral too.
     select USB
@@ -179,7 +179,7 @@ config NEXUS_TOUCHPAD_EDITOR
     select UART_LINE_CTRL
     help
       A USB serial port of its own (nexus_editor in the overlay) that the
-      web editor uses to read and change the shortcut pages. Only works
+      web editor (Anastasia UI) uses to read and change the shortcut pages. Only works
       while plugged into USB; it costs nothing on battery.
 
 endif

@@ -1,6 +1,6 @@
 /*
  * The shortcut pad's buttons as a new touchpad starts with them. Change them
- * on the touchpad (hold a button) or with the web editor (docs/editor, over
+ * on the touchpad (hold a button) or with the web editor (Anastasia UI, over
  * USB); edit here to change what "Reset to defaults" brings back.
  *
  * A page is up to 12 buttons, left to right, top to bottom. A button is

@@ -1,7 +1,7 @@
 /*
  * The shortcut pad: pages of up to 12 buttons (3 x 4), each a label, an
  * icon, a colour and what it sends. shortcuts.c holds the pages it starts
- * with; the web editor (docs/editor, over USB) and holding a button on the
+ * with; the web editor (Anastasia UI, over USB) and holding a button on the
  * glass change them, and they are kept in settings (deck.c).
  */
 #pragma once
