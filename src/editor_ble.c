@@ -6,7 +6,13 @@
  * Only when asked on the glass (Settings > Edit from PC): it advertises for
  * two minutes and shows a 6-digit code; the computer's first line must be
  * "A <code>" (three wrong and it closes), and nothing else is answered until
- * then. One computer at a time; two idle minutes close it. The computer may
+ * then. One computer at a time; two idle minutes close it. A computer that
+ * connects and leaves without unlocking doesn't end the window: it goes on
+ * advertising for the rest of its two minutes. That is Windows' doing on a
+ * laptop this touchpad was once paired with on its own (the same address):
+ * it connects by itself, fails to encrypt with a key the touchpad no longer
+ * has, and drops, within seconds; the screen then says to forget the
+ * touchpad there (editor_ble_old_pairing). The computer may
  * never pair: a bond would make ZMK's split code advertise to it instead of
  * the dongle (it advertises to whatever is bonded). So the link is not
  * encrypted: the code keeps others out, not out of earshot.
@@ -39,7 +45,8 @@
 
 LOG_MODULE_REGISTER(editor_ble, LOG_LEVEL_INF);
 
-#define WINDOW K_SECONDS(120) /* waiting for a computer */
+#define WINDOW_MS 120000
+#define WINDOW K_MSEC(WINDOW_MS) /* waiting for a computer */
 #define IDLE K_SECONDS(120)   /* a connected computer saying nothing */
 #define TRIES 3               /* wrong codes before it closes */
 
@@ -55,11 +62,15 @@ static struct bt_uuid_128 tx_uuid = BT_UUID_INIT_128(UUID_TX);
 static struct {
     bool open;                /* the window: advertising, or a computer connected */
     bool unlocked;
-    uint8_t tries;
+    bool old_pairing;         /* a computer failed to encrypt: see the top */
+    uint8_t tries, drops, why;
     uint32_t code;
+    int64_t until;            /* when the window's two minutes end */
     struct bt_conn *computer; /* the editor's connection */
     struct bt_conn *dongle;   /* any other: ZMK's, to the dongle */
 } s;
+
+static void close_because(enum editor_ble_why why);
 
 /* --- the computer's lines in --------------------------------------------- */
 
@@ -151,7 +162,7 @@ const char *editor_ble_unlock(const char *line) {
         return NULL;
     }
     if (++s.tries >= TRIES) {
-        editor_ble_close();
+        close_because(EDITOR_BLE_WHY_CODE);
         return "wrong code: closed";
     }
     return "wrong code";
@@ -176,10 +187,17 @@ static void stop_advertising(void) {
     }
 }
 
+static int start_advertising(void) {
+    int err = bt_le_adv_start(BT_LE_ADV_CONN_FAST_2, ad, ARRAY_SIZE(ad), sd, ARRAY_SIZE(sd));
+
+    advertising = !err;
+    return err;
+}
+
 static void window_fn(struct k_work *w) {
     if (!s.computer) {
         LOG_INF("editor window closed: no computer came");
-        editor_ble_close();
+        close_because(EDITOR_BLE_WHY_TIMEOUT);
     }
 }
 
@@ -188,7 +206,7 @@ static K_WORK_DELAYABLE_DEFINE(window_work, window_fn);
 static void idle_fn(struct k_work *w) {
     if (s.computer) {
         LOG_INF("editor idle: closed");
-        editor_ble_close();
+        close_because(EDITOR_BLE_WHY_IDLE);
     }
 }
 
@@ -206,21 +224,23 @@ int editor_ble_open(void) {
     }
     s.code %= 1000000;
     s.unlocked = false;
-    s.tries = 0;
-    err = bt_le_adv_start(BT_LE_ADV_CONN_FAST_2, ad, ARRAY_SIZE(ad), sd, ARRAY_SIZE(sd));
+    s.old_pairing = false;
+    s.tries = s.drops = 0;
+    s.why = EDITOR_BLE_WHY_NONE;
+    err = start_advertising();
     if (err) {
         LOG_ERR("editor advertising failed (%d)", err);
         return err;
     }
-    advertising = true;
     s.open = true;
+    s.until = k_uptime_get() + WINDOW_MS;
     k_work_reschedule(&window_work, WINDOW);
     ui_link_changed();
     LOG_INF("editor window open");
     return 0;
 }
 
-void editor_ble_close(void) {
+static void close_because(enum editor_ble_why why) {
     stop_advertising();
     k_work_cancel_delayable(&window_work);
     k_work_cancel_delayable(&idle_work);
@@ -229,7 +249,12 @@ void editor_ble_close(void) {
     }
     s.open = false;
     s.unlocked = false;
+    s.why = why;
     ui_link_changed();
+}
+
+void editor_ble_close(void) {
+    close_because(EDITOR_BLE_WHY_STOPPED);
 }
 
 enum editor_ble_state editor_ble_state(void) {
@@ -250,6 +275,18 @@ bool editor_ble_dongle_up(void) {
     return s.dongle != NULL;
 }
 
+enum editor_ble_why editor_ble_why(void) {
+    return s.why;
+}
+
+uint8_t editor_ble_drops(void) {
+    return s.drops;
+}
+
+bool editor_ble_old_pairing(void) {
+    return s.old_pairing;
+}
+
 /* --- connections --------------------------------------------------------------- */
 
 /* After the computer has gone: ZMK, thinking its link went, advertises to the
@@ -259,10 +296,14 @@ static K_WORK_DELAYABLE_DEFINE(after_computer, after_computer_fn);
 static bool after_again;
 
 static void after_computer_fn(struct k_work *w) {
-    if (s.dongle && !s.open) {
-        bt_le_adv_stop();
+    if (s.dongle) {
+        bt_le_adv_stop(); /* ZMK's, to the dongle it still has (or ours) */
+        advertising = false;
         raise_zmk_split_peripheral_status_changed(
             (struct zmk_split_peripheral_status_changed){.connected = true});
+        if (s.open && !s.computer && start_advertising()) {
+            close_because(EDITOR_BLE_WHY_FAILED);
+        }
     }
     if (after_again) { /* once more, in case ZMK's came late (it times out at 1.28 s) */
         after_again = false;
@@ -284,7 +325,7 @@ static void on_connected(struct bt_conn *conn, uint8_t err) {
         /* Slow and steady: the dongle's 7.5 ms link comes first. */
         bt_conn_le_param_update(conn, BT_LE_CONN_PARAM(24, 40, 0, 400));
         ui_link_changed();
-        LOG_INF("editor: a computer connected");
+        LOG_INF("editor: a computer connected (%u before it this window)", s.drops);
     } else if (!s.dongle) {
         s.dongle = bt_conn_ref(conn);
     }
@@ -292,21 +333,49 @@ static void on_connected(struct bt_conn *conn, uint8_t err) {
 
 static void on_disconnected(struct bt_conn *conn, uint8_t reason) {
     if (conn == s.computer) {
+        bool done = s.unlocked;
+
         bt_conn_unref(s.computer);
         s.computer = NULL;
-        s.open = false;
         s.unlocked = false;
         k_work_cancel_delayable(&idle_work);
+        if (reason == BT_HCI_ERR_PIN_OR_KEY_MISSING || reason == BT_HCI_ERR_AUTH_FAIL) {
+            s.old_pairing = true;
+        }
+        if (done || !s.open) {
+            s.open = false;
+            s.why = done ? EDITOR_BLE_WHY_DONE : s.why;
+        } else {
+            /* Left without unlocking: wait on, for the rest of the window
+             * (advertising starts again after ZMK's, below). */
+            int64_t left = s.until - k_uptime_get();
+
+            s.drops++;
+            k_work_reschedule(&window_work, K_MSEC(MAX(left, 1000)));
+        }
         /* After ZMK's own work for this: it runs on the same queue, sooner. */
         after_again = true;
         k_work_reschedule(&after_computer, K_MSEC(300));
         ui_link_changed();
-        LOG_INF("editor: the computer left (0x%02x)", reason);
+        LOG_INF("editor: the computer left (reason 0x%02x)%s", reason,
+                done ? "" : ", not unlocked: waiting on");
     } else if (conn == s.dongle) {
         bt_conn_unref(s.dongle);
         s.dongle = NULL;
+        LOG_WRN("editor: the dongle's link went (reason 0x%02x)", reason);
         if (s.open) { /* ZMK must be free to advertise for it */
-            editor_ble_close();
+            close_because(EDITOR_BLE_WHY_DONGLE);
+        }
+    }
+}
+
+/* A computer that can't encrypt: it holds a key from an old pairing. */
+static void on_security(struct bt_conn *conn, bt_security_t level, enum bt_security_err err) {
+    if (conn == s.computer && err) {
+        LOG_WRN("editor: the computer couldn't encrypt (%d): an old pairing?", err);
+        if (err == BT_SECURITY_ERR_PIN_OR_KEY_MISSING) {
+            s.old_pairing = true;
+            ui_link_changed();
         }
     }
 }
@@ -314,6 +383,7 @@ static void on_disconnected(struct bt_conn *conn, uint8_t reason) {
 BT_CONN_CB_DEFINE(editor_ble_conn_cb) = {
     .connected = on_connected,
     .disconnected = on_disconnected,
+    .security_changed = on_security,
 };
 
 /* No pairing for the computer: only the dongle bonds (see the top). */

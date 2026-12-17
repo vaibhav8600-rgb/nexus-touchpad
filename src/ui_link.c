@@ -14,7 +14,25 @@ static void draw_link(void) {
         "Touchpad shortcuts > Connect over Bluetooth,",
         "pick NEXUS Touchpad, then enter this code:",
     };
+    /* A computer that paired with this touchpad on its own still holds that
+     * key, connects by itself and fails: it has to forget the touchpad. */
+    static const char *const forget[] = {
+        "Your PC remembers this touchpad from before:",
+        "in its Bluetooth settings remove NEXUS Touchpad,",
+        "then connect from Anastasia again.",
+    };
+    static const char *const closed[] = {
+        [EDITOR_BLE_WHY_TIMEOUT] = "Closed: no computer came",
+        [EDITOR_BLE_WHY_IDLE] = "Closed: no edits for 2 minutes",
+        [EDITOR_BLE_WHY_CODE] = "Closed: wrong code 3 times",
+        [EDITOR_BLE_WHY_DONGLE] = "Closed: the dongle disconnected",
+        [EDITOR_BLE_WHY_DONE] = "Done: your computer left",
+        [EDITOR_BLE_WHY_FAILED] = "Closed: Bluetooth stopped",
+    };
     enum editor_ble_state st = editor_ble_state();
+    enum editor_ble_why why = editor_ble_why();
+    bool old = editor_ble_old_pairing();
+    const char *const *lines = old ? forget : how;
     const char *status = "Closed";
     uint16_t status_c = C_GRAY;
     struct box b = LK_BTN;
@@ -23,8 +41,8 @@ static void draw_link(void) {
     fill(0, 0, UI_W, UI_H, C_BLACK);
     ed_header("Edit from PC", "< Back", NULL);
     for (int i = 0; i < ARRAY_SIZE(how); i++) {
-        text(0, text_y(&font_s, L->lk_text_y + i * 19), UI_W, AL_CENTER, &font_s, how[i], 0,
-             C_GRAY, C_BLACK);
+        text(0, text_y(&font_s, L->lk_text_y + i * 19), UI_W, AL_CENTER, &font_s, lines[i], 0,
+             old ? C_WHITE : C_GRAY, C_BLACK);
     }
     if (st != EDITOR_BLE_OFF) {
         uint32_t c = editor_ble_code();
@@ -36,7 +54,10 @@ static void draw_link(void) {
          C_WHITE, C_TILE);
     switch (st) {
     case EDITOR_BLE_WAITING:
-        status = "Waiting for your computer";
+        status = old                   ? "Old pairing on your computer"
+                 : editor_ble_drops() ? "A computer left: still waiting"
+                                      : "Waiting for your computer";
+        status_c = old ? C_RED : C_GRAY;
         break;
     case EDITOR_BLE_CONNECTED:
         status = "Connected: enter the code";
@@ -53,6 +74,11 @@ static void draw_link(void) {
         } else if (link_err) {
             status = "Couldn't open Bluetooth";
             status_c = C_RED;
+        } else if (why < ARRAY_SIZE(closed) && closed[why]) {
+            status = closed[why];
+            status_c = why == EDITOR_BLE_WHY_DONE ? C_GREEN
+                       : why == EDITOR_BLE_WHY_TIMEOUT || why == EDITOR_BLE_WHY_IDLE ? C_GRAY
+                                                                                    : C_RED;
         }
     }
     text(0, text_y(&font_m, L->lk_status_cy), UI_W, AL_CENTER, &font_m, status, 0, status_c,
