@@ -8,6 +8,8 @@
 #include "layout.h"
 #include "pointer.h"
 
+uint8_t nexus_orient; /* layout.h: trackpad.c's, portrait */
+
 struct totals {
     int dx, dy, sx, sy, zoom;
     uint8_t press, release, click;
@@ -524,6 +526,16 @@ int main(void) {
                            ui_palm_at(160, UI_H - UI_PALM_H, false) &&
                            !ui_palm_at(160, UI_H - UI_PALM_H - 1, false) &&
                            !ui_palm_at(160, 200, false));
+    /* Turned sideways: 480 x 320, the corners and the palm edge with it. */
+    nexus_orient = ORIENT_LEFT;
+    CHECK("landscape size", UI_W == 480 && UI_H == 320 && UI_PULL_X == 360);
+    CHECK("landscape zones", ui_zone_at(479, 0, false) == ZONE_PULL &&
+                                 ui_zone_at(0, 0, false) == ZONE_PULL_DECK &&
+                                 ui_zone_at(200, 0, false) == ZONE_PAD &&
+                                 ui_zone_at(10, 300, false) == ZONE_STRIP &&
+                                 ui_zone_at(479, 300, true) == ZONE_STRIP &&
+                                 ui_palm_at(240, 319, false) && !ui_palm_at(240, 279, false));
+    nexus_orient = ORIENT_PORTRAIT;
     CHECK("palm not strip", !ui_palm_at(0, UI_H - 1, false) &&
                                 !ui_palm_at(UI_W - 1, UI_H - 1, true) &&
                                 ui_palm_at(0 + UI_STRIP_W, UI_H - 1, false) &&

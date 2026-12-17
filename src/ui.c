@@ -107,10 +107,10 @@ LOG_MODULE_REGISTER(nexus_ui, LOG_LEVEL_INF);
 /* Top row (the control center's, and the home pill): caps centred on ST_CY.
  * Right to left from the corner: battery icon, percent, connection. */
 #define ST_CY 20
-#define BATT_X 281
-#define PCT_X 242
+#define BATT_X (UI_W - 39)
+#define PCT_X (UI_W - 78)
 #define PCT_W 35
-#define CONN_X 179 /* right-aligned up to 239: room for "Dongle" */
+#define CONN_X (UI_W - 141) /* right-aligned up to the percent: room for "Dongle" */
 #define CONN_W 60
 #define PILL_W 88
 #define PILL_H 24
@@ -121,29 +121,16 @@ LOG_MODULE_REGISTER(nexus_ui, LOG_LEVEL_INF);
 #define STRIP_TOP 52
 #define STRIP_BOTTOM (UI_H - 12)
 
-/* Control center: two columns of tiles. */
-#define CC_M 20
-#define CC_GAP 12
-#define CC_COL ((UI_W - 2 * CC_M - CC_GAP) / 2) /* 134 */
-#define CC_X1 CC_M
-#define CC_X2 (CC_M + CC_COL + CC_GAP)
-#define CC_Y1 52
-#define CC_H1 134
-#define CC_Y2 (CC_Y1 + CC_H1 + CC_GAP)
-#define CC_H2 210                        /* the slider */
-#define CC_HS ((CC_H2 - CC_GAP) / 2)     /* the small tiles beside it */
-#define CC_Y3 (CC_Y2 + CC_HS + CC_GAP)
+/* Control center: tiles (where, in struct layout). */
 #define CC_R16 (20 * 16)                 /* tile corner radius, 1/16 px */
 #define CC_IN 14                         /* tile padding */
 #define SUN 31                           /* the slider's sun icon box */
-#define SUN_Y (CC_H2 - 46)               /* its top, in the slider */
+#define SUN_Y (L->slider.h - 46)         /* its top, in the slider */
 
 #define LEVEL_MIN 15 /* brightness floor, percent: the slider can't black the screen out */
 #define TAP_PX 12   /* a tap moves less than this */
 #define FORGET_MS 1000 /* hold the Bluetooth tile this long to forget its device */
 #define SWIPE_PX 24 /* swipe up this far to close */
-#define CC_SET_Y 414 /* the control center's Shortcuts and Settings buttons */
-#define CC_SET_H 34
 
 BUILD_ASSERT(CONFIG_NEXUS_TOUCHPAD_OFF_AFTER_S > CONFIG_NEXUS_TOUCHPAD_DIM_AFTER_S,
              "the backlight must dim before it turns off");
@@ -162,7 +149,7 @@ static const struct gpio_dt_spec touch_int = GPIO_DT_SPEC_GET(DT_NODELABEL(touch
 static const struct gpio_dt_spec lcd_reset =
     GPIO_DT_SPEC_GET(DT_PARENT(DT_CHOSEN(zephyr_display)), reset_gpios);
 
-#define BUF_SIZE (UI_W * ROWS * 2)
+#define BUF_SIZE (UI_PORTRAIT_W * ROWS * 2) /* landscape's wider rows: fewer a band */
 #define UI_PRIO 10 /* drawing: below every ZMK thread and the trackpad */
 
 static const struct i2c_dt_spec touch_bus = I2C_DT_SPEC_GET(DT_NODELABEL(touch));
@@ -189,6 +176,19 @@ static void panel_sleep(bool sleep) {
     }
 }
 
+/* Turn the picture with the module (Settings: Orientation). MV swaps rows and
+ * columns, MX / MY mirror: from the upright 0x48, 0xE8 is a quarter turn one
+ * way (the cable on the left) and 0x28 the other. */
+#define LCD_MADCTL 0x36
+BUILD_ASSERT(DT_PROP(DT_CHOSEN(zephyr_display), madctl) == 0x48,
+             "the landscape madctl values in panel_orient turn the upright 0x48");
+
+static void panel_orient(void) {
+    static const uint8_t madctl[ORIENT_COUNT] = {0x48, 0xE8, 0x28};
+
+    mipi_dbi_command_write(dbi, &dbi_cfg, LCD_MADCTL, &madctl[nexus_orient], 1);
+}
+
 static uint8_t bufs[2][BUF_SIZE];
 static uint8_t *buf = bufs[0]; /* the band being worked out */
 static int next_buf;
@@ -205,6 +205,90 @@ static uint8_t deck_page;  /* its page last shown */
 static const uint16_t dim_choices[] = {15, 30, 60, 300};
 static const char *const dim_names[] = {"15 s", "30 s", "1 min", "5 min"};
 static uint16_t dim_s = CONFIG_NEXUS_TOUCHPAD_DIM_AFTER_S;
+
+/* Its Orientation choices, as enum ui_orient: upright, or on its side with
+ * the cable to the left or right. */
+static const char *const orient_names[ORIENT_COUNT] = {"Vertical", "Left", "Right"};
+
+/* --- layout --------------------------------------------------------------- */
+
+/*
+ * Where each page puts things, upright (320 x 480) or on its side (480 x
+ * 320): tools/render_screens.py has the same numbers. Read through L, which
+ * apply_orient points at one or the other.
+ */
+struct box {
+    int16_t x, y, w, h;
+};
+
+struct layout {
+    /* control center: the tiles, the slider, the two buttons, the home bar */
+    struct box bt, batt, slider, out, scr, deck_btn, set_btn;
+    int16_t cc_home_y;
+    bool cc_tall; /* Bluetooth and battery tiles tall: the big badge, the bar lower */
+    /* settings: the three groups (heights from their rows), the hint, the bar */
+    struct box g1, g2, g3;
+    int16_t hint_cy, set_home_y;
+    /* shortcut pad: the keys and their columns, the page dots */
+    int16_t dk_key, dk_gx, dk_gy, dk_x, dk_y, dk_cols, dk_icon_y, dk_label_cy;
+    int16_t dots_y, dots_cx;
+    /* game pad: Games / Back / Start, their captions, the D-pad, A, B */
+    int16_t gp_sys_x0, gp_sys_y, gp_cap_cy, gd_x, gd_y, ga_x, ga_y, gb_x, gb_y;
+    /* jog dial: its centre and its page dots */
+    int16_t dl_x, dl_y, dl_dots_cx, dl_dots_y;
+};
+
+static const struct layout lay_portrait = {
+    .bt = {20, 52, 134, 134},
+    .batt = {166, 52, 134, 134},
+    .slider = {20, 198, 134, 210},
+    .out = {166, 198, 134, 99},
+    .scr = {166, 309, 134, 99},
+    .deck_btn = {20, 414, 134, 34},
+    .set_btn = {166, 414, 134, 34},
+    .cc_home_y = 458,
+    .cc_tall = true,
+    .g1 = {20, 44, 280, 96},
+    .g2 = {20, 148, 280, 180},
+    .g3 = {20, 336, 280, 110},
+    .hint_cy = 458,
+    .set_home_y = 470,
+    .dk_key = 88, .dk_gx = 12, .dk_gy = 12, .dk_x = 16, .dk_y = 52, .dk_cols = 3,
+    .dk_icon_y = 14, .dk_label_cy = 70,
+    .dots_y = 458, .dots_cx = 160,
+    .gp_sys_x0 = 80, .gp_sys_y = 112, .gp_cap_cy = 146,
+    .gd_x = 96, .gd_y = 340, .ga_x = 228, .ga_y = 386, .gb_x = 278, .gb_y = 300,
+    .dl_x = 160, .dl_y = 252, .dl_dots_cx = 160, .dl_dots_y = 458,
+};
+
+/* On its side: three columns of tiles, the slider in the middle; Settings
+ * in two columns; four keys a row; the game pad held like a controller; the
+ * dial on the right with its words and modes down the left. */
+static const struct layout lay_landscape = {
+    .bt = {20, 52, 138, 103},
+    .batt = {20, 167, 138, 103},
+    .slider = {170, 52, 138, 218},
+    .out = {320, 52, 138, 103},
+    .scr = {320, 167, 138, 103},
+    .deck_btn = {20, 276, 214, 30},
+    .set_btn = {246, 276, 214, 30},
+    .cc_home_y = 312,
+    .cc_tall = false,
+    .g1 = {16, 44, 216, 96},
+    .g2 = {244, 44, 220, 180},
+    .g3 = {16, 148, 216, 110},
+    .hint_cy = 288,
+    .set_home_y = 306,
+    .dk_key = 80, .dk_gx = 12, .dk_gy = 10, .dk_x = 62, .dk_y = 40, .dk_cols = 4,
+    .dk_icon_y = 10, .dk_label_cy = 64,
+    .dots_y = 310, .dots_cx = 240,
+    .gp_sys_x0 = 160, .gp_sys_y = 80, .gp_cap_cy = 114,
+    .gd_x = 110, .gd_y = 210, .ga_x = 372, .ga_y = 240, .gb_x = 430, .gb_y = 158,
+    .dl_x = 318, .dl_y = 166, .dl_dots_cx = 84, .dl_dots_y = 306,
+};
+
+static const struct layout *L = &lay_portrait;
+static uint8_t orient_applied; /* what the display and L are turned to */
 
 /* --- painting ------------------------------------------------------------- */
 
@@ -582,21 +666,36 @@ struct glow {
 };
 
 #define FADE(pct, cut, size) ((pct) * (size) * (cut) / 10000)
-#define GLOW(x, y, rx, ry, cut, r, g, b, a)                                                        \
-    {(x) * UI_W / 100,                                                                             \
-     (y) * UI_H / 100,                                                                             \
-     FADE(rx, cut, UI_W),                                                                          \
-     FADE(ry, cut, UI_H),                                                                          \
-     (256u << 16) / (FADE(rx, cut, UI_W) * FADE(rx, cut, UI_W)),                                   \
-     (256u << 16) / (FADE(ry, cut, UI_H) * FADE(ry, cut, UI_H)),                                   \
-     r, g, b, a}
 
-/* Bottom layer first. */
-static const struct glow glows[] = {
-    GLOW(35, 45, 80, 60, 75, 92, 255, 192, 18), /* mint, 7% */
-    GLOW(6, 94, 65, 45, 72, 0, 224, 255, 51),   /* cyan, 20% */
-    GLOW(88, 10, 55, 40, 72, 214, 51, 255, 77), /* magenta, 30% */
+/* Bottom layer first: x, y, rx, ry, cut in percent of the screen, then the
+ * colour and its strength of 256. */
+static const struct {
+    uint8_t x, y, rx, ry, cut, r, g, b, a;
+} glow_spec[] = {
+    {35, 45, 80, 60, 75, 92, 255, 192, 18}, /* mint, 7% */
+    {6, 94, 65, 45, 72, 0, 224, 255, 51},   /* cyan, 20% */
+    {88, 10, 55, 40, 72, 214, 51, 255, 77}, /* magenta, 30% */
 };
+
+static struct glow glows[ARRAY_SIZE(glow_spec)]; /* for the screen's shape: wall_init */
+
+static void glows_init(void) {
+    for (int i = 0; i < ARRAY_SIZE(glow_spec); i++) {
+        int ex = FADE(glow_spec[i].rx, glow_spec[i].cut, UI_W);
+        int ey = FADE(glow_spec[i].ry, glow_spec[i].cut, UI_H);
+
+        glows[i] = (struct glow){glow_spec[i].x * UI_W / 100,
+                                 glow_spec[i].y * UI_H / 100,
+                                 ex,
+                                 ey,
+                                 (256u << 16) / (ex * ex),
+                                 (256u << 16) / (ey * ey),
+                                 glow_spec[i].r,
+                                 glow_spec[i].g,
+                                 glow_spec[i].b,
+                                 glow_spec[i].a};
+    }
+}
 
 static uint8_t falloff[256]; /* 255 * (1 - sqrt(i / 256)): a glow's strength */
 
@@ -636,22 +735,34 @@ static void wall_exact(int x, int y, struct rgb *c) {
 #define GRID_W (UI_W / CELL + 1)
 #define GRID_H (UI_H / CELL + 1)
 
-static uint8_t wall_grid[GRID_H][GRID_W][3];
+/* GRID_H rows of GRID_W points, either way up the same count. */
+static uint8_t wall_grid[(UI_PORTRAIT_W / CELL + 1) * (UI_PORTRAIT_H / CELL + 1)][3];
+#define WG(gx, gy) wall_grid[(gy) * GRID_W + (gx)]
 
+/* Again whenever the screen turns: the glows go by its shape. */
 static void wall_init(void) {
     for (int i = 0; i < ARRAY_SIZE(falloff); i++) {
         falloff[i] = 255 - isqrt(i * 254);
     }
+    glows_init();
     for (int gy = 0; gy < GRID_H; gy++) {
         for (int gx = 0; gx < GRID_W; gx++) {
             struct rgb c;
 
             wall_exact(gx * CELL, gy * CELL, &c);
-            wall_grid[gy][gx][0] = CLAMP(c.r, 0, 255);
-            wall_grid[gy][gx][1] = CLAMP(c.g, 0, 255);
-            wall_grid[gy][gx][2] = CLAMP(c.b, 0, 255);
+            WG(gx, gy)[0] = CLAMP(c.r, 0, 255);
+            WG(gx, gy)[1] = CLAMP(c.g, 0, 255);
+            WG(gx, gy)[2] = CLAMP(c.b, 0, 255);
         }
     }
+}
+
+/* Turn the screen to nexus_orient: the display, the layout, the wallpaper. */
+static void apply_orient(void) {
+    orient_applied = nexus_orient;
+    L = UI_LANDSCAPE ? &lay_landscape : &lay_portrait;
+    panel_orient();
+    wall_init();
 }
 
 /* Bilinear between the four grid points around (x, y). The glows are
@@ -659,8 +770,8 @@ static void wall_init(void) {
  * rest. */
 static void wall(int x, int y, struct rgb *c) {
     int gx = x / CELL, gy = y / CELL, fx = x % CELL, fy = y % CELL;
-    const uint8_t *a = wall_grid[gy][gx], *b = wall_grid[gy][gx + 1];
-    const uint8_t *d = wall_grid[gy + 1][gx], *e = wall_grid[gy + 1][gx + 1];
+    const uint8_t *a = WG(gx, gy), *b = WG(gx + 1, gy);
+    const uint8_t *d = WG(gx, gy + 1), *e = WG(gx + 1, gy + 1);
     int w00 = (CELL - fx) * (CELL - fy), w01 = fx * (CELL - fy);
     int w10 = (CELL - fx) * fy, w11 = fx * fy;
 
@@ -767,8 +878,8 @@ static void wall_row(int y, int x0, int w, uint8_t *out) {
         int l[3], r[3];
 
         for (int i = 0; i < 3; i++) {
-            l[i] = wall_grid[gy][gx][i] * (CELL - fy) + wall_grid[gy + 1][gx][i] * fy;
-            r[i] = wall_grid[gy][gx + 1][i] * (CELL - fy) + wall_grid[gy + 1][gx + 1][i] * fy;
+            l[i] = WG(gx, gy)[i] * (CELL - fy) + WG(gx, gy + 1)[i] * fy;
+            r[i] = WG(gx + 1, gy)[i] * (CELL - fy) + WG(gx + 1, gy + 1)[i] * fy;
         }
         for (; x < stop; x++) {
             int fx = x % CELL, d = bay[x & 3];
@@ -916,31 +1027,35 @@ static void draw_home(void) {
 
 /* --- control center ------------------------------------------------------- */
 
-static void tile(int x, int y, int h) {
-    rrect(x, y, CC_COL, h, CC_R16, C_TILE, C_BLACK);
+static void tile(const struct box *b) {
+    rrect(b->x, b->y, b->w, b->h, CC_R16, C_TILE, C_BLACK);
 }
 
-/* A tile's title (capitals centred on cy) and the grey line under it. */
-static void labels(int x, int cy, const char *title, const char *sub) {
-    text(x + CC_IN, text_y(&font_m, cy), CC_COL - 2 * CC_IN, AL_LEFT, &font_m, title, 0, C_WHITE,
-         C_TILE);
-    text(x + CC_IN, text_y(&font_s, cy + 21), CC_COL - 2 * CC_IN, AL_LEFT, &font_s, sub, 0, C_GRAY,
-         C_TILE);
+/* A tile's title (capitals cy below its top) and the grey line under it. */
+static void labels(const struct box *b, int cy, const char *title, const char *sub) {
+    text(b->x + CC_IN, text_y(&font_m, b->y + cy), b->w - 2 * CC_IN, AL_LEFT, &font_m, title, 0,
+         C_WHITE, C_TILE);
+    text(b->x + CC_IN, text_y(&font_s, b->y + cy + 21), b->w - 2 * CC_IN, AL_LEFT, &font_s, sub, 0,
+         C_GRAY, C_TILE);
 }
+
+/* The title line in the Bluetooth and battery tiles; the small ones' at 64. */
+#define CC_LAB (L->cc_tall ? 90 : 64)
 
 static int split_of(int lv) {
-    return CC_H2 - lv * CC_H2 / 100;
+    return L->slider.h - lv * L->slider.h / 100;
 }
 
 /* Slider rows a..b-1: white from the level down, the sun over them. */
 static void slider_rows(int a, int b) {
+    const struct box *s = &L->slider;
     int split = split_of(level);
-    const struct rr s = {CC_COL, CC_H2, CC_R16, CC_COL, split, a, C_WHITE, C_FILL, C_BLACK};
+    const struct rr r = {s->w, s->h, CC_R16, s->w, split, a, C_WHITE, C_FILL, C_BLACK};
     int sun_split = split - SUN_Y;
 
-    paint(CC_X1, CC_Y2 + a, CC_COL, b - a, rr_px, &s);
+    paint(s->x, s->y + a, s->w, b - a, rr_px, &r);
     if (a < SUN_Y + SUN && b > SUN_Y) {
-        paint(CC_X1 + (CC_COL - SUN) / 2, CC_Y2 + SUN_Y, SUN, SUN, sun_px, &sun_split);
+        paint(s->x + (s->w - SUN) / 2, s->y + SUN_Y, SUN, SUN, sun_px, &sun_split);
     }
 }
 
@@ -976,39 +1091,44 @@ static void draw_tiles(void) {
     up = zmk_split_bt_peripheral_is_connected();
     open = dongle_unpaired();
 #endif
-    tile(CC_X1, CC_Y1, CC_H1);
+    const struct box *bt = &L->bt, *bat = &L->batt, *out = &L->out;
+    int d = L->cc_tall ? 44 : 36; /* the badge, smaller in a short tile */
+
+    tile(bt);
     if (NEXUS_DONGLE) {
-        badge(CC_X1 + CC_IN, CC_Y1 + CC_IN, 44, up ? C_BLUE : C_FILL, &font_m, "N");
+        badge(bt->x + CC_IN, bt->y + (L->cc_tall ? CC_IN : 12), d, up ? C_BLUE : C_FILL, &font_m,
+              "N");
     } else {
         snprintf(s, sizeof(s), "%d", prof + 1);
-        badge(CC_X1 + CC_IN, CC_Y1 + CC_IN, 44, up ? C_BLUE : C_FILL, &font_m, s);
+        badge(bt->x + CC_IN, bt->y + (L->cc_tall ? CC_IN : 12), d, up ? C_BLUE : C_FILL, &font_m,
+              s);
     }
-    labels(CC_X1, CC_Y1 + 90, NEXUS_DONGLE ? "Dongle" : "Bluetooth",
+    labels(bt, CC_LAB, NEXUS_DONGLE ? "Dongle" : "Bluetooth",
            up ? "Connected" : open ? "Ready to pair" : "Not connected");
 
-    tile(CC_X2, CC_Y1, CC_H1);
+    tile(bat);
 #if IS_ENABLED(CONFIG_ZMK_BATTERY_REPORTING)
     int pct = zmk_battery_state_of_charge();
-    int bar_w = CC_COL - 2 * CC_IN;
+    int bar_w = bat->w - 2 * CC_IN;
     const struct rr bar = {bar_w, 8, 64, pct * bar_w / 100, 0, 0,
                            pct <= 20 ? C_RED : plugged() ? C_GREEN : C_WHITE, C_FILL, C_TILE};
 
     snprintf(s, sizeof(s), "%d%%", pct);
-    text(CC_X2 + CC_IN, text_y(&font_l, CC_Y1 + 34), bar_w, AL_LEFT, &font_l, s, 0, C_WHITE,
-         C_TILE);
-    paint(CC_X2 + CC_IN, CC_Y1 + 62, bar_w, 8, rr_px, &bar);
+    text(bat->x + CC_IN, text_y(&font_l, bat->y + (L->cc_tall ? 34 : 26)), bar_w, AL_LEFT,
+         &font_l, s, 0, C_WHITE, C_TILE);
+    paint(bat->x + CC_IN, bat->y + (L->cc_tall ? 62 : 44), bar_w, 8, rr_px, &bar);
 #endif
-    labels(CC_X2, CC_Y1 + 90, "Battery", plugged() ? "Plugged in" : "On battery");
+    labels(bat, CC_LAB, "Battery", plugged() ? "Plugged in" : "On battery");
 
-    tile(CC_X2, CC_Y2, CC_HS);
+    tile(out);
 #if NEXUS_DONGLE
-    badge(CC_X2 + CC_IN, CC_Y2 + 12, 36, C_BLUE, &font_s, "N");
-    labels(CC_X2, CC_Y2 + 64, "NEXUS", "Output");
+    badge(out->x + CC_IN, out->y + 12, 36, C_BLUE, &font_s, "N");
+    labels(out, 64, "NEXUS", "Output");
 #else
     bool usb = zmk_endpoint_get_preferred_transport() == ZMK_TRANSPORT_USB;
 
-    badge(CC_X2 + CC_IN, CC_Y2 + 12, 36, C_BLUE, &font_s, usb ? "USB" : "BT");
-    labels(CC_X2, CC_Y2 + 64, usb ? "USB" : "Bluetooth", "Output");
+    badge(out->x + CC_IN, out->y + 12, 36, C_BLUE, &font_s, usb ? "USB" : "BT");
+    labels(out, 64, usb ? "USB" : "Bluetooth", "Output");
 #endif
 }
 
@@ -1017,52 +1137,47 @@ static void draw_panel(void) {
     wordmark(C_BLACK);
     draw_status(C_BLACK);
     draw_tiles();
-    slider_rows(0, CC_H2);
+    slider_rows(0, L->slider.h);
 
-    tile(CC_X2, CC_Y3, CC_HS);
-    paint(CC_X2 + CC_IN, CC_Y3 + 12, 36, 36, moon_px, NULL);
-    labels(CC_X2, CC_Y3 + 64, "Screen off", "Touch to wake");
+    tile(&L->scr);
+    paint(L->scr.x + CC_IN, L->scr.y + 12, 36, 36, moon_px, NULL);
+    labels(&L->scr, 64, "Screen off", "Touch to wake");
 
     /* The shortcut pad (or back to the trackpad from it) and Settings:
      * buttons like iOS's rows. */
     const char *const btn[] = {deck ? "Trackpad" : "Shortcuts", "Settings"};
 
     for (int i = 0; i < 2; i++) {
-        int x = i ? CC_X2 : CC_X1;
+        const struct box *b = i ? &L->set_btn : &L->deck_btn;
 
-        rrect(x, CC_SET_Y, CC_COL, CC_SET_H, 10 * 16, C_TILE, C_BLACK);
-        text(x + CC_IN, text_y(&font_m, CC_SET_Y + CC_SET_H / 2), 100, AL_LEFT, &font_m, btn[i],
-             0, C_WHITE, C_TILE);
-        text(x + CC_COL - CC_IN - 12, text_y(&font_m, CC_SET_Y + CC_SET_H / 2), 12, AL_RIGHT,
-             &font_m, ">", 0, C_GRAY, C_TILE);
+        rrect(b->x, b->y, b->w, b->h, 10 * 16, C_TILE, C_BLACK);
+        text(b->x + CC_IN, text_y(&font_m, b->y + b->h / 2), 100, AL_LEFT, &font_m, btn[i], 0,
+             C_WHITE, C_TILE);
+        text(b->x + b->w - CC_IN - 12, text_y(&font_m, b->y + b->h / 2), 12, AL_RIGHT, &font_m,
+             ">", 0, C_GRAY, C_TILE);
     }
-    rrect(UI_W / 2 - 60, 458, 120, 5, 40, C_GRAY, C_BLACK); /* home indicator */
+    rrect(UI_W / 2 - 60, L->cc_home_y, 120, 5, 40, C_GRAY, C_BLACK); /* home indicator */
     page = PAGE_CC;
 }
 
 /* --- settings page --------------------------------------------------------- */
 
-/* Grouped rows, as in iOS Settings: two sliders, five switches, a choice. */
-#define SP_X 20
-#define SP_W (UI_W - 2 * SP_X)
+/* Grouped rows, as in iOS Settings: two sliders (L->g1), five switches
+ * (g2), two choices (g3): one column upright, two on its side. */
 #define SP_IN 16
 #define SP_R16 (12 * 16)
 #define SROW_H 48                     /* a slider row */
-#define G1_Y 50
-#define G1_H (2 * SROW_H)
-#define SWROW_H 40                    /* a switch row */
-#define G2_Y (G1_Y + G1_H + 10)
-#define G2_H (5 * SWROW_H)
-#define G3_Y (G2_Y + G2_H + 10)
-#define G3_H 72
-#define HS_W (SP_W - 2 * SP_IN)       /* slider track box */
+#define SWROW_H 36                    /* a switch row */
+#define CHROW_H 54                    /* a choice: its label, a segmented control */
+#define LABEL_W 140                   /* a row's label, clear of its switch */
+#define HS_W (L->g1.w - 2 * SP_IN)    /* slider track box */
 #define HS_H 26
 #define KNOB 11                       /* slider knob radius */
 #define SW_W 51                       /* switch, iOS size */
 #define SW_H 31
-#define SEG_X (SP_X + SP_IN)
-#define SEG_Y (G3_Y + 38)
-#define SEG_W HS_W
+#define SEG_X (L->g3.x + SP_IN)
+#define SEG_Y(r) (L->g3.y + (r) * CHROW_H + 25) /* choice r: 0 dim, 1 orientation */
+#define SEG_W (L->g3.w - 2 * SP_IN)
 #define SEG_H 28
 
 /* Slider row r (0 pointer, 1 scroll): its value, 0-1000. */
@@ -1096,7 +1211,7 @@ static uint16_t hslider_px(int px, int py, const void *p) {
 static void draw_hslider(int r) {
     int vx = KNOB + slider_value(r) * (HS_W - 2 * KNOB) / 1000;
 
-    paint(SP_X + SP_IN, G1_Y + r * SROW_H + SROW_H - HS_H, HS_W, HS_H, hslider_px, &vx);
+    paint(L->g1.x + SP_IN, L->g1.y + r * SROW_H + SROW_H - HS_H, HS_W, HS_H, hslider_px, &vx);
 }
 
 /* An iOS switch: green with the knob right when on. */
@@ -1115,8 +1230,8 @@ static void draw_switch(int r) {
               : r == 3 ? nexus_palm_guard
                        : nexus_smooth_motion;
 
-    paint(SP_X + SP_W - SP_IN - SW_W, G2_Y + r * SWROW_H + (SWROW_H - SW_H) / 2, SW_W, SW_H,
-          switch_px, &on);
+    paint(L->g2.x + L->g2.w - SP_IN - SW_W, L->g2.y + r * SWROW_H + (SWROW_H - SW_H) / 2, SW_W,
+          SW_H, switch_px, &on);
 }
 
 static int dim_index(void) {
@@ -1128,22 +1243,31 @@ static int dim_index(void) {
     return 0;
 }
 
-/* Segmented control: the chosen segment lighter. */
-static void draw_dim_choice(void) {
-    int sel = dim_index(), sw = SEG_W / ARRAY_SIZE(dim_choices);
+/* Segmented control r of n names: the chosen segment lighter. */
+static void draw_choice(int r, const char *const *names, int n, int sel) {
+    int sw = SEG_W / n, y = SEG_Y(r);
 
-    rrect(SEG_X, SEG_Y, SEG_W, SEG_H, 8 * 16, C_FILL, C_TILE);
-    rrect(SEG_X + sel * sw + 2, SEG_Y + 2, sw - 4, SEG_H - 4, 7 * 16, C_GRAY3, C_FILL);
-    for (int i = 0; i < ARRAY_SIZE(dim_choices); i++) {
-        int tw = text_w(&font_s, dim_names[i], 0);
+    rrect(SEG_X, y, SEG_W, SEG_H, 8 * 16, C_FILL, C_TILE);
+    rrect(SEG_X + sel * sw + 2, y + 2, sw - 4, SEG_H - 4, 7 * 16, C_GRAY3, C_FILL);
+    for (int i = 0; i < n; i++) {
+        int tw = text_w(&font_s, names[i], 0);
 
-        text(SEG_X + i * sw + (sw - tw) / 2, text_y(&font_s, SEG_Y + SEG_H / 2), tw, AL_LEFT,
-             &font_s, dim_names[i], 0, C_WHITE, i == sel ? C_GRAY3 : C_FILL);
+        text(SEG_X + i * sw + (sw - tw) / 2, text_y(&font_s, y + SEG_H / 2), tw, AL_LEFT, &font_s,
+             names[i], 0, C_WHITE, i == sel ? C_GRAY3 : C_FILL);
     }
 }
 
-static void row_label(int y, int cy, const char *s) {
-    text(SP_X + SP_IN, text_y(&font_m, y + cy), 180, AL_LEFT, &font_m, s, 0, C_WHITE, C_TILE);
+static void draw_dim_choice(void) {
+    draw_choice(0, dim_names, ARRAY_SIZE(dim_choices), dim_index());
+}
+
+static void row_label(const struct box *g, int y, int cy, const char *s) {
+    text(g->x + SP_IN, text_y(&font_m, y + cy), LABEL_W, AL_LEFT, &font_m, s, 0, C_WHITE, C_TILE);
+}
+
+/* A group's divider under row y. */
+static void divider(const struct box *g, int y) {
+    fill(g->x + SP_IN, y, g->w - SP_IN, 1, C_FILL);
 }
 
 static void draw_settings(void) {
@@ -1154,53 +1278,59 @@ static void draw_settings(void) {
     text((UI_W - tw) / 2, text_y(&font_m, 22), tw, AL_LEFT, &font_m, "Settings", 0, C_WHITE,
          C_BLACK);
 
-    rrect(SP_X, G1_Y, SP_W, G1_H, SP_R16, C_TILE, C_BLACK);
-    row_label(G1_Y, 14, "Pointer speed");
-    draw_hslider(0);
-    fill(SP_X + SP_IN, G1_Y + SROW_H, SP_W - SP_IN, 1, C_FILL);
-    row_label(G1_Y + SROW_H, 14, "Scroll speed");
-    draw_hslider(1);
+    static const char *const sliders[] = {"Pointer speed", "Scroll speed"};
+    static const char *const switches[] = {"Natural scrolling", "Tap to click", "Left-handed",
+                                           "Palm guard", "Smooth motion"};
+    static const char *const choices[] = {"Dim screen after", "Orientation"};
+    const struct box *g1 = &L->g1, *g2 = &L->g2, *g3 = &L->g3;
 
-    rrect(SP_X, G2_Y, SP_W, G2_H, SP_R16, C_TILE, C_BLACK);
-    row_label(G2_Y, SWROW_H / 2, "Natural scrolling");
-    draw_switch(0);
-    fill(SP_X + SP_IN, G2_Y + SWROW_H, SP_W - SP_IN, 1, C_FILL);
-    row_label(G2_Y + SWROW_H, SWROW_H / 2, "Tap to click");
-    draw_switch(1);
-    fill(SP_X + SP_IN, G2_Y + 2 * SWROW_H, SP_W - SP_IN, 1, C_FILL);
-    row_label(G2_Y + 2 * SWROW_H, SWROW_H / 2, "Left-handed");
-    draw_switch(2);
-    fill(SP_X + SP_IN, G2_Y + 3 * SWROW_H, SP_W - SP_IN, 1, C_FILL);
-    row_label(G2_Y + 3 * SWROW_H, SWROW_H / 2, "Palm guard");
-    draw_switch(3);
-    fill(SP_X + SP_IN, G2_Y + 4 * SWROW_H, SP_W - SP_IN, 1, C_FILL);
-    row_label(G2_Y + 4 * SWROW_H, SWROW_H / 2, "Smooth motion");
-    draw_switch(4);
+    rrect(g1->x, g1->y, g1->w, g1->h, SP_R16, C_TILE, C_BLACK);
+    for (int r = 0; r < ARRAY_SIZE(sliders); r++) {
+        if (r) {
+            divider(g1, g1->y + r * SROW_H);
+        }
+        row_label(g1, g1->y + r * SROW_H, 14, sliders[r]);
+        draw_hslider(r);
+    }
 
-    rrect(SP_X, G3_Y, SP_W, G3_H, SP_R16, C_TILE, C_BLACK);
-    row_label(G3_Y, 18, "Dim screen after");
+    rrect(g2->x, g2->y, g2->w, g2->h, SP_R16, C_TILE, C_BLACK);
+    for (int r = 0; r < ARRAY_SIZE(switches); r++) {
+        if (r) {
+            divider(g2, g2->y + r * SWROW_H);
+        }
+        row_label(g2, g2->y + r * SWROW_H, SWROW_H / 2, switches[r]);
+        draw_switch(r);
+    }
+
+    rrect(g3->x, g3->y, g3->w, g3->h, SP_R16, C_TILE, C_BLACK);
+    for (int r = 0; r < ARRAY_SIZE(choices); r++) {
+        if (r) {
+            divider(g3, g3->y + r * CHROW_H);
+        }
+        row_label(g3, g3->y + r * CHROW_H, 15, choices[r]);
+    }
     draw_dim_choice();
+    draw_choice(1, orient_names, ORIENT_COUNT, nexus_orient);
 
-    text(0, text_y(&font_s, 452), UI_W, AL_CENTER, &font_s,
+    text(0, text_y(&font_s, L->hint_cy), UI_W, AL_CENTER, &font_s,
          NEXUS_DONGLE ? "Hold the Dongle tile to pair again"
                       : "Hold the Bluetooth tile to forget its device",
          0, C_GRAY3, C_BLACK);
-    rrect(UI_W / 2 - 60, 468, 120, 5, 40, C_GRAY, C_BLACK); /* home indicator */
+    rrect(UI_W / 2 - 60, L->set_home_y, 120, 5, 40, C_GRAY, C_BLACK); /* home indicator */
     page = PAGE_SETTINGS;
 }
 
 /* --- shortcut pad ---------------------------------------------------------- */
 
 /* 3 x 4 keys, Stream Deck style: a coloured key, its icon and label white. */
-#define DK_KEY 88
-#define DK_GAP 12
-#define DK_X ((UI_W - 3 * DK_KEY - 2 * DK_GAP) / 2) /* 16 */
-#define DK_Y 52
+#define DK_KEY (L->dk_key) /* 3 x 4 upright, 4 x 3 on its side */
+#define DK_X (L->dk_x)
+#define DK_Y (L->dk_y)
 #define DK_R16 (18 * 16)
-#define DK_ICON_Y 14
-#define DK_LABEL_CY 70
+#define DK_ICON_Y (L->dk_icon_y)
+#define DK_LABEL_CY (L->dk_label_cy)
 #define DK_SWIPE 50 /* px sideways to turn the page */
-#define DOTS_Y 458
+#define DOTS_Y (L->dots_y)
 
 struct key_look {
     const struct shortcut *s;
@@ -1227,8 +1357,8 @@ static uint16_t key_px(int px, int py, const void *p) {
 }
 
 static void key_at(int i, int *x, int *y) {
-    *x = DK_X + i % 3 * (DK_KEY + DK_GAP);
-    *y = DK_Y + i / 3 * (DK_KEY + DK_GAP);
+    *x = DK_X + i % L->dk_cols * (DK_KEY + L->dk_gx);
+    *y = DK_Y + i / L->dk_cols * (DK_KEY + L->dk_gy);
 }
 
 static void draw_key(int i, bool pressed) {
@@ -1267,7 +1397,7 @@ static int key_hit(int x, int y) {
 /* One dot per page: the trackpad, the shortcut pages, the dial and the game
  * pad, the one showing white. */
 static void draw_dots(void) {
-    int n = deck_page_count + 3, x0 = UI_W / 2 - (n - 1) * 7 - 4;
+    int n = deck_page_count + 3, x0 = L->dots_cx - (n - 1) * 7 - 4;
 
     for (int i = 0; i < n; i++) {
         rrect(x0 + i * 14, DOTS_Y - 4, 8, 8, 64, i == deck_page + 1 ? C_WHITE : C_GRAY3, C_BLACK);
@@ -1304,19 +1434,19 @@ static void deck_status(void) {
  * center, as on the shortcut pages.
  */
 #define PAD_PAGE (deck_page_count + 1) /* last: after the shortcut pages and the dial */
-#define GP_SYS_Y 112             /* Games, Back, Start */
+#define GP_SYS_Y (L->gp_sys_y) /* Games, Back, Start */
 #define GP_SYS_R 22
-#define GP_SYS_X(i) (80 + (i) * 80)
-#define GP_CAP_CY 146
-#define GD_X 96 /* the D-pad */
-#define GD_Y 340
+#define GP_SYS_X(i) (L->gp_sys_x0 + (i) * 80)
+#define GP_CAP_CY (L->gp_cap_cy)
+#define GD_X (L->gd_x) /* the D-pad */
+#define GD_Y (L->gd_y)
 #define GD_R 86
 #define GD_CORE 24
-#define GA_X 228
-#define GA_Y 386
+#define GA_X (L->ga_x)
+#define GA_Y (L->ga_y)
 #define GA_R 42
-#define GB_X 278
-#define GB_Y 300
+#define GB_X (L->gb_x)
+#define GB_Y (L->gb_y)
 #define GB_R 38
 #define GP_SLOP 10          /* px around a button that still hits it */
 #define GP_CENTRE PAD_COUNT /* on the D-pad's middle: no direction yet */
@@ -1648,13 +1778,15 @@ static bool pad_touch(uint8_t id, enum ui_touch phase, int16_t x, int16_t y) {
  * same, with the same integer maths.
  */
 #define DIAL_PAGE deck_page_count
-#define DL_X 160
-#define DL_Y 252
+#define DL_X (L->dl_x)
+#define DL_Y (L->dl_y)
 #define HB 150     /* half the HUD's painted square */
 #define DL_R 145   /* the outer ticks: a finger inside turns it */
 #define DL_IN 44   /* the core: a tap there changes mode */
-#define DL_SEG_Y 404
+#define DL_SEG_Y 404 /* upright: the modes along the bottom */
 #define DL_SEG_H 32
+#define DL_LIST_Y 140 /* on its side: down the left, one a DL_LIST_H */
+#define DL_LIST_H 36
 #define DL_SLOP 10
 #define DL_GLIDE_MIN 400 /* 1024ths of a turn a second: slower lifts don't glide */
 #define DL_GLIDE_MS 10
@@ -2033,7 +2165,11 @@ static void draw_dial_deg(void) {
 
     deg_drawn = ((dial_knob16 >> 4) & (DIAL_TURN - 1)) * 360 / DIAL_TURN;
     snprintf(s, sizeof(s), "%03d DEG", deg_drawn);
-    hud_text(222, 44, 82, AL_RIGHT, &font_s, s, 2, dial_modes[dial_mode].accent);
+    if (UI_LANDSCAPE) {
+        hud_text(16, 88, 140, AL_LEFT, &font_s, s, 2, dial_modes[dial_mode].accent);
+    } else {
+        hud_text(222, 44, 82, AL_RIGHT, &font_s, s, 2, dial_modes[dial_mode].accent);
+    }
 }
 
 /* The segments whose light changed since they were drawn, and the readout. */
@@ -2070,7 +2206,7 @@ static void draw_dial(void) {
     const struct rgb ice = dial_modes[dial_mode].ice;
     char mode[16];
     int sw = (UI_W - 32) / DM_COUNT;
-    int n = deck_page_count + 3, x0 = UI_W / 2 - (n - 1) * 7 - 4;
+    int n = deck_page_count + 3, x0 = L->dl_dots_cx - (n - 1) * 7 - 4;
 
     page = PAGE_DECK;
     lit_drawn = ((dial_knob16 >> 4) & (DIAL_TURN - 1)) * NSEG / DIAL_TURN;
@@ -2091,16 +2227,24 @@ static void draw_dial(void) {
     for (int i = 0; i < DM_COUNT; i++) {
         bool on = i == dial_mode;
 
-        hud_text(16 + i * sw, 418, sw, AL_CENTER, &font_s, dial_modes[i].name, 2,
-                 on ? ice : dim(tint, 2, 5));
-        hud_rect(16 + i * sw + 16, 432, sw - 32, 2, 0, on ? accent : dim(tint, 1, 5));
+        if (UI_LANDSCAPE) {
+            int cy = DL_LIST_Y + i * DL_LIST_H;
+
+            hud_text(16, cy, 136, AL_LEFT, &font_s, dial_modes[i].name, 2,
+                     on ? ice : dim(tint, 2, 5));
+            hud_rect(16, cy + 12, 60, 2, 0, on ? accent : dim(tint, 1, 5));
+        } else {
+            hud_text(16 + i * sw, 418, sw, AL_CENTER, &font_s, dial_modes[i].name, 2,
+                     on ? ice : dim(tint, 2, 5));
+            hud_rect(16 + i * sw + 16, 432, sw - 32, 2, 0, on ? accent : dim(tint, 1, 5));
+        }
     }
     for (int i = 0; i < n; i++) {
-        hud_rect(x0 + i * 14, DOTS_Y - 4, 8, 8, 64,
+        hud_rect(x0 + i * 14, L->dl_dots_y - 4, 8, 8, 64,
                  i == DIAL_PAGE + 1 ? HUD_WHITE : (struct rgb){50, 80, 100});
     }
-    dial_status();
     hud_box(0, 0, 2 * HB, 2 * HB);
+    dial_status(); /* after the HUD: on its side the pill is over the HUD's square */
 }
 
 static void dial_set_mode(int m) {
@@ -2188,8 +2332,12 @@ static bool dial_touch(uint8_t id, enum ui_touch phase, int16_t x, int16_t y) {
         if (df.id != GP_NO_ID) {
             return r2 <= (DL_R + DL_SLOP) * (DL_R + DL_SLOP); /* one finger turns it */
         }
-        if (y >= DL_SEG_Y - 8 && y < DL_SEG_Y + DL_SEG_H + 8 && x >= SP_X && x < UI_W - SP_X) {
-            dial_set_mode((x - SP_X) * DM_COUNT / (UI_W - 2 * SP_X));
+        if (UI_LANDSCAPE ? x < DL_X - HB && y >= DL_LIST_Y - DL_LIST_H / 2 &&
+                               y < DL_LIST_Y + DM_COUNT * DL_LIST_H - DL_LIST_H / 2
+                         : y >= DL_SEG_Y - 8 && y < DL_SEG_Y + DL_SEG_H + 8 && x >= 20 &&
+                               x < UI_W - 20) {
+            dial_set_mode(UI_LANDSCAPE ? (y - (DL_LIST_Y - DL_LIST_H / 2)) / DL_LIST_H
+                                       : (x - 20) * DM_COUNT / (UI_W - 40));
             return true;
         }
         if (r2 > (DL_R + DL_SLOP) * (DL_R + DL_SLOP)) {
@@ -2407,6 +2555,8 @@ static void wake(void) {
     }
 }
 
+static void orient_changed(void); /* the hooks, below */
+
 /* Brightness, kept across restarts (deep sleep is one). */
 #if IS_ENABLED(CONFIG_SETTINGS)
 static int ui_settings_set(const char *name, size_t len, settings_read_cb read_cb, void *cb_arg) {
@@ -2434,6 +2584,10 @@ static int ui_settings_set(const char *name, size_t len, settings_read_cb read_c
     } else if (settings_name_steq(name, "smooth", NULL) && len == sizeof(v) &&
                read_cb(cb_arg, &v, sizeof(v)) == sizeof(v)) {
         nexus_smooth_motion = v != 0;
+    } else if (settings_name_steq(name, "orient", NULL) && len == sizeof(v) &&
+               read_cb(cb_arg, &v, sizeof(v)) == sizeof(v) && v < ORIENT_COUNT) {
+        nexus_orient = v; /* the touch turns at once; the screen on the UI queue */
+        orient_changed();
     } else if (settings_name_steq(name, "dim", NULL) && len == sizeof(d) &&
                read_cb(cb_arg, &d, sizeof(d)) == sizeof(d)) {
         for (int i = 0; i < ARRAY_SIZE(dim_choices); i++) {
@@ -2451,7 +2605,7 @@ SETTINGS_STATIC_HANDLER_DEFINE(nexus_ui, "nexus_ui", NULL, ui_settings_set, NULL
 /* --- hooks from the trackpad -------------------------------------------- */
 
 /* What the trackpad asked for, done by ui_work on the UI queue. */
-enum { DO_WAKE, DO_MODE, DO_STRIP, DO_PANEL, DO_DECK };
+enum { DO_WAKE, DO_MODE, DO_STRIP, DO_PANEL, DO_DECK, DO_ORIENT };
 static atomic_t todo;
 static volatile uint8_t want_mode;
 static volatile bool want_strip;
@@ -2469,6 +2623,13 @@ static K_WORK_DEFINE(ui_work, ui_work_fn);
 static void ask(int what) {
     atomic_set_bit(&todo, what);
     k_work_submit_to_queue(&ui_q, &ui_work);
+}
+
+/* The saved orientation loaded after the first screen: turn and redraw. */
+static void orient_changed(void) {
+    if (ready) {
+        ask(DO_ORIENT);
+    }
 }
 
 bool ui_activity(void) {
@@ -2527,7 +2688,7 @@ void ui_panel_touch(uint8_t id, enum ui_touch phase, int16_t x, int16_t y) {
 enum target {
     T_NONE, T_BT, T_BATTERY, T_SLIDER, T_OUTPUT, T_SCREEN, T_DECK, T_SETTINGS, T_DONE,
     /* the Settings page */
-    T_BACK, T_SPEED, T_SCROLL, T_NATURAL, T_TAP, T_LEFT, T_PALM, T_SMOOTH, T_DIM, T_PAGE,
+    T_BACK, T_SPEED, T_SCROLL, T_NATURAL, T_TAP, T_LEFT, T_PALM, T_SMOOTH, T_DIM, T_ORIENT, T_PAGE,
     /* the shortcut pad */
     T_KEY, T_PULL,
 };
@@ -2554,25 +2715,45 @@ static enum target hit(int x, int y) {
     }
     if (page == PAGE_SETTINGS) {
         /* T_PAGE: elsewhere on the page; a tap there doesn't close it. */
-        return inside(x, y, 0, 0, 110, 44)                        ? T_BACK
-               : inside(x, y, SP_X, G1_Y, SP_W, SROW_H)           ? T_SPEED
-               : inside(x, y, SP_X, G1_Y + SROW_H, SP_W, SROW_H)  ? T_SCROLL
-               : inside(x, y, SP_X, G2_Y, SP_W, SWROW_H)          ? T_NATURAL
-               : inside(x, y, SP_X, G2_Y + SWROW_H, SP_W, SWROW_H) ? T_TAP
-               : inside(x, y, SP_X, G2_Y + 2 * SWROW_H, SP_W, SWROW_H) ? T_LEFT
-               : inside(x, y, SP_X, G2_Y + 3 * SWROW_H, SP_W, SWROW_H) ? T_PALM
-               : inside(x, y, SP_X, G2_Y + 4 * SWROW_H, SP_W, SWROW_H) ? T_SMOOTH
-               : inside(x, y, SEG_X, SEG_Y - 8, SEG_W, SEG_H + 16) ? T_DIM
-                                                                   : T_PAGE;
+        const struct box *g1 = &L->g1, *g2 = &L->g2;
+
+        if (inside(x, y, 0, 0, 110, 44)) {
+            return T_BACK;
+        }
+        for (int r = 0; r < 2; r++) {
+            if (inside(x, y, g1->x, g1->y + r * SROW_H, g1->w, SROW_H)) {
+                return T_SPEED + r;
+            }
+        }
+        for (int r = 0; r < 5; r++) {
+            if (inside(x, y, g2->x, g2->y + r * SWROW_H, g2->w, SWROW_H)) {
+                return T_NATURAL + r;
+            }
+        }
+        for (int r = 0; r < 2; r++) {
+            if (inside(x, y, SEG_X, SEG_Y(r) - 8, SEG_W, SEG_H + 16)) {
+                return T_DIM + r;
+            }
+        }
+        return T_PAGE;
     }
-    return inside(x, y, CC_X1, CC_Y1, CC_COL, CC_H1)                  ? T_BT
-           : inside(x, y, CC_X2, CC_Y1, CC_COL, CC_H1)                ? T_BATTERY
-           : inside(x, y, CC_X1, CC_Y2, CC_COL, CC_H2)                ? T_SLIDER
-           : inside(x, y, CC_X2, CC_Y2, CC_COL, CC_HS)                ? T_OUTPUT
-           : inside(x, y, CC_X2, CC_Y3, CC_COL, CC_HS)                ? T_SCREEN
-           : inside(x, y, CC_X1, CC_SET_Y, CC_COL, CC_SET_H)         ? T_DECK
-           : inside(x, y, CC_X2, CC_SET_Y, CC_COL, CC_SET_H)         ? T_SETTINGS
-                                                                      : T_NONE;
+    const struct {
+        const struct box *b;
+        enum target t;
+    } tiles[] = {
+        {&L->bt, T_BT},      {&L->batt, T_BATTERY},  {&L->slider, T_SLIDER},
+        {&L->out, T_OUTPUT}, {&L->scr, T_SCREEN},    {&L->deck_btn, T_DECK},
+        {&L->set_btn, T_SETTINGS},
+    };
+
+    for (int i = 0; i < ARRAY_SIZE(tiles); i++) {
+        const struct box *b = tiles[i].b;
+
+        if (inside(x, y, b->x, b->y, b->w, b->h)) {
+            return tiles[i].t;
+        }
+    }
+    return T_NONE;
 }
 
 static void save_prefs(void) {
@@ -2582,12 +2763,13 @@ static void save_prefs(void) {
     settings_save_one("nexus_ui/left", &nexus_left_handed, sizeof(nexus_left_handed));
     settings_save_one("nexus_ui/palm", &nexus_palm_guard, sizeof(nexus_palm_guard));
     settings_save_one("nexus_ui/smooth", &nexus_smooth_motion, sizeof(nexus_smooth_motion));
+    settings_save_one("nexus_ui/orient", &nexus_orient, sizeof(nexus_orient));
 #endif
 }
 
 /* A finger at x on Settings slider row r. */
 static void slide_pref(int r, int x) {
-    int v = (x - (SP_X + SP_IN + KNOB)) * 1000 / (HS_W - 2 * KNOB);
+    int v = (x - (L->g1.x + SP_IN + KNOB)) * 1000 / (HS_W - 2 * KNOB);
     int was = slider_value(r);
 
     set_slider_value(r, v);
@@ -2599,7 +2781,7 @@ static void slide_pref(int r, int x) {
 /* Brightness from a finger at y on the slider; redraws only the rows that
  * changed. */
 static void slide(int y) {
-    int lv = CLAMP((CC_Y2 + CC_H2 - y) * 100 / CC_H2, LEVEL_MIN, 100);
+    int lv = CLAMP((L->slider.y + L->slider.h - y) * 100 / L->slider.h, LEVEL_MIN, 100);
     int was = split_of(level), now = split_of(lv);
 
     if (lv == level) {
@@ -2675,6 +2857,17 @@ static void tap(enum target t) {
         idle_in(K_SECONDS(dim_s));
         save_prefs();
         break;
+    case T_ORIENT: {
+        int o = CLAMP((pt.x - SEG_X) * ORIENT_COUNT / SEG_W, 0, ORIENT_COUNT - 1);
+
+        if (o != nexus_orient) {
+            nexus_orient = o; /* the touch turns at once */
+            save_prefs();
+            apply_orient();
+            draw_settings(); /* laid out the new way */
+        }
+        break;
+    }
     default:
         break;
     }
@@ -2866,6 +3059,18 @@ static void ui_work_fn(struct k_work *work) {
     if (atomic_test_and_clear_bit(&todo, DO_WAKE)) {
         wake();
     }
+    if (atomic_test_and_clear_bit(&todo, DO_ORIENT) && orient_applied != nexus_orient) {
+        apply_orient();
+        if (!panel) {
+            draw_home();
+        } else if (page == PAGE_SETTINGS) {
+            draw_settings();
+        } else if (page == PAGE_DECK) {
+            draw_deck();
+        } else {
+            draw_panel();
+        }
+    }
     if (atomic_test_and_clear_bit(&todo, DO_DECK) && panel && deck) {
         draw_deck();
     }
@@ -2897,12 +3102,15 @@ static void ui_work_fn(struct k_work *work) {
 /* --- boot ----------------------------------------------------------------- */
 
 static void boot_work_fn(struct k_work *work) {
-    wall_init();
+    apply_orient(); /* the saved orientation, if it has loaded yet */
     draw_home();
     display_blanking_off(disp);
     bl_state = BL_FULL;
     backlight(level);
     ready = true;
+    if (orient_applied != nexus_orient) {
+        ask(DO_ORIENT); /* it loaded while the first screen was drawn */
+    }
     idle_in(K_SECONDS(dim_s));
     LOG_INF("ui drawn");
 }

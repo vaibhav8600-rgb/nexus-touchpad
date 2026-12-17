@@ -256,6 +256,17 @@ changes; after that only the parts that change are redrawn.
 The pictures in `docs/screens/` come from `tools/render_screens.py`, a
 Python copy of `src/ui.c`'s drawing: re-run it after changing a screen.
 
+**On its side** (Settings: Orientation, Left or Right for where the cable
+is): the screen turns to 480 x 320 and every page is laid out for it, the
+touch turning with it, so pointing, scrolling, the strip, the corners and
+the palm guard all go by the screen as you hold it. The control center
+has three columns with the brightness slider in the middle, Settings two,
+the shortcut pad four keys a row, the game pad is held like a controller,
+and the jog dial sits on the right with its modes down the left
+(`docs/screens/landscape/`).
+
+![The screens on their side: trackpad, control center, settings, shortcut pages, jog dial and game pad](docs/screens/overview_landscape.png)
+
 - **Nothing else on top**: the connection, battery and NEXUS live only in
   the control center. A short bar in the top right corner marks where to
   pull it down from, and a dark glass pill at the top says `Scroll`, `Zoom`
@@ -392,6 +403,7 @@ survives restarts and deep sleep.
 | Palm guard | ignore touches that land on the bottom edge (above) |
 | Smooth motion | evens out the chip's lumpy steps, ~4.5 ms later (off; see "Latency" below) |
 | Dim screen after | 15 s, 30 s, 1 min, 5 min; off 30 s later, deep sleep at 10 min on battery |
+| Orientation | Vertical (cable at the bottom), or on its side with the cable Left or Right: see "On its side" |
 
 The Kconfig values are only the starting point now; acceleration, zoom and
 long-press stay Kconfig settings.

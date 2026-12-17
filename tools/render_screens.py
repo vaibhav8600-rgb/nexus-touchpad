@@ -7,7 +7,8 @@ integer maths, from the same font renderer as tools/gen_font.py), so the
 pictures match the glass to the pixel. Keep the two in step: a change to a
 screen in ui.c wants the same change here, then a re-run. Writes
 docs/screens/*.png and docs/screens/overview.png (and the game pad, the
-shortcut pad's last page). The shortcut pad's pages
+shortcut pad's last page), and the same turned on its side (Settings:
+Orientation) as docs/screens/landscape/*.png and overview_landscape.png. The shortcut pad's pages
 come straight from src/shortcuts.c and its icons from tools/gen_icons.py,
 so they need no copying. Needs Pillow.
 """
@@ -145,24 +146,41 @@ def text(x, y, w, al, f, s, track, fg, bg):
 
 
 # --- the screens, as in ui.c ---
-ST_CY, BATT_X, PCT_X, PCT_W, CONN_X, CONN_W, PILL_W, PILL_H = 20, 281, 242, 35, 206, 33, 88, 24
+ST_CY, PCT_W, CONN_W, PILL_W, PILL_H = 20, 35, 33, 88, 24
 UI_STRIP_W = 40
 LEFT = False  # left-handed: the strip on the right
 WARN = False  # the pill is the low-battery warning
 UI_STRIP_X = 0
 STRIP_W = 16
 STRIP_X = UI_STRIP_X + (UI_STRIP_W - STRIP_W) // 2
-STRIP_TOP, STRIP_BOTTOM = 52, H - 12
-CC_M, CC_GAP = 20, 12
-CC_COL = (W - 2 * CC_M - CC_GAP) // 2
-CC_X1, CC_X2 = CC_M, CC_M + CC_COL + CC_GAP
-CC_Y1, CC_H1 = 52, 134
-CC_Y2 = CC_Y1 + CC_H1 + CC_GAP
-CC_H2 = 210
-CC_HS = (CC_H2 - CC_GAP) // 2
-CC_Y3 = CC_Y2 + CC_HS + CC_GAP
+STRIP_TOP = 52
 CC_R16, CC_IN, SUN = 320, 14, 31
-SUN_Y = CC_H2 - 46
+
+# ui.c's struct layout: upright (320 x 480) and on its side (480 x 320).
+LAYOUTS = {
+    False: dict(
+        bt=(20, 52, 134, 134), batt=(166, 52, 134, 134), slider=(20, 198, 134, 210),
+        out=(166, 198, 134, 99), scr=(166, 309, 134, 99), deck_btn=(20, 414, 134, 34),
+        set_btn=(166, 414, 134, 34), cc_home_y=458, cc_tall=True,
+        g1=(20, 44, 280, 96), g2=(20, 148, 280, 180), g3=(20, 336, 280, 110),
+        hint_cy=458, set_home_y=470,
+        dk_key=88, dk_gx=12, dk_gy=12, dk_x=16, dk_y=52, dk_cols=3, dk_icon_y=14,
+        dk_label_cy=70, dots_y=458, dots_cx=160,
+        gp_sys_x0=80, gp_sys_y=112, gp_cap_cy=146, gd_x=96, gd_y=340, ga_x=228, ga_y=386,
+        gb_x=278, gb_y=300, dl_x=160, dl_y=252, dl_dots_cx=160, dl_dots_y=458),
+    True: dict(
+        bt=(20, 52, 138, 103), batt=(20, 167, 138, 103), slider=(170, 52, 138, 218),
+        out=(320, 52, 138, 103), scr=(320, 167, 138, 103), deck_btn=(20, 276, 214, 30),
+        set_btn=(246, 276, 214, 30), cc_home_y=312, cc_tall=False,
+        g1=(16, 44, 216, 96), g2=(244, 44, 220, 180), g3=(16, 148, 216, 110),
+        hint_cy=288, set_home_y=306,
+        dk_key=80, dk_gx=12, dk_gy=10, dk_x=62, dk_y=40, dk_cols=4, dk_icon_y=10,
+        dk_label_cy=64, dots_y=310, dots_cx=240,
+        gp_sys_x0=160, gp_sys_y=80, gp_cap_cy=114, gd_x=110, gd_y=210, ga_x=372, ga_y=240,
+        gb_x=430, gb_y=158, dl_x=318, dl_y=166, dl_dots_cx=84, dl_dots_y=306),
+}
+LAND = False
+LAY = LAYOUTS[False]
 
 pct, conn, up, plugged, level, mode = 87, "BT1", True, False, 70, None
 
@@ -225,14 +243,35 @@ def fade(pct, cut, size):
     return pct * size * cut // 10000
 
 
+GLOW_SPEC = [(35, 45, 80, 60, 75, 92, 255, 192, 18),
+             (6, 94, 65, 45, 72, 0, 224, 255, 51),
+             (88, 10, 55, 40, 72, 214, 51, 255, 77)]
 GLOWS = []
-for (gx, gy, rx, ry, cut, r, g, b, al) in [
-        (35, 45, 80, 60, 75, 92, 255, 192, 18),
-        (6, 94, 65, 45, 72, 0, 224, 255, 51),
-        (88, 10, 55, 40, 72, 214, 51, 255, 77)]:
-    ex, ey = fade(rx, cut, W), fade(ry, cut, H)
-    GLOWS.append((gx * W // 100, gy * H // 100, ex, ey, (256 << 16) // (ex * ex),
-                  (256 << 16) // (ey * ey), r, g, b, al))
+
+
+def glows_init():
+    """For the screen's shape, as ui.c's glows_init()."""
+    GLOWS.clear()
+    for (gx, gy, rx, ry, cut, r, g, b, al) in GLOW_SPEC:
+        ex, ey = fade(rx, cut, W), fade(ry, cut, H)
+        GLOWS.append((gx * W // 100, gy * H // 100, ex, ey, (256 << 16) // (ex * ex),
+                      (256 << 16) // (ey * ey), r, g, b, al))
+
+
+def orient(land):
+    """Turn the screen, as ui.c's apply_orient(): the canvas, the layout, the glows."""
+    global W, H, img, PX, LAND, LAY, BATT_X, PCT_X, CONN_X, STRIP_BOTTOM, STRIP_X, UI_STRIP_X
+    LAND, LAY = land, LAYOUTS[land]
+    W, H = (480, 320) if land else (320, 480)
+    img = Image.new("RGB", (W, H))
+    PX = img.load()
+    BATT_X, PCT_X, CONN_X = W - 39, W - 78, W - 114
+    STRIP_BOTTOM = H - 12
+    UI_STRIP_X = W - UI_STRIP_W if LEFT else 0
+    STRIP_X = UI_STRIP_X + (UI_STRIP_W - STRIP_W) // 2
+    glows_init()
+
+
 FALLOFF = [255 - isqrt(i * 254) for i in range(256)]
 BAYER = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]]
 
@@ -294,15 +333,16 @@ def home():
             PX[x, y] = to24(v)
 
 
-def tile(x, y, h):
-    rrect(x, y, CC_COL, h, CC_R16, C_TILE, C_BLACK)
+def tile(b):
+    rrect(b[0], b[1], b[2], b[3], CC_R16, C_TILE, C_BLACK)
 
 
-def labels(x, cy, title, sub):
-    text(x + CC_IN, text_y("font_m", cy), CC_COL - 2 * CC_IN, "L", "font_m", title, 0, C_WHITE,
-         C_TILE)
-    text(x + CC_IN, text_y("font_s", cy + 21), CC_COL - 2 * CC_IN, "L", "font_s", sub, 0, C_GRAY,
-         C_TILE)
+def labels(b, cy, title, sub):
+    """A tile's title, capitals cy below its top, and the grey line under it."""
+    text(b[0] + CC_IN, text_y("font_m", b[1] + cy), b[2] - 2 * CC_IN, "L", "font_m", title, 0,
+         C_WHITE, C_TILE)
+    text(b[0] + CC_IN, text_y("font_s", b[1] + cy + 21), b[2] - 2 * CC_IN, "L", "font_s", sub, 0,
+         C_GRAY, C_TILE)
 
 
 def badge(x, y, d, c, f, s):
@@ -315,20 +355,26 @@ def panel():
     fill(0, 0, W, H, C_BLACK)
     wordmark(C_BLACK)
     status(C_BLACK)
-    tile(CC_X1, CC_Y1, CC_H1)
-    badge(CC_X1 + CC_IN, CC_Y1 + CC_IN, 44, C_BLUE if up else C_FILL, "font_m", "1")
-    labels(CC_X1, CC_Y1 + 90, "Bluetooth", "Connected")
-    tile(CC_X2, CC_Y1, CC_H1)
-    bw = CC_COL - 2 * CC_IN
-    text(CC_X2 + CC_IN, text_y("font_l", CC_Y1 + 34), bw, "L", "font_l", f"{pct}%", 0, C_WHITE,
-         C_TILE)
-    rr(CC_X2 + CC_IN, CC_Y1 + 62, bw, 8, 64, C_WHITE, C_FILL, C_TILE, sx=pct * bw // 100)
-    labels(CC_X2, CC_Y1 + 90, "Battery", "On battery")
-    tile(CC_X2, CC_Y2, CC_HS)
-    badge(CC_X2 + CC_IN, CC_Y2 + 12, 36, C_BLUE, "font_s", "BT")
-    labels(CC_X2, CC_Y2 + 64, "Bluetooth", "Output")
-    split = CC_H2 - level * CC_H2 // 100
-    rr(CC_X1, CC_Y2, CC_COL, CC_H2, CC_R16, C_WHITE, C_FILL, C_BLACK, sy=split)
+    tall = LAY["cc_tall"]
+    lab = 90 if tall else 64
+    bt, bat, out, sl, scr = (LAY[k] for k in ("bt", "batt", "out", "slider", "scr"))
+    tile(bt)
+    badge(bt[0] + CC_IN, bt[1] + (CC_IN if tall else 12), 44 if tall else 36,
+          C_BLUE if up else C_FILL, "font_m", "1")
+    labels(bt, lab, "Bluetooth", "Connected")
+    tile(bat)
+    bw = bat[2] - 2 * CC_IN
+    text(bat[0] + CC_IN, text_y("font_l", bat[1] + (34 if tall else 26)), bw, "L", "font_l",
+         f"{pct}%", 0, C_WHITE, C_TILE)
+    rr(bat[0] + CC_IN, bat[1] + (62 if tall else 44), bw, 8, 64, C_WHITE, C_FILL, C_TILE,
+       sx=pct * bw // 100)
+    labels(bat, lab, "Battery", "On battery")
+    tile(out)
+    badge(out[0] + CC_IN, out[1] + 12, 36, C_BLUE, "font_s", "BT")
+    labels(out, 64, "Bluetooth", "Output")
+    SUN_Y = sl[3] - 46
+    split = sl[3] - level * sl[3] // 100
+    rr(sl[0], sl[1], sl[2], sl[3], CC_R16, C_WHITE, C_FILL, C_BLACK, sy=split)
 
     def sun(px, py):
         dx, dy = px - SUN // 2, py - SUN // 2
@@ -338,26 +384,32 @@ def panel():
                                 or abs(dx + dy) <= 1):
             a = 16
         return mix(C_GRAY, C_WHITE if py >= split - SUN_Y else C_FILL, a)
-    paint(CC_X1 + (CC_COL - SUN) // 2, CC_Y2 + SUN_Y, SUN, SUN, sun)
-    tile(CC_X2, CC_Y3, CC_HS)
+    paint(sl[0] + (sl[2] - SUN) // 2, sl[1] + SUN_Y, SUN, SUN, sun)
+    tile(scr)
 
     def moon(px, py):
         a = disc(px, py, 288, 288, 144) * (16 - disc(px, py, 368, 208, 128)) // 16
         return mix(mix(C_WHITE, C_FILL, a), C_TILE, disc(px, py, 288, 288, 288))
-    paint(CC_X2 + CC_IN, CC_Y3 + 12, 36, 36, moon)
-    labels(CC_X2, CC_Y3 + 64, "Screen off", "Touch to wake")
-    for x, t in ((CC_X1, "Shortcuts"), (CC_X2, "Settings")):
-        rrect(x, 414, CC_COL, 34, 160, C_TILE, C_BLACK)
-        text(x + CC_IN, text_y("font_m", 431), 100, "L", "font_m", t, 0, C_WHITE, C_TILE)
-        text(x + CC_COL - CC_IN - 12, text_y("font_m", 431), 12, "R", "font_m", ">", 0, C_GRAY,
+    paint(scr[0] + CC_IN, scr[1] + 12, 36, 36, moon)
+    labels(scr, 64, "Screen off", "Touch to wake")
+    for b, t in ((LAY["deck_btn"], "Shortcuts"), (LAY["set_btn"], "Settings")):
+        cy = b[1] + b[3] // 2
+        rrect(b[0], b[1], b[2], b[3], 160, C_TILE, C_BLACK)
+        text(b[0] + CC_IN, text_y("font_m", cy), 100, "L", "font_m", t, 0, C_WHITE, C_TILE)
+        text(b[0] + b[2] - CC_IN - 12, text_y("font_m", cy), 12, "R", "font_m", ">", 0, C_GRAY,
              C_TILE)
-    rrect(W // 2 - 60, 458, 120, 5, 40, C_GRAY, C_BLACK)
+    rrect(W // 2 - 60, LAY["cc_home_y"], 120, 5, 40, C_GRAY, C_BLACK)
 
 
 # --- shortcut pad, read from src/shortcuts.c and src/deck.h ----------------
 
-DK_KEY, DK_GAP, DK_Y, DK_R16, DK_ICON_Y, DK_LABEL_CY = 88, 12, 52, 18 * 16, 14, 70
-DK_X = (W - 3 * DK_KEY - 2 * DK_GAP) // 2
+DK_R16 = 18 * 16
+
+
+def dots(n, on, cx, y, col_on=C_WHITE, col_off=C_GRAY3):
+    x0 = cx - (n - 1) * 7 - 4
+    for i in range(n):
+        rrect(x0 + i * 14, y - 4, 8, 8, 64, col_on if i == on else col_off, C_BLACK)
 
 
 def deck_pages():
@@ -384,15 +436,16 @@ def deck(n):
     fill(0, 0, W, H, C_BLACK)
     text(20, text_y("font_m", 22), 200, "L", "font_m", name, 0, C_WHITE, C_BLACK)
     rrect(W - 16 - 36, 8, 36, 4, 32, C_GRAY, C_BLACK)
+    DK_KEY, cols = LAY["dk_key"], LAY["dk_cols"]
     for i, (label, icon, colour) in enumerate(keys):
-        x = DK_X + i % 3 * (DK_KEY + DK_GAP)
-        y = DK_Y + i // 3 * (DK_KEY + DK_GAP)
+        x = LAY["dk_x"] + i % cols * (DK_KEY + LAY["dk_gx"])
+        y = LAY["dk_y"] + i // cols * (DK_KEY + LAY["dk_gy"])
         lx = (DK_KEY - text_w("font_s", label, 0)) // 2
-        ly = text_y("font_s", DK_LABEL_CY)
+        ly = text_y("font_s", LAY["dk_label_cy"])
         ip = ICON_BITS[icon]
 
         def fn(px, py, label=label, colour=colour, lx=lx, ly=ly, ip=ip):
-            ix, iy = px - (DK_KEY - gen_icons.SIZE) // 2, py - DK_ICON_Y
+            ix, iy = px - (DK_KEY - gen_icons.SIZE) // 2, py - LAY["dk_icon_y"]
             if 0 <= ix < gen_icons.SIZE and 0 <= iy < gen_icons.SIZE:
                 a = (ip[ix, iy] * 15 + 127) // 255
             else:
@@ -400,23 +453,13 @@ def deck(n):
             c = mix(C_WHITE, colour, a + (a >> 3))
             return mix(c, C_BLACK, rr_cover(px, py, DK_KEY, DK_KEY, DK_R16))
         paint(x, y, DK_KEY, DK_KEY, fn)
-    dots = len(pages) + 3  # the trackpad, the shortcut pages, the dial, the game pad
-    x0 = W // 2 - (dots - 1) * 7 - 4
-    for i in range(dots):
-        rrect(x0 + i * 14, 454, 8, 8, 64, C_WHITE if i == n + 1 else C_GRAY3, C_BLACK)
+    # the trackpad, the shortcut pages, the dial, the game pad
+    dots(len(pages) + 3, n + 1, LAY["dots_cx"], LAY["dots_y"])
 
 
-SP_X, SP_IN, SROW_H, G1_Y = 20, 16, 48, 50
-SP_W = W - 2 * SP_X
-G1_H = 2 * SROW_H
-SWROW_H = 40
-G2_Y = G1_Y + G1_H + 10
-G2_H = 5 * SWROW_H
-G3_Y = G2_Y + G2_H + 10
-G3_H = 72
-HS_W, HS_H, KNOB = SP_W - 2 * SP_IN, 26, 11
-SW_W, SW_H = 51, 31
-SEG_X, SEG_Y, SEG_W, SEG_H = SP_X + SP_IN, G3_Y + 38, SP_W - 2 * SP_IN, 28
+SP_IN, SROW_H, SWROW_H, CHROW_H, LABEL_W = 16, 48, 36, 54, 140
+HS_H, KNOB, SW_W, SW_H, SEG_H = 26, 11, 51, 31, 28
+ORIENT = 0  # the Orientation choice shown: 0 Vertical, 1 Left, 2 Right
 
 
 def settings():
@@ -424,9 +467,16 @@ def settings():
     tw = text_w("font_m", "Settings", 0)
     text(12, text_y("font_m", 22), 70, "L", "font_m", "< Back", 0, C_BLUE, C_BLACK)
     text((W - tw) // 2, text_y("font_m", 22), tw, "L", "font_m", "Settings", 0, C_WHITE, C_BLACK)
+    g1, g2, g3 = LAY["g1"], LAY["g2"], LAY["g3"]
+    HS_W = g1[2] - 2 * SP_IN
+    SEG_X, SEG_W = g3[0] + SP_IN, g3[2] - 2 * SP_IN
 
-    def label(y, cy, t):
-        text(SP_X + SP_IN, text_y("font_m", y + cy), 180, "L", "font_m", t, 0, C_WHITE, C_TILE)
+    def label(g, y, cy, t):
+        text(g[0] + SP_IN, text_y("font_m", y + cy), LABEL_W, "L", "font_m", t, 0, C_WHITE,
+             C_TILE)
+
+    def divider(g, y):
+        fill(g[0] + SP_IN, y, g[2] - SP_IN, 1, C_FILL)
 
     def hslider(r, v):
         vx = KNOB + v * (HS_W - 2 * KNOB) // 1000
@@ -438,56 +488,56 @@ def settings():
                 c = mix(C_BLUE if px < vx else C_FILL, C_TILE,
                         rr_cover(px - (KNOB - 2), py - ty, HS_W - 2 * KNOB + 4, 4, 32))
             return mix(C_WHITE, c, disc(px, py, vx * 16 + 8, HS_H * 8, KNOB * 16))
-        paint(SP_X + SP_IN, G1_Y + r * SROW_H + SROW_H - HS_H, HS_W, HS_H, fn)
+        paint(g1[0] + SP_IN, g1[1] + r * SROW_H + SROW_H - HS_H, HS_W, HS_H, fn)
 
     def switch(r, on):
         def fn(px, py):
             c = mix(C_GREEN if on else C_FILL, C_TILE, rr_cover(px, py, SW_W, SW_H, SW_H * 8))
             kx = SW_W * 16 - 16 - 216 if on else 16 + 216
             return mix(C_WHITE, c, disc(px, py, kx, SW_H * 8, 216))
-        paint(SP_X + SP_W - SP_IN - SW_W, G2_Y + r * SWROW_H + (SWROW_H - SW_H) // 2,
+        paint(g2[0] + g2[2] - SP_IN - SW_W, g2[1] + r * SWROW_H + (SWROW_H - SW_H) // 2,
               SW_W, SW_H, fn)
 
-    rrect(SP_X, G1_Y, SP_W, G1_H, 192, C_TILE, C_BLACK)
-    label(G1_Y, 14, "Pointer speed")
-    hslider(0, (200 - 50) * 1000 // 350)
-    fill(SP_X + SP_IN, G1_Y + SROW_H, SP_W - SP_IN, 1, C_FILL)
-    label(G1_Y + SROW_H, 14, "Scroll speed")
-    hslider(1, (40 - 20) * 1000 // 32)
-    rrect(SP_X, G2_Y, SP_W, G2_H, 192, C_TILE, C_BLACK)
-    label(G2_Y, SWROW_H // 2, "Natural scrolling")
-    switch(0, True)
-    fill(SP_X + SP_IN, G2_Y + SWROW_H, SP_W - SP_IN, 1, C_FILL)
-    label(G2_Y + SWROW_H, SWROW_H // 2, "Tap to click")
-    switch(1, True)
-    fill(SP_X + SP_IN, G2_Y + 2 * SWROW_H, SP_W - SP_IN, 1, C_FILL)
-    label(G2_Y + 2 * SWROW_H, SWROW_H // 2, "Left-handed")
-    switch(2, LEFT)
-    fill(SP_X + SP_IN, G2_Y + 3 * SWROW_H, SP_W - SP_IN, 1, C_FILL)
-    label(G2_Y + 3 * SWROW_H, SWROW_H // 2, "Palm guard")
-    switch(3, True)
-    fill(SP_X + SP_IN, G2_Y + 4 * SWROW_H, SP_W - SP_IN, 1, C_FILL)
-    label(G2_Y + 4 * SWROW_H, SWROW_H // 2, "Smooth motion")
-    switch(4, False)
-    rrect(SP_X, G3_Y, SP_W, G3_H, 192, C_TILE, C_BLACK)
-    label(G3_Y, 18, "Dim screen after")
-    names = ["15 s", "30 s", "1 min", "5 min"]
-    sel, sw = 0, SEG_W // 4
-    rrect(SEG_X, SEG_Y, SEG_W, SEG_H, 128, C_FILL, C_TILE)
-    rrect(SEG_X + sel * sw + 2, SEG_Y + 2, sw - 4, SEG_H - 4, 112, C_GRAY3, C_FILL)
-    for i, n in enumerate(names):
-        tw = text_w("font_s", n, 0)
-        text(SEG_X + i * sw + (sw - tw) // 2, text_y("font_s", SEG_Y + SEG_H // 2), tw, "L",
-             "font_s", n, 0, C_WHITE, C_GRAY3 if i == sel else C_FILL)
-    text(0, text_y("font_s", 452), W, "C", "font_s", "Hold the Bluetooth tile to forget its device",
-         0, C_GRAY3, C_BLACK)
-    rrect(W // 2 - 60, 468, 120, 5, 40, C_GRAY, C_BLACK)
+    def choice(r, names, sel):
+        sw, y = SEG_W // len(names), g3[1] + r * CHROW_H + 25
+        rrect(SEG_X, y, SEG_W, SEG_H, 128, C_FILL, C_TILE)
+        rrect(SEG_X + sel * sw + 2, y + 2, sw - 4, SEG_H - 4, 112, C_GRAY3, C_FILL)
+        for i, n in enumerate(names):
+            tw = text_w("font_s", n, 0)
+            text(SEG_X + i * sw + (sw - tw) // 2, text_y("font_s", y + SEG_H // 2), tw, "L",
+                 "font_s", n, 0, C_WHITE, C_GRAY3 if i == sel else C_FILL)
+
+    rrect(g1[0], g1[1], g1[2], g1[3], 192, C_TILE, C_BLACK)
+    for r, (t, v) in enumerate((("Pointer speed", (200 - 50) * 1000 // 350),
+                                ("Scroll speed", (40 - 20) * 1000 // 32))):
+        if r:
+            divider(g1, g1[1] + r * SROW_H)
+        label(g1, g1[1] + r * SROW_H, 14, t)
+        hslider(r, v)
+    rrect(g2[0], g2[1], g2[2], g2[3], 192, C_TILE, C_BLACK)
+    for r, (t, on) in enumerate((("Natural scrolling", True), ("Tap to click", True),
+                                 ("Left-handed", LEFT), ("Palm guard", True),
+                                 ("Smooth motion", False))):
+        if r:
+            divider(g2, g2[1] + r * SWROW_H)
+        label(g2, g2[1] + r * SWROW_H, SWROW_H // 2, t)
+        switch(r, on)
+    rrect(g3[0], g3[1], g3[2], g3[3], 192, C_TILE, C_BLACK)
+    for r, t in enumerate(("Dim screen after", "Orientation")):
+        if r:
+            divider(g3, g3[1] + r * CHROW_H)
+        label(g3, g3[1] + r * CHROW_H, 15, t)
+    choice(0, ["15 s", "30 s", "1 min", "5 min"], 0)
+    choice(1, ["Vertical", "Left", "Right"], ORIENT)
+    text(0, text_y("font_s", LAY["hint_cy"]), W, "C", "font_s",
+         "Hold the Bluetooth tile to forget its device", 0, C_GRAY3, C_BLACK)
+    rrect(W // 2 - 60, LAY["set_home_y"], 120, 5, 40, C_GRAY, C_BLACK)
 
 
 # --- game pad, as ui.c draws it (the shortcut pad's last page) ---
-GP_SYS_Y, GP_SYS_R, GP_CAP_CY = 112, 22, 146  # Games, Back, Start: small round buttons
-GD_X, GD_Y, GD_R, GD_CORE = 96, 340, 86, 24   # the D-pad
-GA_X, GA_Y, GA_R, GB_X, GB_Y, GB_R = 228, 386, 42, 278, 300, 38
+GP_SYS_R = 22         # Games, Back, Start: small round buttons (where: LAY)
+GD_R, GD_CORE = 86, 24  # the D-pad
+GA_R, GB_R = 42, 38
 M_TOP, M_BOT = (74, 74, 80), (30, 30, 34)  # glass, lit from above (8-bit: dithered)
 M_RIM_TOP, M_RIM_BOT = (136, 136, 144), (50, 50, 56)
 M_DOWN, M_INK = RGB(236, 236, 242), RGB(18, 18, 20)
@@ -609,7 +659,7 @@ def dpad(down):
         a = tri_ink(u, v, (r - 17) * 16, 14 * 16, 11 * 16)
         c = mix(C_WHITE if way == down else M_ARROW, c, a)
         return mix(c, C_BLACK, cov)
-    paint(GD_X - r, GD_Y - r, 2 * r, 2 * r, fn)
+    paint(LAY["gd_x"] - r, LAY["gd_y"] - r, 2 * r, 2 * r, fn)
 
 
 def gamepad(down=None, dongle=True, connected=True):
@@ -623,22 +673,22 @@ def gamepad(down=None, dongle=True, connected=True):
     text(34, text_y("font_s", 46), 220, "L", "font_s", status, 0, C_GRAY, C_BLACK)
     for i, (name, ink) in enumerate((("Games", grid_ink), ("Back", chevron_ink),
                                      ("Start", play_ink))):
-        x = 80 + i * 80
+        x = LAY["gp_sys_x0"] + i * 80
         off = not dongle and name == "Games"
-        round_btn(x, GP_SYS_Y, GP_SYS_R, (lambda px, py: 0) if off else ink, down == name)
-        text(x - 40, text_y("font_s", GP_CAP_CY), 80, "C", "font_s", name, 0,
+        round_btn(x, LAY["gp_sys_y"], GP_SYS_R, (lambda px, py: 0) if off else ink,
+                  down == name)
+        text(x - 40, text_y("font_s", LAY["gp_cap_cy"]), 80, "C", "font_s", name, 0,
              C_GRAY3 if off else C_GRAY, C_BLACK)
     dpad(down)
-    round_btn(GB_X, GB_Y, GB_R, letter_ink("B", GB_R), down == "B")
-    round_btn(GA_X, GA_Y, GA_R, letter_ink("A", GA_R), down == "A")
-    dots = len(deck_pages()) + 3
-    x0 = W // 2 - (dots - 1) * 7 - 4
-    for i in range(dots):
-        rrect(x0 + i * 14, 454, 8, 8, 64, C_WHITE if i == dots - 1 else C_GRAY3, C_BLACK)
+    round_btn(LAY["gb_x"], LAY["gb_y"], GB_R, letter_ink("B", GB_R), down == "B")
+    round_btn(LAY["ga_x"], LAY["ga_y"], GA_R, letter_ink("A", GA_R), down == "A")
+    n = len(deck_pages()) + 3
+    dots(n, n - 1, LAY["dots_cx"], LAY["dots_y"])
 
 
 # --- jog dial, as ui.c draws it (the page before the game pad) ---
-DL_X, DL_Y, HB, NSEG, DOTS_TOP = 160, 252, 150, 24, 454
+HB, NSEG = 150, 24  # the HUD's half square; its centre: LAY
+DL_LIST_Y, DL_LIST_H = 140, 36  # on its side: the modes down the left
 # name, step; the mode's colour, its light tone, the accent, the background's top
 DL_MODES = (("SCROLL", 43, (40, 200, 255), (190, 245, 255), (255, 170, 40), (8, 20, 34)),
             ("TABS", 85, (150, 120, 255), (225, 215, 255), (60, 215, 255), (16, 12, 34)),
@@ -789,6 +839,8 @@ def hud_light(mode, dx, dy, d):
 def hud(mode, lit, turn):
     _, _, tint, ice, _, _ = DL_MODES[mode]
 
+    DL_X, DL_Y = LAY["dl_x"], LAY["dl_y"]
+
     def fn(px, py):
         x, y = DL_X - HB + px, DL_Y - HB + py
         c = hud_bg(mode, x, y)
@@ -842,19 +894,28 @@ def dial_page(mode=0, knob=60, turn=1):
     hud_text(mode, 16, 62, 220, "L", "font_s", "TAP CORE TO SWITCH", 1,
              tuple(v // 2 for v in tint))
     hud_rect(mode, W - 16 - 36, 8, 36, 4, 32, (136, 136, 142))
-    hud_text(mode, 222, 44, 82, "R", "font_s", "%03d DEG" % (knob * 360 // 1024), 2, accent)
+    deg = "%03d DEG" % (knob * 360 // 1024)
+    if LAND:
+        hud_text(mode, 16, 88, 140, "L", "font_s", deg, 2, accent)
+    else:
+        hud_text(mode, 222, 44, 82, "R", "font_s", deg, 2, accent)
     sw = (W - 32) // 4
     for i, m in enumerate(DL_MODES):
         on = i == mode
-        hud_text(mode, 16 + i * sw, 418, sw, "C", "font_s", m[0], 2,
-                 ice if on else tuple(v * 2 // 5 for v in tint))
-        hud_rect(mode, 16 + i * sw + 16, 432, sw - 32, 2, 0,
-                 accent if on else tuple(v // 5 for v in tint))
-    dots = len(deck_pages()) + 3
-    x0 = W // 2 - (dots - 1) * 7 - 4
-    for i in range(dots):
-        hud_rect(mode, x0 + i * 14, DOTS_TOP, 8, 8, 64,
-                 HUD_WHITE if i == dots - 2 else (50, 80, 100))
+        col = ice if on else tuple(v * 2 // 5 for v in tint)
+        bar = accent if on else tuple(v // 5 for v in tint)
+        if LAND:
+            cy = DL_LIST_Y + i * DL_LIST_H
+            hud_text(mode, 16, cy, 136, "L", "font_s", m[0], 2, col)
+            hud_rect(mode, 16, cy + 12, 60, 2, 0, bar)
+        else:
+            hud_text(mode, 16 + i * sw, 418, sw, "C", "font_s", m[0], 2, col)
+            hud_rect(mode, 16 + i * sw + 16, 432, sw - 32, 2, 0, bar)
+    n = len(deck_pages()) + 3
+    x0 = LAY["dl_dots_cx"] - (n - 1) * 7 - 4
+    for i in range(n):
+        hud_rect(mode, x0 + i * 14, LAY["dl_dots_y"] - 4, 8, 8, 64,
+                 HUD_WHITE if i == n - 2 else (50, 80, 100))
 
 
 def show(left=False, warn=False, label=None):
@@ -865,8 +926,14 @@ def show(left=False, warn=False, label=None):
     STRIP_X = UI_STRIP_X + (UI_STRIP_W - STRIP_W) // 2
 
 
-def main():
-    out = ROOT / "docs" / "screens"
+orient(False)
+
+
+def render(out, land):
+    """Every screen, upright or on its side, into out; returns the overview shots."""
+    global ORIENT
+    orient(land)
+    ORIENT = 1 if land else 0
     out.mkdir(parents=True, exist_ok=True)
     shots = []
 
@@ -911,17 +978,29 @@ def main():
     save("game_pad_a")
     shots.pop()
     shots.append(pads[0])
+    return shots, pads
 
-    def sheet(name, imgs):
-        gap = 24
-        out_img = Image.new("RGB", (len(imgs) * (W + gap) - gap, H), (255, 255, 255))
-        for i, shot in enumerate(imgs):
-            out_img.paste(shot, (i * (W + gap), 0))
-        out_img.save(out / f"{name}.png")
-        print(out / f"{name}.png")
 
-    sheet("overview", shots)
-    sheet("shortcut_pad", pads)
+def sheet(path, imgs, cols):
+    """The shots in a grid, cols across."""
+    gap = 24
+    w, h = imgs[0].size
+    rows = (len(imgs) + cols - 1) // cols
+    out_img = Image.new("RGB", (cols * (w + gap) - gap, rows * (h + gap) - gap), (255, 255, 255))
+    for i, shot in enumerate(imgs):
+        out_img.paste(shot, (i % cols * (w + gap), i // cols * (h + gap)))
+    out_img.save(path)
+    print(path)
+
+
+def main():
+    out = ROOT / "docs" / "screens"
+    shots, pads = render(out, False)
+    sheet(out / "overview.png", shots, len(shots))
+    sheet(out / "shortcut_pad.png", pads, len(pads))
+    shots, pads = render(out / "landscape", True)
+    sheet(out / "overview_landscape.png", shots + pads[1:], 3)
+    orient(False)
 
 
 if __name__ == "__main__":
