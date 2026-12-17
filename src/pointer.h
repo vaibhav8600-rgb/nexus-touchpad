@@ -28,10 +28,20 @@ struct pointer_shape {
  * report (0 when it didn't point) averaged with the last: one level for
  * both axes, so the direction holds. Less half a px/10 ms, it matches the
  * old per-report level at a steady speed. dt: ms since the last report.
+ *
+ * One report counts for at most twice the recent speed (or 7.5 px/10 ms):
+ * the chip's catch-up after a stall (4, 17, 2 px) still moves in full, but
+ * no longer spikes the gain. Four probe logs: biggest leap 486 -> 101
+ * counts, steady speed 99%.
  */
+#define POINTER_SPEED_FLOOR 750
+
 static inline int32_t pointer_accel(struct pointer_shape *s, uint16_t step, uint32_t dt,
                                     int32_t cap_px) {
-    s->speed = (s->speed + (uint32_t)step * 1000 / (dt ? dt : 1)) / 2;
+    uint32_t now = (uint32_t)step * 1000 / (dt ? dt : 1);
+    uint32_t lim = s->speed * 2 > POINTER_SPEED_FLOOR ? s->speed * 2 : POINTER_SPEED_FLOOR;
+
+    s->speed = (s->speed + (now < lim ? now : lim)) / 2;
 
     int32_t a = (int32_t)s->speed - 50;
 

@@ -45,6 +45,15 @@ static uint16_t step_of(int32_t dx, int32_t dy) {
     return a > b ? a : b;
 }
 
+/* b carries on from a: the same way within ~27 degrees, and past a tap's
+ * wander. A flick does, even slowing down; a merge stays put, a ghost comes
+ * back. */
+static bool carries_on(int32_t ax, int32_t ay, int32_t bx, int32_t by) {
+    int32_t dot = ax * bx + ay * by, cross = ax * by - ay * bx;
+
+    return dot > 0 && 2 * labs(cross) <= dot && step_of(bx, by) > GESTURE_SLOP_PX;
+}
+
 static void let_go(struct gestures *g, struct gesture_out *out) {
     if (g->tap_held) {
         g->tap_held = false;
@@ -112,6 +121,7 @@ static void touch_down(struct gestures *g, uint8_t n, const struct gesture_point
     g->primary = pts[0].id & 1;
     g->start = g->ref = pts[0];
     g->pend_dx = g->pend_dy = 0;
+    g->leap_dx = g->leap_dy = 0;
     memset(g->f, 0, sizeof(g->f));
     for (int i = 0; i < n; i++) {
         struct gesture_finger *f = &g->f[pts[i].id & 1];
@@ -357,8 +367,11 @@ void gestures_update(struct gestures *g, uint8_t n, const struct gesture_point *
             joined = id != g->primary;
         } else {
             uint16_t step = step_of(pts[i].x - f->pos.x, pts[i].y - f->pos.y);
-            bool confirms = f->has_suspect && step_of(pts[i].x - f->suspect.x,
-                                                      pts[i].y - f->suspect.y) <= GESTURE_JUMP_PX;
+            bool confirms =
+                f->has_suspect &&
+                (step_of(pts[i].x - f->suspect.x, pts[i].y - f->suspect.y) <= GESTURE_JUMP_PX ||
+                 carries_on(f->suspect.x - f->pos.x, f->suspect.y - f->pos.y,
+                            pts[i].x - f->suspect.x, pts[i].y - f->suspect.y));
 
             if (step > GESTURE_JUMP_PX && step > 3 * f->last_step && !confirms) {
                 /* One report that leaps: a ghost or a merge. Hold it until
@@ -454,9 +467,25 @@ void gestures_update(struct gestures *g, uint8_t n, const struct gesture_point *
     uint16_t step = step_of(dx, dy);
 
     g->ref = p;
-    if (step > GESTURE_JUMP_PX && step > 3 * g->last_step) {
+    /* A held leap that this report carries on from was a fast flick: it
+     * moves too. Otherwise it was a merge or a switch, and is dropped. */
+    bool flick = (g->leap_dx || g->leap_dy) && carries_on(g->leap_dx, g->leap_dy, dx, dy);
+
+    if (flick) {
+        dx += g->leap_dx;
+        dy += g->leap_dy;
+        if (!g->moved) { /* the leap re-anchored the start: put it back */
+            g->start.x -= g->leap_dx;
+            g->start.y -= g->leap_dy;
+        }
+    }
+    g->leap_dx = g->leap_dy = 0;
+    if (!flick && step > GESTURE_JUMP_PX && step > 3 * g->last_step) {
         /* A leap no finger makes in one report: the chip merged two fingers
-         * or switched to the other one. Re-anchor, don't move. */
+         * or switched to the other one, or a flick starts. Re-anchor, and
+         * hold it one report to see which. */
+        g->leap_dx = dx;
+        g->leap_dy = dy;
         if (!g->moved) {
             g->start = p;
         }
