@@ -336,7 +336,7 @@ through restarts, deep sleep and firmware updates.
   button away and the ones after it move up; swipe up to leave it as it
   was. Hold an empty place to add a button there.
 - **The web editor**, for anything else: plug the touchpad into the
-  computer with USB and open [Anastasia UI](https://github.com/vaibhav8600-rgb/anastesia-ui)
+  computer with USB and open [Anastasia UI](https://anastesia-ui.vercel.app)
   in Chrome or Edge (they can talk to USB serial ports; Firefox and Safari
   can't). On its connect screen choose "Edit its shortcut buttons", then
   Connect over USB and pick the touchpad. Every page and button is there: rename a
