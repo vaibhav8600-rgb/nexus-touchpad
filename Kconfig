@@ -37,12 +37,14 @@ config NEXUS_TRACKPAD_SPEED
 
 config NEXUS_TRACKPAD_ACCEL
     int "Extra percent per px of finger travel per 10 ms"
-    default 33
+    default 14
     help
       Goes by the finger's own speed over two reports, less half a px per
       10 ms, one value for both axes (src/pointer.h), so it doesn't change
-      with the report rate. 33 feels as 25 did when it went per report at
-      the chip's old ~75 Hz.
+      with the report rate. 14 (was 33) is tried on the glass: a fast move
+      ~27 counts/mm, near the NEXUS Remote app's ~22, and the chip's lumps
+      boosted less (replayed logs: pointer leaps per 1000 reports 4.8 ->
+      2.8, biggest 111 -> 87 counts).
 
 config NEXUS_TRACKPAD_REPORT_HZ
     int "Touch reports per second while a finger is down"

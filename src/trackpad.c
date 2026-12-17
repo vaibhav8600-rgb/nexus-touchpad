@@ -65,6 +65,7 @@ struct nexus_prefs nexus_prefs = {
 };
 
 bool nexus_left_handed;
+uint8_t nexus_orient; /* layout.h: portrait until the saved setting loads */
 bool nexus_palm_guard = IS_ENABLED(CONFIG_NEXUS_TRACKPAD_PALM_GUARD);
 bool nexus_smooth_motion = IS_ENABLED(CONFIG_NEXUS_TRACKPAD_SMOOTH_MOTION);
 
@@ -475,6 +476,19 @@ static int read_frame(const struct device *dev, struct ft_point *pts) {
 
             p->x = p->y;
             p->y = t;
+        }
+        /* Turned sideways (Settings, layout.h): the screen's own x, y, as
+         * the display is turned (ui.c, panel_orient). */
+        if (nexus_orient == ORIENT_LEFT) {
+            int16_t t = p->x;
+
+            p->x = cfg->height - 1 - p->y;
+            p->y = t;
+        } else if (nexus_orient == ORIENT_RIGHT) {
+            int16_t t = p->x;
+
+            p->x = p->y;
+            p->y = cfg->width - 1 - t;
         }
     }
     return n;

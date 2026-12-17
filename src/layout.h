@@ -4,6 +4,11 @@
  * held, cable at the bottom: x 0-319 left to right, y 0-479 top to bottom.
  * Touch reports these directly; the display is turned to match (madctl).
  *
+ * Turned sideways (Settings: Orientation, cable on the left or the right)
+ * the screen is 480 x 320: ui.c turns the display and lays each page out
+ * anew, trackpad.c turns the touch coordinates, and everything here is in
+ * the screen's own x, y, so the zones below follow by themselves.
+ *
  *   +--------------------------------+
  *   | ----      ( Scroll )      ---- |  pill only while scrolling; pull bars
  *   +--+-----------------------------+
@@ -31,14 +36,22 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stdint.h>
 
-#define UI_W 320
-#define UI_H 480
+/* How the module is held, the Settings page's Orientation. */
+enum ui_orient { ORIENT_PORTRAIT, ORIENT_LEFT, ORIENT_RIGHT, ORIENT_COUNT };
+extern uint8_t nexus_orient; /* enum ui_orient; trackpad.c, saved by ui.c */
+
+#define UI_PORTRAIT_W 320
+#define UI_PORTRAIT_H 480
+#define UI_LANDSCAPE (nexus_orient != ORIENT_PORTRAIT)
+#define UI_W (UI_LANDSCAPE ? UI_PORTRAIT_H : UI_PORTRAIT_W)
+#define UI_H (UI_LANDSCAPE ? UI_PORTRAIT_W : UI_PORTRAIT_H)
 #define UI_STRIP_W 40 /* ~6 mm; on the left edge, or the right when left-handed */
-#define UI_PULL_X 200 /* top right corner, where the control center pulls down from */
+#define UI_DECK_W 120 /* top left corner, where the shortcut pad pulls down from */
+#define UI_PULL_X (UI_W - UI_DECK_W) /* top right corner: the control center, as wide */
 #define UI_PULL_H 40
 #define UI_PULL_OPEN 40 /* px pulled down to open it */
-#define UI_DECK_W (UI_W - UI_PULL_X) /* top left corner: the shortcut pad, as wide */
 #define UI_PALM_H 40 /* ~6 mm along the bottom edge: palm guard */
 
 /* PULL / PULL_DECK: the top right / left corner, the control center / the
