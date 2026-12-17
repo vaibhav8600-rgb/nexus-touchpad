@@ -103,8 +103,9 @@ const uint8_t *deck_icon(int i);
 const uint8_t *deck_user_icon(int k);
 /* Icon i's colours (ICON_SIZE x ICON_SIZE RGB565), or NULL: drawn white. */
 const uint16_t *deck_icon_rgb(int i);
-/* On the UI queue, after ui_deck_changed(): take the editor's upload in. */
-void deck_take_staged(void);
+/* On the UI queue, after ui_deck_changed(): take the editor's upload in.
+ * True if the pages changed; false for an icon only (just redraw). */
+bool deck_take_staged(void);
 
 /* The editor's links: USB serial (deck.c) or Bluetooth (editor_ble.c). A
  * line from either goes in the same queue; its answer goes back on its own

@@ -3501,20 +3501,31 @@ static void ui_work_fn(struct k_work *work) {
         }
     }
     if (atomic_test_and_clear_bit(&todo, DO_EDIT)) {
-        if (pick_slot >= 0) {
-            deck_page = pick_from;
-            pick_slot = -1;
-        }
-        if (ed.screen != ED_OFF) { /* the button may be gone: leave, unsaved */
-            deck_page = ed.from;
-            ed.screen = ED_OFF;
-            page = PAGE_DECK;
-        }
-        pick_for_editor = false;
-        deck_take_staged();
-        if (panel && page == PAGE_DECK && deck_page < deck_page_count) {
-            pt.down = false; /* the key under a finger may be gone */
-            draw_deck();
+        if (!deck_take_staged()) {
+            /* An icon only (added, replaced, deleted): redraw what shows it;
+             * an editor that is open stays open. */
+            if (panel && page == PAGE_EDIT) {
+                draw_edit();
+            } else if (panel && page == PAGE_DECK && deck_page < deck_page_count) {
+                draw_deck();
+            }
+        } else {
+            /* The pages were replaced: what was being picked or edited may
+             * be gone, so that ends, unsaved. */
+            if (pick_slot >= 0) {
+                deck_page = pick_from;
+                pick_slot = -1;
+            }
+            if (ed.screen != ED_OFF) {
+                deck_page = ed.from;
+                ed.screen = ED_OFF;
+                page = PAGE_DECK;
+            }
+            pick_for_editor = false;
+            if (panel && page == PAGE_DECK && deck_page < deck_page_count) {
+                pt.down = false; /* the key under a finger may be gone */
+                draw_deck();
+            }
         }
     }
     if (atomic_test_and_clear_bit(&todo, DO_LINK) && panel && page == PAGE_LINK) {

@@ -251,12 +251,15 @@ static struct deck_page staged[DECK_PAGES];
 static bool take;
 static K_SEM_DEFINE(taken, 0, 1);
 
-void deck_take_staged(void) {
+bool deck_take_staged(void) {
+    bool pages = take;
+
     if (take) {
         memcpy(deck_pages, staged, sizeof(deck_pages));
         take = false;
     }
     k_sem_give(&taken);
+    return pages;
 }
 
 /* The icon being uploaded, and which of its rows (shape, colour halves)
@@ -563,7 +566,9 @@ static int editor_init(void) {
 SYS_INIT(editor_init, APPLICATION, 90);
 
 #else
-void deck_take_staged(void) {}
+bool deck_take_staged(void) {
+    return false;
+}
 #endif
 
 

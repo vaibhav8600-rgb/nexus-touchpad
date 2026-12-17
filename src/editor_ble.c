@@ -134,6 +134,9 @@ void editor_ble_flush(void) {
             break; /* gone */
         }
     }
+    if (tx_n) { /* the editor times out on this answer: say why, in the log */
+        LOG_WRN("editor: %u bytes of an answer dropped (link full or gone)", (unsigned)tx_n);
+    }
     tx_n = 0;
 }
 
