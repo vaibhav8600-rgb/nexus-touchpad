@@ -1858,11 +1858,12 @@ static int arc16(int u, int d16, int n) {
 
 /* The background at (x, y): navy-ish, darker below, a faint 20 px grid. */
 static struct rgb hud_bg(int x, int y) {
-    static int row_y = -1, row_mode = -1;
+    static int row_y = -1, row_mode = -1, row_orient = -1;
     static struct rgb row;
     const struct rgb top = dial_modes[dial_mode].bg;
 
-    if (y != row_y || dial_mode != row_mode) { /* the gradient: once a row */
+    /* the gradient: once a row (and again after the screen turns: UI_H) */
+    if (y != row_y || dial_mode != row_mode || nexus_orient != row_orient) {
         int t = y * 256 / UI_H;
 
         row = (struct rgb){top.r + (HUD_BG_BOT.r - top.r) * t / 256,
@@ -1870,6 +1871,7 @@ static struct rgb hud_bg(int x, int y) {
                            top.b + (HUD_BG_BOT.b - top.b) * t / 256};
         row_y = y;
         row_mode = dial_mode;
+        row_orient = nexus_orient;
     }
     struct rgb c = row;
 
