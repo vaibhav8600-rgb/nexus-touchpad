@@ -1450,6 +1450,22 @@ static void draw_settings(void) {
 #define DK_SWIPE 50 /* px sideways to turn the page */
 #define DOTS_Y (L->dots_y)
 
+/*
+ * Hold a button (or an empty place) and the pad shows the shortcuts it
+ * started with (shortcuts.c's pages, the catalog) in its own place: tap one
+ * and the button becomes it, swipe sideways for the catalog's other pages,
+ * Remove (top right) takes the button away, swipe up leaves it as it was.
+ * deck_page is then the catalog's page; pick_from the pad's.
+ */
+#define PICK_MS 600
+static int8_t pick_slot = -1; /* the button being changed (n: a new one), -1: not picking */
+static uint8_t pick_from;
+static struct deck_page pick_cat; /* the catalog page shown */
+
+static const struct deck_page *shown(void) {
+    return pick_slot >= 0 ? &pick_cat : &deck_pages[deck_page];
+}
+
 struct key_look {
     const struct shortcut *s;
     uint16_t c;   /* the key, pressed darker */
@@ -1484,10 +1500,10 @@ static void key_at(int i, int *x, int *y) {
 static void draw_key(int i, bool pressed) {
     int x, y;
 
-    if (deck_page >= deck_page_count || i < 0 || i >= deck_pages[deck_page].n) {
+    if (deck_page >= deck_page_count || i < 0 || i >= shown()->n) {
         return; /* the game pad's page has no keys */
     }
-    const struct deck_page *pg = &deck_pages[deck_page];
+    const struct deck_page *pg = shown();
 
     uint16_t c = pg->keys[i].color;
     struct key_look k = {
@@ -1503,7 +1519,20 @@ static int key_hit(int x, int y) {
     if (deck_page >= deck_page_count) {
         return -1;
     }
-    for (int i = 0; i < deck_pages[deck_page].n; i++) {
+    for (int i = 0; i < shown()->n; i++) {
+        int kx, ky;
+
+        key_at(i, &kx, &ky);
+        if (x >= kx && x < kx + DK_KEY && y >= ky && y < ky + DK_KEY) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+/* The button's place under (x, y), filled or not, or -1. */
+static int slot_at(int x, int y) {
+    for (int i = 0; i < DECK_KEYS; i++) {
         int kx, ky;
 
         key_at(i, &kx, &ky);
@@ -1517,10 +1546,12 @@ static int key_hit(int x, int y) {
 /* One dot per page: the trackpad, the shortcut pages, the dial and the game
  * pad, the one showing white. */
 static void draw_dots(void) {
-    int n = deck_page_count + 3, x0 = L->dots_cx - (n - 1) * 7 - 4;
+    /* Picking: one dot per catalog page. */
+    int n = pick_slot >= 0 ? deck_page_count : deck_page_count + 3;
+    int on = pick_slot >= 0 ? deck_page : deck_page + 1, x0 = L->dots_cx - (n - 1) * 7 - 4;
 
     for (int i = 0; i < n; i++) {
-        rrect(x0 + i * 14, DOTS_Y - 4, 8, 8, 64, i == deck_page + 1 ? C_WHITE : C_GRAY3, C_BLACK);
+        rrect(x0 + i * 14, DOTS_Y - 4, 8, 8, 64, i == on ? C_WHITE : C_GRAY3, C_BLACK);
     }
 }
 
@@ -2543,7 +2574,7 @@ static void draw_deck(void) {
         return;
     }
     struct box holes[DECK_KEYS];
-    int n = MIN(deck_pages[deck_page].n, DECK_KEYS);
+    int n = MIN(shown()->n, DECK_KEYS);
 
     for (int i = 0; i < n; i++) {
         int kx, ky;
@@ -2552,14 +2583,24 @@ static void draw_deck(void) {
         holes[i] = (struct box){kx, ky, DK_KEY, DK_KEY};
     }
     fill_except(0, 0, UI_W, UI_H, C_BLACK, holes, n);
-    text(20, text_y(&font_m, 22), 200, AL_LEFT, &font_m, deck_pages[deck_page].name, 0, C_WHITE,
-         C_BLACK);
-    rrect(UI_W - 16 - 36, 8, 36, 4, 32, C_GRAY, C_BLACK); /* pull the control center from here */
-    for (int i = 0; i < deck_pages[deck_page].n; i++) {
+    if (pick_slot >= 0) {
+        text(20, text_y(&font_m, 22), 200, AL_LEFT, &font_m, "Pick one", 0, C_WHITE, C_BLACK);
+        if (pick_slot < deck_pages[pick_from].n) {
+            text(UI_W - 120, text_y(&font_m, 22), 100, AL_RIGHT, &font_m, "Remove", 0, C_RED,
+                 C_BLACK);
+        }
+    } else {
+        text(20, text_y(&font_m, 22), 200, AL_LEFT, &font_m, deck_pages[deck_page].name, 0,
+             C_WHITE, C_BLACK);
+        rrect(UI_W - 16 - 36, 8, 36, 4, 32, C_GRAY, C_BLACK); /* pull the control center */
+    }
+    for (int i = 0; i < n; i++) {
         draw_key(i, false);
     }
     draw_dots();
-    deck_status();
+    if (pick_slot < 0) {
+        deck_status();
+    }
     page = PAGE_DECK;
     flush();
     LOG_INF("shortcut pad drawn in %u ms", k_uptime_get_32() - t);
@@ -2848,7 +2889,7 @@ enum target {
     /* the Settings page */
     T_BACK, T_SPEED, T_SCROLL, T_NATURAL, T_TAP, T_LEFT, T_PALM, T_SMOOTH, T_DIM, T_ORIENT, T_PAGE,
     /* the shortcut pad */
-    T_KEY, T_PULL,
+    T_KEY, T_PULL, T_REMOVE,
 };
 
 /* The finger on the control center: the first one down. */
@@ -2857,6 +2898,7 @@ static struct {
     uint8_t id;
     uint8_t target;
     int8_t key;   /* T_KEY: which */
+    int8_t hold;  /* on the shortcut pad: the button a hold would change */
     int16_t x0, y0, x, y;
 } pt;
 
@@ -2866,10 +2908,13 @@ static bool inside(int x, int y, int rx, int ry, int rw, int rh) {
 
 static enum target hit(int x, int y) {
     if (page == PAGE_DECK) {
+        bool corner = inside(x, y, UI_PULL_X, 0, UI_W - UI_PULL_X, UI_PULL_H);
+
         pt.key = key_hit(x, y);
-        return inside(x, y, UI_PULL_X, 0, UI_W - UI_PULL_X, UI_PULL_H) ? T_PULL
-               : pt.key >= 0                                          ? T_KEY
-                                                                      : T_PAGE;
+        if (pick_slot >= 0 && corner) {
+            return pick_slot < deck_pages[pick_from].n ? T_REMOVE : T_PAGE;
+        }
+        return corner ? T_PULL : pt.key >= 0 ? T_KEY : T_PAGE;
     }
     if (page == PAGE_SETTINGS) {
         /* T_PAGE: elsewhere on the page; a tap there doesn't close it. */
@@ -3062,6 +3107,14 @@ static bool still(void) {
 static void deck_turn(int dir) {
     int next = deck_page + dir;
 
+    if (pick_slot >= 0) { /* the catalog's pages only */
+        if (next >= 0 && next < deck_page_count) {
+            deck_page = next;
+            deck_from_default(&pick_cat, &deck_defaults[next]);
+            draw_deck();
+        }
+        return;
+    }
     pad_release_all(); /* nothing stays held off the game pad */
     dial_release();
     if (next < 0) {
@@ -3073,16 +3126,69 @@ static void deck_turn(int dir) {
     }
 }
 
+/* Back to the pad's page, the button as it is now. */
+static void pick_end(void) {
+    deck_page = pick_from;
+    pick_slot = -1;
+    draw_deck();
+}
+
+/* The button becomes s (NULL: it goes, the ones after move up). */
+static void pick_done(const struct shortcut *s) {
+    struct deck_page *pg = &deck_pages[pick_from];
+    int i = pick_slot;
+
+    if (s && i <= pg->n && i < DECK_KEYS) {
+        pg->keys[i] = *s;
+        pg->n = MAX(pg->n, i + 1);
+    } else if (!s && i < pg->n) {
+        memmove(&pg->keys[i], &pg->keys[i + 1], (pg->n - i - 1) * sizeof(pg->keys[0]));
+        pg->n--;
+    }
+    deck_save(pick_from);
+    pick_end();
+}
+
+/* Held still long enough on a shortcut page: pick. */
+static void pick_work_fn(struct k_work *work) {
+    if (!pt.down || !still() || !panel || page != PAGE_DECK || pick_slot >= 0 ||
+        deck_page >= deck_page_count || pt.hold < 0) {
+        return;
+    }
+    if (pt.target == T_KEY) {
+        draw_key(pt.key, false);
+    }
+    pt.target = T_DONE; /* its lift does nothing */
+    pick_from = deck_page;
+    pick_slot = pt.hold;
+    deck_from_default(&pick_cat, &deck_defaults[deck_page]);
+    draw_deck();
+}
+
+static K_WORK_DELAYABLE_DEFINE(pick_work, pick_work_fn);
+
 static void deck_touch(enum ui_touch phase, int16_t x, int16_t y) {
     switch (phase) {
     case UI_DOWN:
         if (pt.target == T_KEY) {
             draw_key(pt.key, true);
         }
+        /* A hold changes a button, or adds one in the first empty place. */
+        pt.hold = -1;
+        if (pick_slot < 0 && deck_page < deck_page_count) {
+            int s = pt.target == T_KEY ? pt.key : pt.target == T_PAGE ? slot_at(x, y) : -1;
+            int n = deck_pages[deck_page].n;
+
+            if (s >= 0 && (s < n || n < DECK_KEYS)) {
+                pt.hold = MIN(s, n);
+                k_work_reschedule_for_queue(&ui_q, &pick_work, K_MSEC(PICK_MS));
+            }
+        }
         break;
     case UI_MOVE:
         if (pt.target == T_PULL) {
             if (y - pt.y0 >= UI_PULL_OPEN) {
+                k_work_cancel_delayable(&pick_work);
                 pt.target = T_DONE;
                 draw_panel();
             }
@@ -3098,7 +3204,9 @@ static void deck_touch(enum ui_touch phase, int16_t x, int16_t y) {
                 draw_key(pt.key, false);
             }
             pt.target = T_DONE;
-            if (up) {
+            if (up && pick_slot >= 0) {
+                pick_end(); /* changed nothing */
+            } else if (up) {
                 deck = false;
                 panel_close();
             } else {
@@ -3108,9 +3216,17 @@ static void deck_touch(enum ui_touch phase, int16_t x, int16_t y) {
             draw_key(pt.key, false); /* slid off: not a press */
             pt.target = T_PAGE;
         }
+        if (!still()) {
+            k_work_cancel_delayable(&pick_work); /* moved: not a hold */
+        }
         break;
     case UI_UP:
-        if (pt.target == T_KEY && pt.key < deck_pages[deck_page].n) {
+        k_work_cancel_delayable(&pick_work);
+        if (pt.target == T_KEY && pick_slot >= 0 && pt.key < shown()->n) {
+            pick_done(&shown()->keys[pt.key]);
+        } else if (pt.target == T_REMOVE && still()) {
+            pick_done(NULL);
+        } else if (pt.target == T_KEY && pt.key < deck_pages[deck_page].n) {
             draw_key(pt.key, false);
             deck_send(&deck_pages[deck_page].keys[pt.key]);
         }
@@ -3230,6 +3346,10 @@ static void ui_work_fn(struct k_work *work) {
         }
     }
     if (atomic_test_and_clear_bit(&todo, DO_EDIT)) {
+        if (pick_slot >= 0) {
+            deck_page = pick_from;
+            pick_slot = -1;
+        }
         deck_take_staged();
         if (panel && page == PAGE_DECK && deck_page < deck_page_count) {
             pt.down = false; /* the key under a finger may be gone */

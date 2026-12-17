@@ -1,3 +1,4 @@
 build/
 .west/
 tools/*.csv
+__pycache__/
