@@ -44,7 +44,8 @@ needed: `python tools/render_hero.py hardware/case/nexus_touchpad_case_v11_4.stl
 | 4b | Middle click on the strip, left-handed strip, low-battery pill | done on the glass |
 | 4c | Shortcut pad: four pages of 12 keys, top left pull | done on the glass |
 | 4d | Game pad page, palm guard on the bottom edge | done on the glass |
-| 4e | Jog dial page: scroll, tabs, volume, zoom | **this build** |
+| 4e | Jog dial page: scroll, tabs, volume, zoom | done on the glass |
+| 4f | Editable shortcuts: hold a button, or the web editor over USB | **this build** |
 | 5 | Bluetooth, battery level, screen and deep sleep | done on the glass |
 | 6 | NEXUS dongle third peripheral (`zmk,input-split`), optional | done on the glass |
 
@@ -326,15 +327,36 @@ warning shows at the top, as on the trackpad.
 | Dial | see below |
 | Game pad | see below |
 
-**Changing the keys**: edit `src/shortcuts.c`, push, flash the new build.
-A key is a label, an icon, a colour and either a ZMK key with modifiers, as
-in a keymap (`LC(C)` is Ctrl+C, `C_PP` play/pause), or a name typed into
-Windows' Run box (Win+R) and entered: a program (`"chrome"`), a link, or an
-app's link (`"spotify:"`). The comment at the top of the file explains it
-all. Apps open only if they're installed; typing assumes a US keyboard
-layout. Icons are drawn by `tools/gen_icons.py` into `src/icons_aa.h`
-(add one there and re-run); then re-run `tools/render_screens.py` for the
-pictures.
+**Changing the keys**, no reflashing, two ways. Both keep the change
+through restarts, deep sleep and firmware updates.
+
+- **On the glass**: hold a button for about half a second. The pad shows
+  every shortcut it comes with, in its place (`Pick one`): swipe sideways
+  through them and tap the one you want. `Remove` (top right) takes the
+  button away and the ones after it move up; swipe up to leave it as it
+  was. Hold an empty place to add a button there.
+- **The web editor**, for anything else: plug the touchpad into the
+  computer with USB and open `docs/editor/index.html` in Chrome or Edge
+  (they can talk to USB serial ports; Firefox and Safari can't). Press
+  Connect and pick the touchpad. Every page and button is there: rename a
+  page, change a label (11 characters), an icon, a colour, add, move or
+  remove buttons, and set what each sends: a key combo (press it, or tick
+  Ctrl/Shift/Alt/Win, as Windows keeps Win+letter from the browser), a
+  media key, or an app or link typed into Windows' Run box (Win+R) and
+  entered (`chrome`, `https://...`, `spotify:`). Save sends it all;
+  Reset to defaults brings back the pages below. It works in dongle mode
+  too: the USB cable is only for the editor.
+
+Apps open only if they're installed; typing assumes a US keyboard layout.
+The pages a new touchpad starts with, and what Reset brings back, are in
+`src/shortcuts.c`. Icons are drawn by `tools/gen_icons.py` into
+`src/icons_aa.h`; add new ones at the end, as saved buttons keep their
+icon's number. Re-run `tools/render_screens.py` for the pictures.
+
+The editor speaks a line protocol on its own USB serial port (described at
+the top of `src/deck.c`; `src/deck_text.c` parses it, tested by
+`tests/deck_test.c`). Logging builds (`_probe`) have two serial ports: the
+log and the editor's.
 
 ### Jog dial
 
@@ -355,9 +377,9 @@ underneath, to change mode.
 | Zoom | in / out (Ctrl + wheel, as the pinch), a notch per 20 degrees |
 
 Touch the ring to stop a glide. Through the dongle the scroll and zoom go
-as the trackpad's own, and Tabs and Volume as key codes the dongle presses
-(`src/dial.h`, bound by `tools/gen_deck_dtsi.py`). Angles are integer
-maths in `src/dial.h`, checked by the host test.
+as the trackpad's own, and Tabs and Volume as keys, the way the shortcut
+pad's do. Angles are integer maths in `src/dial.h`, checked by the host
+test.
 
 ### Game pad
 
@@ -449,12 +471,12 @@ built, so switching is a reflash, either way. In that firmware:
   or ready to pair) and Output says **NEXUS**, as the dongle is the only
   link. Hold the Dongle tile 1 s to forget the dongle and pair again (another
   dongle, or after a reset on either side). The top row shows `Dongle`.
-- The shortcut pad's keys go to the dongle as input key codes and the
-  dongle presses the same keys. A key that opens an app by name is a macro
-  on the dongle that types Win+R, the name and Enter, as the touchpad does
-  on its own (US layout). Both come from `src/shortcuts.c` through
-  `tools/gen_deck_dtsi.py`: after editing a key, re-run it and rebuild the
-  dongle too.
+- The shortcut pad's and jog dial's keys go to the dongle on "lanes": each
+  modifier and key is an input key code (0x2b0 and up) carrying its HID
+  usage, and the dongle presses that key (`src/ip_keys.c`). A key that
+  opens an app is typed the same way, Win+R, the name and Enter. The
+  dongle never needs to know the buttons, so editing them needs no dongle
+  rebuild.
 - Scrolling stays smooth: the touchpad sends 1/16 notches
   (`CONFIG_NEXUS_TRACKPAD_WHEEL_UNITS`, 16 here) and the dongle tells the
   host so.
@@ -465,9 +487,9 @@ built, so switching is a reflash, either way. In that firmware:
 1. This repo in its config's `west.yml`, as a module.
 2. The shield **`nexus_touchpad_central`** added to the dongle's build in
    `build.yaml` (e.g. `central_dongle nexus_dongle nexus_touchpad_central`).
-   It brings everything else: the third split slot, the input-split and
-   every shortcut key bound to the same key (`dts/nexus_touchpad/dongle.dtsi`,
-   written by `tools/gen_deck_dtsi.py` from `src/shortcuts.c`), smooth
+   It brings everything else: the third split slot, the input-split, the
+   processor that presses the shortcut keys and the game pad's bindings
+   (`dts/nexus_touchpad/dongle.dtsi`, from `tools/gen_deck_dtsi.py`), smooth
    scrolling with mouse keys and encoder scroll scaled x16 to stay as fast,
    and the halves' split links at 15 ms with an 8 s timeout (the touchpad
    keeps 7.5 ms). Take it out and the dongle
@@ -506,8 +528,10 @@ itself. After a `settings_reset`, pair the halves first. Back to standalone:
 flash `nexus_touchpad`, then `settings_reset` on the touchpad if it won't
 pair with the computer.
 
-Edited `src/shortcuts.c`? Re-run `python tools/gen_deck_dtsi.py` and update
+Changed `src/gamepad.h`? Re-run `python tools/gen_deck_dtsi.py` and update
 the dongle's `nexus-touchpad` revision too (CI fails if the two differ).
+The touchpad and the dongle must both have the lanes (this version on): an
+older dongle doesn't know them, and the shortcut keys do nothing.
 
 ## Power
 
@@ -561,8 +585,11 @@ src/ft6336_frame.h                   touch frame parsing (tested too)
 src/ui.c, src/layout.h               screen, zones, backlight, deep sleep
 src/prefs.h                          Settings page values the trackpad reads
 src/font_aa.h                        fonts, from tools/gen_font.py
-src/shortcuts.c, src/deck.h          the shortcut pad's keys: edit these
+src/shortcuts.c, src/deck.h          the shortcut pad's starting keys
+src/deck.c, src/deck_text.c          kept pages, the web editor's USB port
+docs/editor/index.html               the web editor (Chrome or Edge)
 src/keys.c                           sends them (keys, or Win+R and a name)
+src/ip_keys.c                        the dongle's side: presses the lanes
 src/gamepad.h                        the game pad's buttons, held (keys.c sends them)
 src/dial.h                           the jog dial's keys and angle maths
 src/icons.h, src/icons_aa.h          its icons, from tools/gen_icons.py
@@ -571,6 +598,7 @@ dts/nexus_touchpad/dongle.dtsi       the dongle's side, from tools/gen_deck_dtsi
 tools/render_screens.py              docs/screens/*.png, a copy of ui.c's drawing
 tools/render_hero.py                 docs/hero/*/*.png, product shots from the case STL
 tools/battery_log.ps1                battery drain over Bluetooth, to a CSV
+tools/uf2_check.py                   CI: every .uf2 ends below 0xAC000
 config/.../nexus_touchpad.keymap     pinch -> Ctrl input processor
 dts/bindings, Kconfig, zephyr/       this repo as a Zephyr module
 ```
