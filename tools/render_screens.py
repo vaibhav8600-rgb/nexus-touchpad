@@ -1058,12 +1058,13 @@ def editor(tab, label="Undo", icon=3, colour=RGB(94, 92, 230), does="Sends Ctrl+
             text(bx + bw - 24, text_y("font_m", y + ACT_ROW_H // 2), 12, "L", "font_m", ">", 0,
                  C_GRAY3, C_TILE)
     elif tab == 1:
+        segmented((bx, by, bw, 30), ["Small", "Normal", "Large"], 1)
         x0 = bx + (bw - (6 * 44 + 5 * 4)) // 2
-        for i in range(24):
-            n = icon_page * 24 + i
+        for i in range(18):
+            n = icon_page * 18 + i
             if n >= len(ICON_BITS):
                 break
-            x, y = x0 + i % 6 * 48, by + i // 6 * 48
+            x, y = x0 + i % 6 * 48, by + 42 + i // 6 * 48
             bg = C_BLUE if n == icon else C_TILE
             rrect(x, y, 44, 44, 160, bg, C_BLACK)
             ip = ICON_BITS[n]
@@ -1072,20 +1073,21 @@ def editor(tab, label="Undo", icon=3, colour=RGB(94, 92, 230), does="Sends Ctrl+
                 a = (ip[px + 2, py + 2] * 15 + 127) // 255
                 return mix(C_WHITE, bg, a + (a >> 3))
             paint(x + 4, y + 4, 36, 36, fn)
-        dots((len(ICON_BITS) + 23) // 24, icon_page, bx + bw // 2, by + bh - 10)
+        dots((len(ICON_BITS) + 17) // 18, icon_page, bx + bw // 2, by + bh - 10)
     elif tab == 2:
-        gx = (bw - 12 - 4 * 48) // 3
+        segmented((bx, by, bw, 30), ["Button", "Title"], 0)
+        cell = bw // 7
         for i, rgb in enumerate(ED_COLOURS):
-            cx, cy = bx + 6 + i % 4 * (48 + gx) + 24, by + 8 + i // 4 * 66 + 24
+            cx, cy = bx + i % 7 * cell + cell // 2, by + 42 + 20 + i // 7 * 50
             c, on = RGB(*rgb), RGB(*rgb) == colour
 
             def fn(px, py, c=c, on=on):
-                ring = min(disc(px, py, 480, 480, 480), 16 - disc(px, py, 480, 480, 432)) if on \
+                ring = min(disc(px, py, 320, 320, 320), 16 - disc(px, py, 320, 320, 288)) if on \
                     else 0
                 if ring > 0:
                     return mix(C_WHITE, C_BLACK, ring)
-                return mix(c, C_BLACK, disc(px, py, 480, 480, 384))
-            paint(cx - 30, cy - 30, 60, 60, fn)
+                return mix(c, C_BLACK, disc(px, py, 320, 320, 256))
+            paint(cx - 20, cy - 20, 40, 40, fn)
     else:
         field(bx, by, bw, label, 11)
         keyboard(bx, by + 52, bw)

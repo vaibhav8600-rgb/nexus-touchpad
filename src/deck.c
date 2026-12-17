@@ -7,7 +7,7 @@
  * touchpad over a USB serial port of its own, a line at a time, each
  * answered "ok" or "ERR <why>":
  *
- *     ?        the pages: "NEXUS-DECK 1 <pages> <keys> <icons>", then a
+ *     ?        the pages: "NEXUS-DECK 2 <pages> <keys> <icons>", then a
  *              "P <page> <n> <name>" and its "K ..." lines (deck_text.c),
  *              then "."
  *     I        the icons: "I <icon> <hex>" (40 x 40, 4-bit alpha), the
@@ -314,7 +314,7 @@ static void out_line(const char *s) {
 static void dump_pages(void) {
     char line[LINE_MAX];
 
-    snprintf(line, sizeof(line), "NEXUS-DECK 1 %d %d %d %d %d", DECK_PAGES, DECK_KEYS, ICON_COUNT,
+    snprintf(line, sizeof(line), "NEXUS-DECK 2 %d %d %d %d %d", DECK_PAGES, DECK_KEYS, ICON_COUNT,
              DECK_USER_ICON, DECK_USER_ICONS);
     out_line(line);
     for (int p = 0; p < DECK_PAGES; p++) {

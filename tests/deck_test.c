@@ -24,17 +24,17 @@ int main(void) {
     char out[128];
 
     /* A key with modifiers, and the round trip through deck_format_key. */
-    assert(!parse("K 1 2 3 0a5f 01070006 Copy it\t\r\n"));
+    assert(!parse("K 1 2 3 0 0a5f 0000 01070006 Copy it\t\r\n"));
     assert(!strcmp(k->label, "Copy it") && k->icon == 3 && k->color == 0x0a5f);
     assert(k->key == 0x01070006 && !k->run[0]);
     deck_format_key(out, sizeof(out), 1, 2, k);
-    assert(!strcmp(out, "K 1 2 3 0a5f 01070006 Copy it\t"));
+    assert(!strcmp(out, "K 1 2 3 0 0a5f 0000 01070006 Copy it\t"));
     assert(!parse(out) && k->key == 0x01070006);
 
     /* A run name wins over the key; a media key; no tab at all. */
-    assert(!parse("K 0 0 0 ffff 0 Spotify\tspotify:"));
+    assert(!parse("K 0 0 0 0 ffff 0000 0 Spotify\tspotify:"));
     assert(!strcmp(pages[0].keys[0].run, "spotify:") && pages[0].keys[0].key == 0);
-    assert(!parse("K 0 1 0 ffff 000c00cd Play"));
+    assert(!parse("K 0 1 0 0 ffff 0000 000c00cd Play"));
     assert(!strcmp(pages[0].keys[1].label, "Play"));
 
     /* A page line. */
@@ -42,19 +42,19 @@ int main(void) {
     assert(pages[3].n == 12 && !strcmp(pages[3].name, "My page"));
 
     /* Refused, and the button left as it was. */
-    assert(parse("K 4 0 0 ffff 000c00cd Page 4"));          /* no such page */
-    assert(parse("K 0 12 0 ffff 000c00cd Key 12"));         /* no such key */
-    assert(parse("K 0 0 99 ffff 000c00cd Icon"));           /* no such icon */
-    assert(parse("K 0 0 0 ffff 00000004 No page"));         /* not a keyboard key */
-    assert(parse("K 0 0 0 ffff 00070000 No id"));
-    assert(parse("K 0 0 0 ffff 000c00cd Twelve chars"));    /* label too long */
-    assert(parse("K 0 0 0 ffff 000c00cd \tno label"));
-    assert(parse("K 0 0 0 ffff 0 Run\tnotepad;rm"));        /* can't type ; */
-    assert(parse("K 0 0 0 ffff 0 Run\t"
+    assert(parse("K 4 0 0 0 ffff 0000 000c00cd Page 4"));          /* no such page */
+    assert(parse("K 0 12 0 0 ffff 0000 000c00cd Key 12"));         /* no such key */
+    assert(parse("K 0 0 99 0 ffff 0000 000c00cd Icon"));           /* no such icon */
+    assert(parse("K 0 0 0 0 ffff 0000 00000004 No page"));         /* not a keyboard key */
+    assert(parse("K 0 0 0 0 ffff 0000 00070000 No id"));
+    assert(parse("K 0 0 0 0 ffff 0000 000c00cd Twelve chars"));    /* label too long */
+    assert(parse("K 0 0 0 0 ffff 0000 000c00cd \tno label"));
+    assert(parse("K 0 0 0 0 ffff 0000 0 Run\tnotepad;rm"));        /* can't type ; */
+    assert(parse("K 0 0 0 0 ffff 0000 0 Run\t"
                  "0123456789012345678901234567890123456789012345678")); /* 49 */
-    assert(parse("K 0 0 0 ffff 0 Nothing\t"));              /* no key, no run */
-    assert(parse("K 0 0 0 -1 000c00cd Neg"));
-    assert(parse("K 0 0 0 1ffff 000c00cd Big"));
+    assert(parse("K 0 0 0 0 ffff 0000 0 Nothing\t"));              /* no key, no run */
+    assert(parse("K 0 0 0 0 -1 0000 000c00cd Neg"));
+    assert(parse("K 0 0 0 0 1ffff 0000 000c00cd Big"));
     assert(parse("K 0 0"));
     assert(parse("P 0 13 Too many"));
     assert(parse("P 0 4"));
@@ -72,12 +72,13 @@ int main(void) {
     assert(deck_page_check(&pages[0]));
 
     /* A user icon's number is a button's icon; a gap number is not. */
-    assert(!parse("K 0 0 192 ffff 000c00cd Mine"));
+    assert(!parse("K 0 0 192 0 ffff 0000 000c00cd Mine"));
     assert(pages[0].keys[0].icon == 192);
-    assert(!parse("K 0 0 199 ffff 000c00cd Mine"));
-    assert(!parse("K 0 0 200 ffff 000c00cd Mine"));                 /* slot 8: 24 of them now */
-    assert(parse("K 0 0 100 ffff 000c00cd Gap"));
-    assert(parse("K 0 0 256 ffff 000c00cd Big"));
+    assert(!parse("K 0 0 199 0 ffff 0000 000c00cd Mine"));
+    /* slot 8: 24 of them now */
+    assert(!parse("K 0 0 200 0 ffff 0000 000c00cd Mine"));
+    assert(parse("K 0 0 100 0 ffff 0000 000c00cd Gap"));
+    assert(parse("K 0 0 256 0 ffff 0000 000c00cd Big"));
 
     /* A row of a user icon. */
     {
@@ -121,8 +122,21 @@ int main(void) {
         snprintf(line, sizeof(line), "C 0 0 0 %s", hex);
         assert(deck_parse_icon_rgb(line, &slot, &row, &half, px));     /* 79 digits */
     }
-    assert(!parse("K 0 0 215 ffff 000c00cd Last"));                  /* the 24th slot */
-    assert(parse("K 0 0 216 ffff 000c00cd Past"));
+    assert(!parse("K 0 0 215 0 ffff 0000 000c00cd Last"));                  /* the 24th slot */
+    assert(parse("K 0 0 216 0 ffff 0000 000c00cd Past"));
+
+    /* An icon size and a title colour, and the round trip */
+    assert(!parse("K 2 3 5 2 07e0 f800 01070006 Big red\t"));
+    assert(pages[2].keys[3].icon_size == DECK_ICON_LARGE && pages[2].keys[3].label_color == 0xf800);
+    deck_format_key(out, sizeof(out), 2, 3, &pages[2].keys[3]);
+    assert(!strcmp(out, "K 2 3 5 2 07e0 f800 01070006 Big red\t"));
+    assert(parse("K 2 3 5 3 07e0 f800 01070006 No size 3\t"));     /* sizes 0-2 */
+    assert(parse("K 2 3 5 0 07e0 1f800 01070006 Big title\t"));    /* 16 bits */
+    assert(parse("K 2 3 5 0 07e0 01070006 Old form\t"));           /* protocol 1: refused */
+    /* 44 characters for an app or link now (its last bytes are the size and title) */
+    assert(!parse("K 0 0 0 0 ffff 0000 0 Run\t01234567890123456789012345678901234567890123"));
+    assert(parse("K 0 0 0 0 ffff 0000 0 Run\t012345678901234567890123456789012345678901234"));
+    assert(sizeof(struct shortcut) == 68);
 
     puts("deck_test: all passed");
     return 0;

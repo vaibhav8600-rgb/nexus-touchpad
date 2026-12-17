@@ -26,7 +26,7 @@
     ((i) < ICON_COUNT || ((i) >= DECK_USER_ICON && (i) < DECK_USER_ICON + DECK_USER_ICONS))
 #define DECK_KEYS 12 /* per page */
 #define DECK_LABEL 12 /* 11 characters and the NUL: ~11 fit on a button */
-#define DECK_RUN 48
+#define DECK_RUN 45 /* 44 characters and the NUL: it was 48, its last 3 bytes the size and title */
 
 /* As a NEXUS dongle peripheral a key goes to the dongle as a press on a
  * "lane": input key code NEXUS_LANE_CODE + lane, its value the HID usage
@@ -51,13 +51,28 @@
 #define K_BROWN DECK_RGB(172, 142, 104)
 #define K_GRAY DECK_RGB(88, 88, 92)
 
+/* A button's icon size: Normal (the 40 px they are drawn at) is 0, so a
+ * button saved before there were sizes is Normal. */
+enum deck_icon_size { DECK_ICON_NORMAL, DECK_ICON_SMALL, DECK_ICON_LARGE, DECK_ICON_SIZES };
+#define DECK_ICON_PX(z) ((z) == DECK_ICON_SMALL ? 32 : (z) == DECK_ICON_LARGE ? 52 : ICON_SIZE)
+
+/* The fields shortcuts.c fills come first, in its order; the size and the
+ * title's colour last, so its { label, icon, colour, key, run } lists leave
+ * them 0 (Normal, white). They took the end of what was run[48], the NUL
+ * padding of any name up to 44 characters: a page saved before them loads
+ * as it was, Normal and white. */
 struct shortcut {
     char label[DECK_LABEL];
-    uint8_t icon;   /* ICON_* from icons.h */
-    uint16_t color; /* RGB565, K_* above */
-    uint32_t key;   /* a ZMK key with modifiers, as in a keymap: LC(C), C_PP, F5 */
+    uint8_t icon;      /* ICON_* from icons.h, or a user icon */
+    uint16_t color;    /* RGB565, K_* above */
+    uint32_t key;      /* a ZMK key with modifiers, as in a keymap: LC(C), C_PP, F5 */
     char run[DECK_RUN]; /* or: typed into Windows' Run box (Win+R) and entered */
+    uint8_t icon_size;    /* enum deck_icon_size */
+    uint16_t label_color; /* the title, RGB565; 0: white */
 };
+
+/* Still 68 bytes: saved pages keep their size. */
+_Static_assert(sizeof(struct shortcut) == 68, "a saved button keeps its size");
 
 struct deck_page {
     char name[DECK_LABEL];
@@ -120,7 +135,8 @@ void deck_from_default(struct deck_page *pg, const struct deck_default *d);
 /* NULL if pg is whole and every button can be sent, else why not. */
 const char *deck_page_check(const struct deck_page *pg);
 /* One line of the editor's upload into pages: "P <page> <n> <name>" or
- * "K <page> <i> <icon> <colour hex> <key hex> <label>\t<run>". NULL or why not. */
+ * "K <page> <i> <icon> <size> <colour hex> <title colour hex> <key hex>
+ * <label>\t<run>" (protocol 2). NULL or why not. */
 const char *deck_parse(char *line, struct deck_page *pages);
 /* "U <slot> <row> <40 hex digits>": one 40-pixel row of a user icon, two
  * pixels a byte, high nibble first. NULL or why not. */

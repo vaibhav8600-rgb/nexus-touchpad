@@ -49,6 +49,9 @@ static const char *key_check(const struct shortcut *s) {
     if (!DECK_ICON_OK(s->icon)) {
         return "icon";
     }
+    if (s->icon_size >= DECK_ICON_SIZES) {
+        return "icon size";
+    }
     if (strnlen(s->run, sizeof(s->run)) == sizeof(s->run)) {
         return "run name too long";
     }
@@ -117,7 +120,7 @@ static bool rest(char **at, char *to, size_t size, char stop) {
 }
 
 const char *deck_parse(char *line, struct deck_page *pages) {
-    unsigned long p, i, icon, color, key;
+    unsigned long p, i, icon, size, color, title, key;
     char *at = line + 1;
 
     line[strcspn(line, "\r\n")] = '\0';
@@ -138,12 +141,15 @@ const char *deck_parse(char *line, struct deck_page *pages) {
         struct shortcut s = {0};
 
         if (!number(&at, 10, DECK_PAGES - 1, &p) || !number(&at, 10, DECK_KEYS - 1, &i) ||
-            !number(&at, 10, 0xFF, &icon) || !number(&at, 16, 0xFFFF, &color) ||
+            !number(&at, 10, 0xFF, &icon) || !number(&at, 10, DECK_ICON_SIZES - 1, &size) ||
+            !number(&at, 16, 0xFFFF, &color) || !number(&at, 16, 0xFFFF, &title) ||
             !number(&at, 16, 0xFFFFFFFF, &key)) {
             return "bad key line";
         }
         s.icon = icon;
+        s.icon_size = size;
         s.color = color;
+        s.label_color = title;
         s.key = key;
         if (!rest(&at, s.label, sizeof(s.label), '\t')) {
             return "label";
@@ -219,6 +225,6 @@ const char *deck_parse_icon_rgb(char *line, int *slot, int *row, int *half, uint
 }
 
 int deck_format_key(char *buf, size_t size, int p, int i, const struct shortcut *s) {
-    return snprintf(buf, size, "K %d %d %u %04x %08lx %s\t%s", p, i, s->icon, s->color,
-                    (unsigned long)s->key, s->label, s->run);
+    return snprintf(buf, size, "K %d %d %u %u %04x %04x %08lx %s\t%s", p, i, s->icon, s->icon_size,
+                    s->color, s->label_color, (unsigned long)s->key, s->label, s->run);
 }

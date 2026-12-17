@@ -1520,26 +1520,68 @@ struct key_look {
     uint16_t c;   /* the key, pressed darker */
     int lx, ly;   /* label line */
     struct ink_cur cur;
-    int size, icon_y; /* the tile, and its icon's top */
+    int size, icon_y; /* the tile, and a 40 px icon's top there */
+    int isz, ix0, iy0; /* the icon as drawn: its size (DECK_ICON_PX) and where */
+    uint16_t title;    /* the label's colour */
 };
+
+/* Where the button's icon goes, at its size, centred where a 40 px one is;
+ * the label's colour (0: white). Before painting a key_look. */
+static void key_look_place(struct key_look *k) {
+    k->isz = DECK_ICON_PX(k->s->icon_size);
+    k->ix0 = (k->size - k->isz) / 2;
+    k->iy0 = k->icon_y + ICON_SIZE / 2 - k->isz / 2;
+    k->title = k->s->label_color ? k->s->label_color : C_WHITE;
+}
+
+/* An icon's alpha at (x, y) of its 40 x 40, held to the edge. */
+static int icon_alpha(const uint8_t *bits, int x, int y) {
+    x = CLAMP(x, 0, ICON_SIZE - 1);
+    y = CLAMP(y, 0, ICON_SIZE - 1);
+    uint8_t b = bits[y * (ICON_SIZE / 2) + x / 2];
+
+    return x & 1 ? b & 0xF : b >> 4;
+}
+
+/* Pixel (ix, iy) of an icon drawn isz px: its alpha (bilinear, so a smaller
+ * or larger icon stays smooth) and its ink (its colour, the nearest pixel's,
+ * or white). */
+static int icon_scaled(const struct key_look *k, int ix, int iy, uint16_t *ink) {
+    if (k->isz == ICON_SIZE) {
+        *ink = k->rgb ? k->rgb[iy * ICON_SIZE + ix] : C_WHITE;
+        return icon_alpha(k->bits, ix, iy);
+    }
+    /* The source point under the pixel's centre, in 1/256 px. */
+    int sx = MAX(((2 * ix + 1) * ICON_SIZE * 128) / k->isz - 128, 0);
+    int sy = MAX(((2 * iy + 1) * ICON_SIZE * 128) / k->isz - 128, 0);
+    int x0 = sx >> 8, y0 = sy >> 8, fx = sx & 255, fy = sy & 255;
+    int top = icon_alpha(k->bits, x0, y0) * (256 - fx) + icon_alpha(k->bits, x0 + 1, y0) * fx;
+    int bot = icon_alpha(k->bits, x0, y0 + 1) * (256 - fx) +
+              icon_alpha(k->bits, x0 + 1, y0 + 1) * fx;
+
+    *ink = k->rgb ? k->rgb[MIN((sy + 128) >> 8, ICON_SIZE - 1) * ICON_SIZE +
+                           MIN((sx + 128) >> 8, ICON_SIZE - 1)]
+                  : C_WHITE;
+    return (top * (256 - fy) + bot * fy + 32768) >> 16;
+}
 
 #define ED_PV 88 /* the editor's preview tile */
 
 static uint16_t key_px(int px, int py, const void *p) {
     const struct key_look *k = p;
-    int ix = px - (k->size - ICON_SIZE) / 2, iy = py - k->icon_y;
+    int ix = px - k->ix0, iy = py - k->iy0;
     uint16_t c = k->c;
 
-    if (ix >= 0 && ix < ICON_SIZE && iy >= 0 && iy < ICON_SIZE) {
-        uint8_t b = k->bits[iy * (ICON_SIZE / 2) + ix / 2];
-        int a = ix & 1 ? b & 0xF : b >> 4;
+    if (ix >= 0 && ix < k->isz && iy >= 0 && iy < k->isz) {
+        uint16_t ink;
+        int a = icon_scaled(k, ix, iy, &ink);
 
-        c = mix(k->rgb ? k->rgb[iy * ICON_SIZE + ix] : C_WHITE, c, a + (a >> 3));
+        c = mix(ink, c, a + (a >> 3));
     } else {
         int a = text_ink_row((struct ink_cur *)&k->cur, &font_s, k->s->label, 0, k->lx, k->ly,
                              px, py);
 
-        c = mix(C_WHITE, c, a + (a >> 3));
+        c = mix(k->title, c, a + (a >> 3));
     }
     return mix(c, C_BLACK, rr_cover(px, py, k->size, k->size, DK_R16));
 }
@@ -1565,6 +1607,7 @@ static void draw_key(int i, bool pressed) {
 
     k.size = DK_KEY;
     k.icon_y = DK_ICON_Y;
+    key_look_place(&k);
     key_at(i, &x, &y);
     paint(x, y, DK_KEY, DK_KEY, key_px, &k);
 }

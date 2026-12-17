@@ -336,7 +336,8 @@ through restarts, deep sleep and firmware updates.
   label, icon and colour too), a *key combo* (Ctrl, Shift, Alt and Win, then
   a key from letters, numbers and signs, F1-F24, media or navigation), or an
   *app or link* typed on an on-screen keyboard. **Icon**: pages of the
-  built-in icons and your own. **Colour**: the twelve. **Label**: an
+  built-in icons and your own, Small, Normal or Large. **Colour**: the
+  button's twelve, or the title's (white, black and the twelve). **Label**: an
   on-screen keyboard, 11 characters. Nothing changes until `Done`; `Cancel`
   or a swipe up leaves it as it was, and `Done` won't take a button with no
   label or nothing to send. Hold an empty place to add a button from the
@@ -348,7 +349,8 @@ through restarts, deep sleep and firmware updates.
   in Chrome or Edge (they can talk to USB serial ports; Firefox and Safari
   can't). On its connect screen choose "Edit its shortcut buttons", then
   Connect over USB and pick the touchpad. Every page and button is there: rename a
-  page, change a label (11 characters), an icon, a colour, add, move or
+  page, change a label (11 characters), an icon and its size, the button's
+  and the title's colour, add, move or
   remove buttons, upload up to 24 icons of your own from any image, white
   like the built-in ones or in their own colours (kept in a flash area of
   their own that reflashing leaves, never in the repo, so a brand's logo

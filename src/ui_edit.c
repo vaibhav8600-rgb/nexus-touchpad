@@ -21,6 +21,7 @@ static struct {
     uint8_t tab;        /* enum ed_tab */
     uint8_t from, slot; /* the page and the button */
     uint8_t icon_page, combo_set, kb_layer;
+    uint8_t paint_title; /* the Colour tab colours the title, not the button */
     bool shift;         /* the next letter in capitals */
     bool bad;           /* Done found it unfinished: the summary says why, in red */
     struct shortcut s;  /* the button as it is being edited */
@@ -146,7 +147,7 @@ static void ed_summary(char *buf, int size) {
 #define ICON_CELL 44
 #define ICON_GAP 4
 #define ICON_COLS 6
-#define ICON_ROWS 4
+#define ICON_ROWS 3 /* under the size switch */
 #define ICONS_PER_PAGE (ICON_COLS * ICON_ROWS)
 
 /* The n-th icon on offer, or -1 past the last. */
@@ -183,6 +184,7 @@ static void draw_tile(int x, int y, int size, const struct shortcut *s, bool pre
 
     k.size = size;
     k.icon_y = size * 14 / 88;
+    key_look_place(&k);
     paint(x, y, size, size, key_px, &k);
 }
 
@@ -429,12 +431,43 @@ static void draw_action_tab(const struct box *b) {
     }
 }
 
+/* The switch at the top of the Icon and Colour tabs. */
+#define TAB_SWITCH_H 30
+#define TAB_SWITCH_GAP 12
+
+static const char *const size_names[DECK_ICON_SIZES] = {"Normal", "Small", "Large"};
+/* Left to right as they read: Small, Normal, Large (enum order is Normal 0). */
+static const uint8_t size_order[DECK_ICON_SIZES] = {DECK_ICON_SMALL, DECK_ICON_NORMAL,
+                                                    DECK_ICON_LARGE};
+static const char *const paint_names[2] = {"Button", "Title"};
+
+static struct box tab_switch(void) {
+    const struct box *b = &L->ed_body;
+
+    return (struct box){b->x, b->y, b->w, TAB_SWITCH_H};
+}
+
+static void draw_size_switch(void) {
+    const char *names[DECK_ICON_SIZES];
+    int sel = 0;
+    struct box sw = tab_switch();
+
+    for (int i = 0; i < DECK_ICON_SIZES; i++) {
+        names[i] = size_names[size_order[i]];
+        if (size_order[i] == ed.s.icon_size) {
+            sel = i;
+        }
+    }
+    segmented(&sw, names, DECK_ICON_SIZES, sel);
+}
+
 static void icon_cell(int i, struct box *c) {
     const struct box *b = &L->ed_body;
     int x0 = b->x + (b->w - (ICON_COLS * ICON_CELL + (ICON_COLS - 1) * ICON_GAP)) / 2;
+    int y0 = b->y + TAB_SWITCH_H + TAB_SWITCH_GAP;
 
     *c = (struct box){x0 + i % ICON_COLS * (ICON_CELL + ICON_GAP),
-                      b->y + i / ICON_COLS * (ICON_CELL + ICON_GAP), ICON_CELL, ICON_CELL};
+                      y0 + i / ICON_COLS * (ICON_CELL + ICON_GAP), ICON_CELL, ICON_CELL};
 }
 
 struct icon_look {
@@ -473,6 +506,7 @@ static void draw_icon_cell(int i) {
 static void draw_icon_tab(const struct box *b) {
     int pages = icon_pages(), x0 = b->x + b->w / 2 - (pages - 1) * 7 - 4;
 
+    draw_size_switch();
     for (int i = 0; i < ICONS_PER_PAGE; i++) {
         draw_icon_cell(i);
     }
@@ -482,17 +516,34 @@ static void draw_icon_tab(const struct box *b) {
     }
 }
 
-#define SWATCH_D 48
-#define SWATCH_COLS 4
+#define SWATCH_COLS 7
+#define SWATCH_BOX 40 /* a swatch's square: the disc (34) and its ring */
+#define SWATCH_ROW 50
+#define TITLE_BLACK RGB(8, 8, 8) /* black, as a title colour (0 is "white") */
 
-/* Inset by the ring's 6 px beyond the swatch, so it stays in the body (a
- * tab change clears only the body). */
+/* What the Colour tab offers: the button's twelve, or for a title white
+ * (stored as 0, the default) and black first. */
+static int swatches(void) {
+    return ARRAY_SIZE(ed_colours) + (ed.paint_title ? 2 : 0);
+}
+
+static uint16_t swatch_colour(int i) {
+    if (ed.paint_title && i < 2) {
+        return i == 0 ? 0 : TITLE_BLACK;
+    }
+    return ed_colours[i - (ed.paint_title ? 2 : 0)];
+}
+
+static bool swatch_on(int i) {
+    return swatch_colour(i) == (ed.paint_title ? ed.s.label_color : ed.s.color);
+}
+
 static void swatch_at(int i, int *cx, int *cy) {
     const struct box *b = &L->ed_body;
-    int gx = (b->w - 12 - SWATCH_COLS * SWATCH_D) / (SWATCH_COLS - 1);
+    int cell = b->w / SWATCH_COLS;
 
-    *cx = b->x + 6 + i % SWATCH_COLS * (SWATCH_D + gx) + SWATCH_D / 2;
-    *cy = b->y + 8 + i / SWATCH_COLS * 66 + SWATCH_D / 2;
+    *cx = b->x + i % SWATCH_COLS * cell + cell / 2;
+    *cy = b->y + TAB_SWITCH_H + TAB_SWITCH_GAP + SWATCH_BOX / 2 + i / SWATCH_COLS * SWATCH_ROW;
 }
 
 struct swatch {
@@ -502,26 +553,38 @@ struct swatch {
 
 static uint16_t swatch_px(int px, int py, const void *p) {
     const struct swatch *s = p;
-    int ring = s->on ? MIN(disc(px, py, 30 * 16, 30 * 16, 30 * 16),
-                           16 - disc(px, py, 30 * 16, 30 * 16, 27 * 16))
+    int c16 = SWATCH_BOX * 8;
+    int ring = s->on ? MIN(disc(px, py, c16, c16, 20 * 16), 16 - disc(px, py, c16, c16, 18 * 16))
                      : 0;
+    /* White and black discs get a hairline, so they show on black. */
+    int edge = s->c == C_WHITE || s->c == TITLE_BLACK
+                   ? MIN(disc(px, py, c16, c16, 16 * 16), 16 - disc(px, py, c16, c16, 15 * 16))
+                   : 0;
 
     if (ring > 0) {
         return mix(C_WHITE, C_BLACK, ring);
     }
-    return mix(s->c, C_BLACK, disc(px, py, 30 * 16, 30 * 16, 24 * 16));
+    if (edge > 0) {
+        return mix(C_GRAY3, s->c, edge);
+    }
+    return mix(s->c, C_BLACK, disc(px, py, c16, c16, 16 * 16));
 }
 
 static void draw_swatch(int i) {
     int cx, cy;
-    struct swatch s = {ed_colours[i], ed_colours[i] == ed.s.color};
+    uint16_t c = swatch_colour(i);
+    struct swatch s = {c ? c : C_WHITE, swatch_on(i)};
 
     swatch_at(i, &cx, &cy);
-    paint(cx - 30, cy - 30, 60, 60, swatch_px, &s);
+    paint(cx - SWATCH_BOX / 2, cy - SWATCH_BOX / 2, SWATCH_BOX, SWATCH_BOX, swatch_px, &s);
 }
 
 static void draw_colour_tab(const struct box *b) {
-    for (int i = 0; i < ARRAY_SIZE(ed_colours); i++) {
+    struct box sw = tab_switch();
+
+    segmented(&sw, paint_names, 2, ed.paint_title);
+    fill(b->x, sw.y + sw.h, b->w, b->h - sw.h, C_BLACK);
+    for (int i = 0; i < swatches(); i++) {
         draw_swatch(i);
     }
 }
@@ -844,7 +907,19 @@ static void edit_screen_tap(int x, int y) {
         }
         break;
     }
-    case TAB_ICON:
+    case TAB_ICON: {
+        struct box sw = tab_switch();
+
+        if (inside(x, y, sw.x, sw.y - 6, sw.w, sw.h + 10)) {
+            int z = size_order[CLAMP((x - sw.x) * DECK_ICON_SIZES / sw.w, 0, DECK_ICON_SIZES - 1)];
+
+            if (z != ed.s.icon_size) {
+                ed.s.icon_size = z;
+                draw_size_switch();
+                draw_preview();
+            }
+            break;
+        }
         for (int i = 0; i < ICONS_PER_PAGE; i++) {
             struct box c;
             int id = icon_at(ed.icon_page * ICONS_PER_PAGE + i);
@@ -866,17 +941,30 @@ static void edit_screen_tap(int x, int y) {
             }
         }
         break;
-    case TAB_COLOUR:
-        for (int i = 0; i < ARRAY_SIZE(ed_colours); i++) {
+    }
+    case TAB_COLOUR: {
+        struct box sw = tab_switch();
+
+        if (inside(x, y, sw.x, sw.y - 6, sw.w, sw.h + 10)) {
+            int t = CLAMP((x - sw.x) * 2 / sw.w, 0, 1);
+
+            if (t != ed.paint_title) {
+                ed.paint_title = t;
+                draw_colour_tab(b);
+            }
+            break;
+        }
+        for (int i = 0; i < swatches(); i++) {
             int cx, cy;
 
             swatch_at(i, &cx, &cy);
-            if (abs(x - cx) < 32 && abs(y - cy) < 32) {
-                uint16_t was = ed.s.color;
+            if (abs(x - cx) <= SWATCH_BOX / 2 + 1 && abs(y - cy) <= SWATCH_BOX / 2 + 4) {
+                uint16_t *to = ed.paint_title ? &ed.s.label_color : &ed.s.color;
+                uint16_t was = *to;
 
-                ed.s.color = ed_colours[i];
-                for (int j = 0; j < ARRAY_SIZE(ed_colours); j++) {
-                    if (ed_colours[j] == was || j == i) {
+                *to = swatch_colour(i);
+                for (int j = 0; j < swatches(); j++) {
+                    if (swatch_colour(j) == was || j == i) {
                         draw_swatch(j);
                     }
                 }
@@ -885,6 +973,7 @@ static void edit_screen_tap(int x, int y) {
             }
         }
         break;
+    }
     default:
         kb_tap(b->x, b->y + 52, b->w, x, y, b->x, b->y, b->w);
     }
