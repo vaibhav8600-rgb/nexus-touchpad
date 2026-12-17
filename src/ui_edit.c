@@ -177,7 +177,8 @@ static int icon_pages(void) {
 /* A button as the pad draws it, anywhere, size px square. */
 static void draw_tile(int x, int y, int size, const struct shortcut *s, bool pressed) {
     struct key_look k = {
-        s, deck_icon(s->icon), pressed ? mix(C_BLACK, s->color, 6) : s->color,
+        s, deck_icon(s->icon), deck_icon_rgb(s->icon),
+        pressed ? mix(C_BLACK, s->color, 6) : s->color,
         (size - text_w(&font_s, s->label, 0)) / 2, text_y(&font_s, size * 70 / 88)};
 
     k.size = size;
@@ -438,6 +439,7 @@ static void icon_cell(int i, struct box *c) {
 
 struct icon_look {
     const uint8_t *bits;
+    const uint16_t *rgb; /* or NULL: white */
     uint16_t bg;
 };
 
@@ -450,14 +452,14 @@ static uint16_t icon_px(int px, int py, const void *p) {
 
         a = ix & 1 ? b & 0xF : b >> 4;
     }
-    return mix(C_WHITE, k->bg, a + (a >> 3));
+    return mix(k->rgb && a ? k->rgb[iy * ICON_SIZE + ix] : C_WHITE, k->bg, a + (a >> 3));
 }
 
 static void draw_icon_cell(int i) {
     struct box c;
     int id = icon_at(ed.icon_page * ICONS_PER_PAGE + i);
     bool on = id == ed.s.icon;
-    struct icon_look k = {deck_icon(id), on ? C_BLUE : C_TILE};
+    struct icon_look k = {deck_icon(id), deck_icon_rgb(id), on ? C_BLUE : C_TILE};
 
     icon_cell(i, &c);
     if (id < 0) {

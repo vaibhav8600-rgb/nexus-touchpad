@@ -75,7 +75,7 @@ int main(void) {
     assert(!parse("K 0 0 192 ffff 000c00cd Mine"));
     assert(pages[0].keys[0].icon == 192);
     assert(!parse("K 0 0 199 ffff 000c00cd Mine"));
-    assert(parse("K 0 0 200 ffff 000c00cd Mine"));
+    assert(!parse("K 0 0 200 ffff 000c00cd Mine"));                 /* slot 8: 24 of them now */
     assert(parse("K 0 0 100 ffff 000c00cd Gap"));
     assert(parse("K 0 0 256 ffff 000c00cd Big"));
 
@@ -88,8 +88,8 @@ int main(void) {
         snprintf(line, sizeof(line), "U 7 39 0123456789abcdefABCDEF0123456789abcdef01\r\n");
         assert(!deck_parse_icon_row(line, &slot, &row, bits));
         assert(slot == 7 && row == 39 && bits[0] == 0x01 && bits[7] == 0xef && bits[19] == 0x01);
-        snprintf(line, sizeof(line), "U 8 0 0123456789abcdefABCDEF0123456789abcdef01");
-        assert(deck_parse_icon_row(line, &slot, &row, bits));            /* no slot 8 */
+        snprintf(line, sizeof(line), "U 24 0 0123456789abcdefABCDEF0123456789abcdef01");
+        assert(deck_parse_icon_row(line, &slot, &row, bits));            /* no slot 24 */
         snprintf(line, sizeof(line), "U 0 40 0123456789abcdefABCDEF0123456789abcdef01");
         assert(deck_parse_icon_row(line, &slot, &row, bits));            /* no row 40 */
         snprintf(line, sizeof(line), "U 0 0 0123456789abcdefABCDEF0123456789abcdef0");
@@ -99,6 +99,30 @@ int main(void) {
         snprintf(line, sizeof(line), "U 0 0");
         assert(deck_parse_icon_row(line, &slot, &row, bits));
     }
+
+    /* Half a row of a user icon's colours. */
+    {
+        char line[160];
+        int slot, row, half;
+        uint16_t px[ICON_SIZE / 2];
+        char hex[81];
+
+        for (int i = 0; i < 20; i++) {
+            snprintf(hex + 4 * i, 5, "%04x", 0xf800 + i);
+        }
+        snprintf(line, sizeof(line), "C 23 39 1 %s\r\n", hex);
+        assert(!deck_parse_icon_rgb(line, &slot, &row, &half, px));
+        assert(slot == 23 && row == 39 && half == 1 && px[0] == 0xf800 && px[19] == 0xf813);
+        snprintf(line, sizeof(line), "C 24 0 0 %s", hex);
+        assert(deck_parse_icon_rgb(line, &slot, &row, &half, px));     /* no slot 24 */
+        snprintf(line, sizeof(line), "C 0 0 2 %s", hex);
+        assert(deck_parse_icon_rgb(line, &slot, &row, &half, px));     /* no half 2 */
+        hex[79] = '\0';
+        snprintf(line, sizeof(line), "C 0 0 0 %s", hex);
+        assert(deck_parse_icon_rgb(line, &slot, &row, &half, px));     /* 79 digits */
+    }
+    assert(!parse("K 0 0 215 ffff 000c00cd Last"));                  /* the 24th slot */
+    assert(parse("K 0 0 216 ffff 000c00cd Past"));
 
     puts("deck_test: all passed");
     return 0;

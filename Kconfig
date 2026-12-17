@@ -138,6 +138,9 @@ config NEXUS_TOUCHPAD_UI
     depends on DISPLAY
     select PWM
     select POWEROFF
+    # The user's icons live in a flash area of their own (deck.c).
+    select FLASH
+    select FLASH_MAP
 
 if NEXUS_TOUCHPAD_UI
 

@@ -1490,7 +1490,8 @@ static const struct deck_page *shown(void) {
 
 struct key_look {
     const struct shortcut *s;
-    const uint8_t *bits; /* its icon */
+    const uint8_t *bits;  /* its icon */
+    const uint16_t *rgb;  /* its colours, or NULL: white */
     uint16_t c;   /* the key, pressed darker */
     int lx, ly;   /* label line */
     struct ink_cur cur;
@@ -1508,7 +1509,7 @@ static uint16_t key_px(int px, int py, const void *p) {
         uint8_t b = k->bits[iy * (ICON_SIZE / 2) + ix / 2];
         int a = ix & 1 ? b & 0xF : b >> 4;
 
-        c = mix(C_WHITE, c, a + (a >> 3));
+        c = mix(k->rgb ? k->rgb[iy * ICON_SIZE + ix] : C_WHITE, c, a + (a >> 3));
     } else {
         int a = text_ink_row((struct ink_cur *)&k->cur, &font_s, k->s->label, 0, k->lx, k->ly,
                              px, py);
@@ -1533,7 +1534,8 @@ static void draw_key(int i, bool pressed) {
 
     uint16_t c = pg->keys[i].color;
     struct key_look k = {
-        &pg->keys[i], deck_icon(pg->keys[i].icon), pressed ? mix(C_BLACK, c, 6) : c,
+        &pg->keys[i], deck_icon(pg->keys[i].icon), deck_icon_rgb(pg->keys[i].icon),
+        pressed ? mix(C_BLACK, c, 6) : c,
         (DK_KEY - text_w(&font_s, pg->keys[i].label, 0)) / 2, text_y(&font_s, DK_LABEL_CY)};
 
     k.size = DK_KEY;
@@ -2897,6 +2899,7 @@ const uint8_t *deck_icon(int i) {
 
     return i >= 0 && i < ICON_COUNT ? icon_bits[i] : user ? user : blank;
 }
+/* (deck_icon_rgb, for colour icons, is deck.c's: only user icons have one.) */
 
 /* The web editor changed the pages: taken in and shown by ui_work. */
 void ui_deck_changed(void) {

@@ -191,6 +191,31 @@ const char *deck_parse_icon_row(char *line, int *slot, int *row, uint8_t *bits) 
     return NULL;
 }
 
+const char *deck_parse_icon_rgb(char *line, int *slot, int *row, int *half, uint16_t *px) {
+    unsigned long s, r, h;
+    char *at = line + 1;
+    const int n = ICON_SIZE / 2; /* pixels in half a row */
+
+    line[strcspn(line, "\r\n")] = '\0';
+    if (line[0] != 'C' || !number(&at, 10, DECK_USER_ICONS - 1, &s) ||
+        !number(&at, 10, ICON_SIZE - 1, &r) || !number(&at, 10, 1, &h) || *at != ' ') {
+        return "bad colour line";
+    }
+    at++;
+    if (strlen(at) != 4 * n || strspn(at, "0123456789abcdefABCDEF") != 4 * n) {
+        return "colour row: 80 hex digits";
+    }
+    for (int i = 0; i < n; i++) {
+        char quad[5] = {at[4 * i], at[4 * i + 1], at[4 * i + 2], at[4 * i + 3], '\0'};
+
+        px[i] = strtoul(quad, NULL, 16);
+    }
+    *slot = s;
+    *row = r;
+    *half = h;
+    return NULL;
+}
+
 int deck_format_key(char *buf, size_t size, int p, int i, const struct shortcut *s) {
     return snprintf(buf, size, "K %d %d %u %04x %08lx %s\t%s", p, i, s->icon, s->color,
                     (unsigned long)s->key, s->label, s->run);

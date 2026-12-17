@@ -16,9 +16,14 @@
  *     P / K    lines of the upload
  *     S        check the upload; keep it and show it
  *     D        back to shortcuts.c's pages (the user's icons stay)
- *     U <slot> <row> <hex>   one row of a user icon (deck_text.c)
- *     W <slot>               keep the icon whose 40 rows came, and show it
+ *     U <slot> <row> <hex>           one row of a user icon's shape
+ *     C <slot> <row> <half> <hex>    half a row of its colours (deck_text.c)
+ *     W <slot>               keep the icon whose 40 rows came (in colour if
+ *                            its 80 half rows did too), and show it
  *     X <slot>               delete a user icon
+ *
+ * "I" gives a colour icon's colours on a "J <icon> <hex>" line after its
+ * "I" line: 1600 RGB565 pixels, 4 hex digits each.
  *
  * The header's last two numbers are the first user icon's number and how
  * many slots there are.
@@ -33,6 +38,7 @@
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/settings/settings.h>
+#include <zephyr/storage/flash_map.h>
 #include <zephyr/sys/util.h>
 #include <zephyr/usb/usb_device.h>
 
@@ -43,13 +49,98 @@ LOG_MODULE_REGISTER(deck, LOG_LEVEL_INF);
 
 struct deck_page deck_pages[DECK_PAGES];
 
-/* The user's icons, and which slots hold one. */
-static uint8_t user_icons[DECK_USER_ICONS][DECK_ICON_BYTES];
-static uint8_t user_used;
+/*
+ * The user's icons: a flash page each in icons_partition (the overlay puts it
+ * at the top of the code partition, above anything the bootloader writes),
+ * read in place: the flash is memory-mapped, so drawing costs no RAM. A page
+ * holds a record; an erased page (no magic) is an empty slot.
+ */
+#define ICON_PAGE 4096
+#define ICON_MAGIC 0x4349584EU /* "NXIC" */
+
+struct icon_rec {
+    uint32_t magic;
+    uint8_t colour; /* rgb[] holds its colours */
+    uint8_t pad[11];
+    uint8_t alpha[DECK_ICON_BYTES];
+    uint16_t rgb[ICON_SIZE * ICON_SIZE];
+};
+
+BUILD_ASSERT(sizeof(struct icon_rec) <= ICON_PAGE && sizeof(struct icon_rec) % 4 == 0,
+             "an icon is a flash page, written in words");
+
+#if defined(DECK_ICONS_IN_RAM) /* host tests: the partition as an array */
+static uint8_t icons_ram[DECK_USER_ICONS * ICON_PAGE];
+
+static const struct icon_rec *slot_rec(int k) {
+    return (const struct icon_rec *)&icons_ram[k * ICON_PAGE];
+}
+
+static int slot_erase(int k) {
+    memset(&icons_ram[k * ICON_PAGE], 0xFF, ICON_PAGE);
+    return 0;
+}
+
+static int slot_write(int k, const struct icon_rec *r) {
+    memcpy(&icons_ram[k * ICON_PAGE], r, sizeof(*r));
+    return 0;
+}
+#else
+#define ICONS_AT (DT_REG_ADDR(DT_CHOSEN(zephyr_flash)) + FIXED_PARTITION_OFFSET(icons_partition))
+BUILD_ASSERT(FIXED_PARTITION_SIZE(icons_partition) >= DECK_USER_ICONS * ICON_PAGE,
+             "icons_partition holds every slot");
+
+static const struct icon_rec *slot_rec(int k) {
+    return (const struct icon_rec *)(ICONS_AT + k * ICON_PAGE);
+}
+
+static int slot_erase(int k) {
+    const struct flash_area *fa;
+    int err = flash_area_open(FIXED_PARTITION_ID(icons_partition), &fa);
+
+    if (!err) {
+        err = flash_area_erase(fa, k * ICON_PAGE, ICON_PAGE);
+        flash_area_close(fa);
+    }
+    return err;
+}
+
+static int slot_write(int k, const struct icon_rec *r) {
+    const struct flash_area *fa;
+    int err = slot_erase(k);
+
+    if (!err) {
+        err = flash_area_open(FIXED_PARTITION_ID(icons_partition), &fa);
+    }
+    if (!err) {
+        err = flash_area_write(fa, k * ICON_PAGE, r, sizeof(*r));
+        flash_area_close(fa);
+    }
+    return err;
+}
+#endif
+
+static const struct icon_rec *slot_icon(int k) {
+    const struct icon_rec *r = k >= 0 && k < DECK_USER_ICONS ? slot_rec(k) : NULL;
+
+    return r && r->magic == ICON_MAGIC ? r : NULL;
+}
 
 const uint8_t *deck_user_icon(int k) {
-    return k >= 0 && k < DECK_USER_ICONS && (user_used & BIT(k)) ? user_icons[k] : NULL;
+    const struct icon_rec *r = slot_icon(k);
+
+    return r ? r->alpha : NULL;
 }
+
+const uint16_t *deck_icon_rgb(int i) {
+    const struct icon_rec *r = slot_icon(i - DECK_USER_ICON);
+
+    return r && r->colour ? r->rgb : NULL;
+}
+
+/* Before the flash store, icons were settings (nexus_deck/i<k>, 8 of them,
+ * white): moved into their slot as they load, the settings deleted after. */
+static uint8_t moved_old;
 
 static int deck_init(void) {
     for (int p = 0; p < DECK_PAGES; p++) {
@@ -66,12 +157,18 @@ static int deck_set(const char *name, size_t len, settings_read_cb read_cb, void
     static struct deck_page pg;
     int p = name[0] - '0';
 
-    if (name[0] == 'i') { /* a user icon: nexus_deck/i<k> */
+    if (name[0] == 'i') { /* an icon from before the flash store */
+        static struct icon_rec r;
         int k = name[1] - '0';
 
-        if (k >= 0 && k < DECK_USER_ICONS && !name[2] && len == DECK_ICON_BYTES &&
-            read_cb(cb_arg, user_icons[k], DECK_ICON_BYTES) == DECK_ICON_BYTES) {
-            user_used |= BIT(k);
+        if (k >= 0 && k < 8 && !name[2] && len == DECK_ICON_BYTES &&
+            read_cb(cb_arg, r.alpha, DECK_ICON_BYTES) == DECK_ICON_BYTES) {
+            if (!slot_icon(k)) {
+                r.magic = ICON_MAGIC;
+                r.colour = 0;
+                slot_write(k, &r);
+            }
+            moved_old |= BIT(k);
         }
         return 0;
     }
@@ -83,7 +180,21 @@ static int deck_set(const char *name, size_t len, settings_read_cb read_cb, void
     return 0;
 }
 
-SETTINGS_STATIC_HANDLER_DEFINE(nexus_deck, "nexus_deck", NULL, deck_set, NULL, NULL);
+/* After loading: the old icon settings, now in flash, go. */
+static int deck_commit(void) {
+    char key[] = "nexus_deck/i0";
+
+    for (int k = 0; k < 8; k++) {
+        if (moved_old & BIT(k)) {
+            key[sizeof(key) - 2] = '0' + k;
+            settings_delete(key);
+        }
+    }
+    moved_old = 0;
+    return 0;
+}
+
+SETTINGS_STATIC_HANDLER_DEFINE(nexus_deck, "nexus_deck", NULL, deck_set, deck_commit, NULL);
 #endif
 
 static void save(int p, bool as_default) {
@@ -95,20 +206,6 @@ static void save(int p, bool as_default) {
         settings_delete(key);
     } else {
         settings_save_one(key, &deck_pages[p], sizeof(deck_pages[p]));
-    }
-#endif
-}
-
-/* A user icon kept (or, without bits, deleted) in settings. */
-static void save_icon(int k, bool keep) {
-#if IS_ENABLED(CONFIG_SETTINGS)
-    char key[] = "nexus_deck/i0";
-
-    key[sizeof(key) - 2] = '0' + k;
-    if (keep) {
-        settings_save_one(key, user_icons[k], DECK_ICON_BYTES);
-    } else {
-        settings_delete(key);
     }
 #endif
 }
@@ -143,10 +240,11 @@ void deck_take_staged(void) {
     k_sem_give(&taken);
 }
 
-/* The icon being uploaded, and which of its rows have come. */
-static uint8_t up_icon[DECK_ICON_BYTES];
+/* The icon being uploaded, and which of its rows (shape, colour halves)
+ * have come. */
+static struct icon_rec up;
 static int up_slot = -1;
-static uint64_t up_rows;
+static uint64_t up_rows, up_rgb[2];
 
 static void rx(const struct device *dev, void *user) {
     static char buf[LINE_MAX];
@@ -216,12 +314,23 @@ static void dump_icons(void) {
         snprintf(head, sizeof(head), "I %d ", i);
         out(head);
         const uint8_t *bits = deck_icon(i);
+        const uint16_t *rgb = deck_icon_rgb(i);
 
         for (int b = 0; b < DECK_ICON_BYTES; b++) {
             uart_poll_out(port, hex[bits[b] >> 4]);
             uart_poll_out(port, hex[bits[b] & 0xF]);
         }
         out("\n");
+        if (rgb) {
+            snprintf(head, sizeof(head), "J %d ", i);
+            out(head);
+            for (int p = 0; p < ICON_SIZE * ICON_SIZE; p++) {
+                for (int sh = 12; sh >= 0; sh -= 4) {
+                    uart_poll_out(port, hex[(rgb[p] >> sh) & 0xF]);
+                }
+            }
+            out("\n");
+        }
     }
     out_line(".");
 }
@@ -269,10 +378,27 @@ static const char *icon_row(char *line) {
     }
     if (slot != up_slot) { /* a new icon: start over */
         up_slot = slot;
-        up_rows = 0;
+        up_rows = up_rgb[0] = up_rgb[1] = 0;
     }
-    memcpy(&up_icon[row * (ICON_SIZE / 2)], bits, sizeof(bits));
+    memcpy(&up.alpha[row * (ICON_SIZE / 2)], bits, sizeof(bits));
     up_rows |= 1ULL << row;
+    return NULL;
+}
+
+static const char *icon_rgb_row(char *line) {
+    int slot, row, half;
+    uint16_t px[ICON_SIZE / 2];
+    const char *why = deck_parse_icon_rgb(line, &slot, &row, &half, px);
+
+    if (why) {
+        return why;
+    }
+    if (slot != up_slot) {
+        up_slot = slot;
+        up_rows = up_rgb[0] = up_rgb[1] = 0;
+    }
+    memcpy(&up.rgb[row * ICON_SIZE + half * (ICON_SIZE / 2)], px, sizeof(px));
+    up_rgb[half] |= 1ULL << row;
     return NULL;
 }
 
@@ -282,13 +408,17 @@ static const char *icon_keep(const char *line) {
     if (k < 0) {
         return "bad slot";
     }
-    if (k != up_slot || up_rows != (1ULL << ICON_SIZE) - 1) {
+    const uint64_t all = (1ULL << ICON_SIZE) - 1;
+
+    if (k != up_slot || up_rows != all) {
         return "icon not all sent";
     }
-    memcpy(user_icons[k], up_icon, DECK_ICON_BYTES);
-    user_used |= BIT(k);
+    up.magic = ICON_MAGIC;
+    up.colour = up_rgb[0] == all && up_rgb[1] == all;
     up_slot = -1;
-    save_icon(k, true);
+    if (slot_write(k, &up)) {
+        return "flash write failed";
+    }
     icons_changed();
     LOG_INF("user icon %d saved", k);
     return NULL;
@@ -300,8 +430,9 @@ static const char *icon_delete(const char *line) {
     if (k < 0) {
         return "bad slot";
     }
-    user_used &= ~BIT(k);
-    save_icon(k, false);
+    if (slot_erase(k)) {
+        return "flash erase failed";
+    }
     icons_changed();
     return NULL;
 }
@@ -337,6 +468,9 @@ static void handle(char *line) {
         break;
     case 'U':
         why = icon_row(line);
+        break;
+    case 'C':
+        why = icon_rgb_row(line);
         break;
     case 'W':
         why = icon_keep(line);
@@ -395,4 +529,4 @@ SYS_INIT(editor_init, APPLICATION, 90);
 void deck_take_staged(void) {}
 #endif
 
-BUILD_ASSERT(DECK_USER_ICONS <= 8, "user_used is a byte");
+

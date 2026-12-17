@@ -13,11 +13,14 @@
 #include "icons.h"
 
 #define DECK_PAGES 4
-/* Icons of the user's own, uploaded by the web editor and kept in settings
- * (nexus_deck/i<k>): a button's icon is DECK_USER_ICON + k. Numbered well
- * above the built-in ones, so those can grow without the two meeting. */
+/* Icons of the user's own, uploaded by the web editor into a flash area of
+ * their own (deck.c: icons_partition, which firmware updates never write):
+ * a button's icon is DECK_USER_ICON + k. Each is a shape (4-bit alpha) and,
+ * if it was sent with its colours, an RGB565 picture under it; without,
+ * it is drawn white like the built-in ones. Numbered well above the
+ * built-in ones, so those can grow without the two meeting. */
 #define DECK_USER_ICON 192
-#define DECK_USER_ICONS 8
+#define DECK_USER_ICONS 24
 #define DECK_ICON_BYTES (ICON_SIZE * ICON_SIZE / 2) /* 4-bit alpha, two pixels a byte */
 #define DECK_ICON_OK(i)                                                                        \
     ((i) < ICON_COUNT || ((i) >= DECK_USER_ICON && (i) < DECK_USER_ICON + DECK_USER_ICONS))
@@ -83,6 +86,8 @@ void deck_save(int p);
 const uint8_t *deck_icon(int i);
 /* User icon slot k's bitmap, or NULL when the slot is empty (deck.c). */
 const uint8_t *deck_user_icon(int k);
+/* Icon i's colours (ICON_SIZE x ICON_SIZE RGB565), or NULL: drawn white. */
+const uint16_t *deck_icon_rgb(int i);
 /* On the UI queue, after ui_deck_changed(): take the editor's upload in. */
 void deck_take_staged(void);
 
@@ -101,5 +106,8 @@ const char *deck_parse(char *line, struct deck_page *pages);
 /* "U <slot> <row> <40 hex digits>": one 40-pixel row of a user icon, two
  * pixels a byte, high nibble first. NULL or why not. */
 const char *deck_parse_icon_row(char *line, int *slot, int *row, uint8_t *bits);
+/* "C <slot> <row> <half> <80 hex digits>": half a row of its colours, 20
+ * RGB565 pixels of 4 hex digits each. NULL or why not. */
+const char *deck_parse_icon_rgb(char *line, int *slot, int *row, int *half, uint16_t *px);
 /* A key's line as deck_parse reads it, without the newline. */
 int deck_format_key(char *buf, size_t size, int p, int i, const struct shortcut *s);
