@@ -189,6 +189,19 @@ endif
 
 endif
 
+config NEXUS_TOUCHPAD_EDITOR_BLE
+    bool "Shortcut editor over Bluetooth (Settings > Edit from PC)"
+    default y
+    depends on NEXUS_TOUCHPAD_EDITOR && NEXUS_TOUCHPAD_DONGLE
+    select BT_SMP_APP_PAIRING_ACCEPT
+    help
+      As the NEXUS dongle's peripheral: Anastasia UI connects to the
+      touchpad over Bluetooth, beside the dongle's link, when Settings >
+      Edit from PC opens a two-minute window and shows a code. The
+      computer never pairs (src/editor_ble.c says why). Needs
+      CONFIG_BT_MAX_CONN=2 (nexus_touchpad_dongle.conf). Standalone, ZMK's
+      own Bluetooth code owns pairing: there the editor is USB only.
+
 # On the NEXUS dongle (dongle.dtsi): presses the keys the touchpad sends.
 config NEXUS_INPUT_PROCESSOR_KEYS
     def_bool DT_HAS_NEXUS_INPUT_PROCESSOR_KEYS_ENABLED

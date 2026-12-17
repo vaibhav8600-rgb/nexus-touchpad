@@ -170,7 +170,8 @@ LAYOUTS = {
         gb_x=278, gb_y=300, dl_x=160, dl_y=252, dl_dots_cx=160, dl_dots_y=458,
         ed_pv=(116, 52), ed_col_w=320, ed_sum_cy=158, ed_rm_cy=458, ed_tabs=(16, 174, 288, 30),
         ed_body=(16, 216, 288, 230), ed_mods=(16, 52, 288, 34), ed_sets=(16, 96, 288, 30),
-        ed_grid=(16, 140, 288, 296), ed_grid_cols=5, ed_grid_kh=42, ed_combo_cy=456),
+        ed_grid=(16, 140, 288, 296), ed_grid_cols=5, ed_grid_kh=42, ed_combo_cy=456,
+        lk_text_y=74, lk_code_cy=196, lk_status_cy=268, lk_btn_y=300, lk_note_cy=446),
     True: dict(
         bt=(20, 52, 138, 103), batt=(20, 167, 138, 103), slider=(170, 52, 138, 218),
         out=(320, 52, 138, 103), scr=(320, 167, 138, 103), deck_btn=(20, 276, 214, 30),
@@ -183,7 +184,8 @@ LAYOUTS = {
         gb_x=430, gb_y=158, dl_x=318, dl_y=166, dl_dots_cx=84, dl_dots_y=306,
         ed_pv=(46, 60), ed_col_w=180, ed_sum_cy=166, ed_rm_cy=292, ed_tabs=(176, 52, 288, 30),
         ed_body=(176, 94, 288, 220), ed_mods=(16, 52, 210, 34), ed_sets=(238, 54, 226, 30),
-        ed_grid=(16, 98, 448, 218), ed_grid_cols=8, ed_grid_kh=38, ed_combo_cy=0),
+        ed_grid=(16, 98, 448, 218), ed_grid_cols=8, ed_grid_kh=38, ed_combo_cy=0,
+        lk_text_y=62, lk_code_cy=150, lk_status_cy=206, lk_btn_y=226, lk_note_cy=296),
 }
 LAND = False
 LAY = LAYOUTS[False]
@@ -1118,6 +1120,28 @@ def app_or_link(value="claude:"):
     keyboard(16, H - KB_TALL - 12, W - 32, run=True)
 
 
+def edit_from_pc(code="482 915", status="Waiting for your computer", status_c=C_GRAY,
+                 button="Stop", button_c=C_RED):
+    """Edit from PC (ui_link.c): the Bluetooth editor's window, as the dongle's peripheral."""
+    fill(0, 0, W, H, C_BLACK)
+    ed_header("Edit from PC", "< Back", None)
+    for i, t in enumerate(("On your computer, in Anastasia UI:",
+                           "Touchpad shortcuts > Connect over Bluetooth,",
+                           "pick NEXUS Touchpad, then enter this code:")):
+        text(0, text_y("font_s", LAY["lk_text_y"] + i * 19), W, "C", "font_s", t, 0, C_GRAY,
+             C_BLACK)
+    cy = LAY["lk_code_cy"]
+    rrect(W // 2 - 100, cy - 34, 200, 68, 224, C_TILE, C_BLACK)
+    text(W // 2 - 96, text_y("font_l", cy), 192, "C", "font_l", code, 2, C_WHITE, C_TILE)
+    text(0, text_y("font_m", LAY["lk_status_cy"]), W, "C", "font_m", status, 0, status_c,
+         C_BLACK)
+    bx, by = W // 2 - 80, LAY["lk_btn_y"]
+    rrect(bx, by, 160, 44, 192, C_TILE, C_BLACK)
+    text(bx, text_y("font_m", by + 22), 160, "C", "font_m", button, 0, button_c, C_TILE)
+    text(0, text_y("font_s", LAY["lk_note_cy"]), W, "C", "font_s",
+         "Open for 2 minutes. Your computer never pairs.", 0, C_GRAY3, C_BLACK)
+
+
 def show(left=False, warn=False, label=None):
     """Set what the home screen shows: strip side and pill."""
     global LEFT, WARN, UI_STRIP_X, STRIP_X, mode
@@ -1180,7 +1204,8 @@ def render(out, land):
     edits = []
     for name, fn in (("edit_button", lambda: editor(0)), ("edit_icon", lambda: editor(1)),
                      ("edit_colour", lambda: editor(2)), ("edit_label", lambda: editor(3)),
-                     ("key_combo", lambda: key_combo()), ("app_or_link", lambda: app_or_link())):
+                     ("key_combo", lambda: key_combo()), ("app_or_link", lambda: app_or_link()),
+                     ("edit_from_pc", lambda: edit_from_pc())):
         fn()
         save(name)
         edits.append(shots.pop())

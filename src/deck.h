@@ -91,6 +91,25 @@ const uint16_t *deck_icon_rgb(int i);
 /* On the UI queue, after ui_deck_changed(): take the editor's upload in. */
 void deck_take_staged(void);
 
+/* The editor's links: USB serial (deck.c) or Bluetooth (editor_ble.c). A
+ * line from either goes in the same queue; its answer goes back on its own
+ * link. Bluetooth answers nothing but "A <code>" until unlocked. */
+enum deck_link { LINK_USB, LINK_BLE };
+void deck_line_in(const char *line, enum deck_link from);
+
+#ifdef CONFIG_NEXUS_TOUCHPAD_EDITOR_BLE
+void editor_ble_putc(char c);
+void editor_ble_flush(void);
+bool editor_ble_unlocked(void);
+/* "A <code>": NULL when it unlocks, else why not (too many tries closes it). */
+const char *editor_ble_unlock(const char *line);
+#else
+static inline void editor_ble_putc(char c) { (void)c; }
+static inline void editor_ble_flush(void) {}
+static inline bool editor_ble_unlocked(void) { return false; }
+static inline const char *editor_ble_unlock(const char *line) { (void)line; return "no Bluetooth"; }
+#endif
+
 /* --- the text form the web editor speaks (deck_text.c, no Zephyr) --------- */
 
 /* Characters a run name may hold: what keys.c's char_key() can type. */

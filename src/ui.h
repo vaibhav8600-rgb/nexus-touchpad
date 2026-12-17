@@ -36,6 +36,8 @@ void ui_panel_touch(uint8_t id, enum ui_touch phase, int16_t x, int16_t y);
 /* The shortcut pages were edited: the UI takes them in (deck_take_staged)
  * and redraws, between its own draws. */
 void ui_deck_changed(void);
+/* The Bluetooth editor's window changed (editor_ble.c): its screen redraws. */
+void ui_link_changed(void);
 #else
 static inline bool ui_activity(void) { return false; }
 static inline void ui_mode(enum gesture_mode mode) { (void)mode; }
@@ -44,6 +46,7 @@ static inline void ui_panel_show(void) {}
 static inline bool ui_panel_shown(void) { return false; }
 static inline void ui_deck_show(void) {}
 static inline void ui_deck_changed(void) {}
+static inline void ui_link_changed(void) {}
 static inline void ui_panel_touch(uint8_t id, enum ui_touch phase, int16_t x, int16_t y) {
     (void)id;
     (void)phase;

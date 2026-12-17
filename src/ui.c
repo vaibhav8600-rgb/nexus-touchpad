@@ -38,6 +38,7 @@
  * reset (its sleep state) and the touch chip's interrupt line is the wake
  * source. A touch restarts the touchpad, about a second.
  */
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -57,6 +58,7 @@
 #include <zmk/event_manager.h>
 
 #include "ui.h" /* first: NEXUS_DONGLE and NEXUS_HOST_BLE pick the headers below */
+#include "editor_ble.h"
 
 #if IS_ENABLED(CONFIG_ZMK_BATTERY_REPORTING)
 #include <zmk/battery.h>
@@ -202,7 +204,7 @@ static volatile bool ready;
 static volatile bool panel;  /* the control center is up (or about to be drawn) */
 static uint8_t shown_mode;   /* enum gesture_mode in the pill */
 static uint8_t level = CONFIG_NEXUS_TOUCHPAD_BL_FULL; /* brightness, percent */
-enum page { PAGE_CC, PAGE_SETTINGS, PAGE_DECK, PAGE_EDIT };
+enum page { PAGE_CC, PAGE_SETTINGS, PAGE_DECK, PAGE_EDIT, PAGE_LINK };
 static uint8_t page;       /* which page of the panel is up */
 static bool deck;          /* the shortcut pad, not the trackpad, is underneath */
 static uint8_t deck_page;  /* its page last shown */
@@ -248,6 +250,9 @@ struct layout {
     int16_t ed_pv_x, ed_pv_y, ed_col_w, ed_sum_cy, ed_rm_cy;
     struct box ed_tabs, ed_body, ed_mods, ed_sets, ed_grid;
     int16_t ed_grid_cols, ed_grid_kh, ed_combo_cy;
+    /* Edit from PC (ui_link.c): the how-to lines, the code, the state, the
+     * button, the note */
+    int16_t lk_text_y, lk_code_cy, lk_status_cy, lk_btn_y, lk_note_cy;
 };
 
 static const struct layout lay_portrait = {
@@ -278,6 +283,7 @@ static const struct layout lay_portrait = {
     .ed_sets = {16, 96, 288, 30},
     .ed_grid = {16, 140, 288, 296},
     .ed_grid_cols = 5, .ed_grid_kh = 42, .ed_combo_cy = 456,
+    .lk_text_y = 74, .lk_code_cy = 196, .lk_status_cy = 268, .lk_btn_y = 300, .lk_note_cy = 446,
 };
 
 /* On its side: three columns of tiles, the slider in the middle; Settings
@@ -312,10 +318,25 @@ static const struct layout lay_landscape = {
     .ed_sets = {238, 54, 226, 30},
     .ed_grid = {16, 98, 448, 218},
     .ed_grid_cols = 8, .ed_grid_kh = 38, .ed_combo_cy = 0,
+    .lk_text_y = 62, .lk_code_cy = 150, .lk_status_cy = 206, .lk_btn_y = 226, .lk_note_cy = 296,
 };
 
 static const struct layout *L = &lay_portrait;
+
+#define LK_BTN ((struct box){UI_W / 2 - 80, L->lk_btn_y, 160, 44}) /* Stop / Open again */
 static uint8_t orient_applied; /* what the display and L are turned to */
+
+/* The dongle's link is up. ZMK's own flag reads "down" once a computer has
+ * used the Bluetooth editor and gone (editor_ble.c), so that one asks. */
+static inline bool dongle_link_up(void) {
+#if IS_ENABLED(CONFIG_NEXUS_TOUCHPAD_EDITOR_BLE)
+    return editor_ble_dongle_up();
+#elif NEXUS_DONGLE
+    return zmk_split_bt_peripheral_is_connected();
+#else
+    return false;
+#endif
+}
 
 /* --- painting ------------------------------------------------------------- */
 
@@ -737,7 +758,7 @@ static void draw_status(uint16_t bg) {
     bool up = false;
 #if NEXUS_DONGLE
     strcpy(s, "Dongle");
-    up = zmk_split_bt_peripheral_is_connected();
+    up = dongle_link_up();
 #else
     struct zmk_endpoint_instance ep = zmk_endpoint_get_selected();
 
@@ -1222,7 +1243,7 @@ static void draw_tiles(void) {
     up = zmk_ble_active_profile_is_connected();
     open = zmk_ble_active_profile_is_open();
 #elif NEXUS_DONGLE
-    up = zmk_split_bt_peripheral_is_connected();
+    up = dongle_link_up();
     open = dongle_unpaired();
 #endif
     const struct box *bt = &L->bt, *bat = &L->batt, *out = &L->out;
@@ -1416,6 +1437,10 @@ static void draw_settings(void) {
     text(12, text_y(&font_m, 22), 70, AL_LEFT, &font_m, "< Back", 0, C_BLUE, C_BLACK);
     text((UI_W - tw) / 2, text_y(&font_m, 22), tw, AL_LEFT, &font_m, "Settings", 0, C_WHITE,
          C_BLACK);
+#if IS_ENABLED(CONFIG_NEXUS_TOUCHPAD_EDITOR_BLE)
+    text(UI_W - 112, text_y(&font_m, 22), 100, AL_RIGHT, &font_m, "Edit from PC", 0, C_BLUE,
+         C_BLACK);
+#endif
 
     static const char *const sliders[] = {"Pointer speed", "Scroll speed"};
     static const char *const switches[] = {"Natural scrolling", "Tap to click", "Left-handed",
@@ -1818,7 +1843,7 @@ static void draw_pad_status(void) {
     const char *s = "Arrows, X, Z, Enter, Esc";
 
 #if NEXUS_DONGLE
-    up = zmk_split_bt_peripheral_is_connected();
+    up = dongle_link_up();
     s = up ? "NEXUS connected" : "NEXUS not connected";
 #endif
     rrect(20, 42, 8, 8, 64, up ? C_GREEN : C_GRAY3, C_BLACK);
@@ -2825,7 +2850,7 @@ SETTINGS_STATIC_HANDLER_DEFINE(nexus_ui, "nexus_ui", NULL, ui_settings_set, NULL
 /* --- hooks from the trackpad -------------------------------------------- */
 
 /* What the trackpad asked for, done by ui_work on the UI queue. */
-enum { DO_WAKE, DO_MODE, DO_STRIP, DO_PANEL, DO_DECK, DO_ORIENT, DO_EDIT };
+enum { DO_WAKE, DO_MODE, DO_STRIP, DO_PANEL, DO_DECK, DO_ORIENT, DO_EDIT, DO_LINK };
 static atomic_t todo;
 static volatile uint8_t want_mode;
 static volatile bool want_strip;
@@ -2906,6 +2931,11 @@ void ui_deck_changed(void) {
     ask(DO_EDIT);
 }
 
+/* The Bluetooth editor's window changed: its screen, if up, redraws. */
+void ui_link_changed(void) {
+    ask(DO_LINK);
+}
+
 void ui_panel_touch(uint8_t id, enum ui_touch phase, int16_t x, int16_t y) {
     const struct touch_msg m = {id, phase, x, y};
 
@@ -2922,6 +2952,8 @@ enum target {
     T_NONE, T_BT, T_BATTERY, T_SLIDER, T_OUTPUT, T_SCREEN, T_DECK, T_SETTINGS, T_DONE,
     /* the Settings page */
     T_BACK, T_SPEED, T_SCROLL, T_NATURAL, T_TAP, T_LEFT, T_PALM, T_SMOOTH, T_DIM, T_ORIENT, T_PAGE,
+    /* Edit from PC, and its screen's button */
+    T_LINK, T_LINK_BTN,
     /* the shortcut pad */
     T_KEY, T_PULL, T_REMOVE,
 };
@@ -2950,12 +2982,22 @@ static enum target hit(int x, int y) {
         }
         return corner ? T_PULL : pt.key >= 0 ? T_KEY : T_PAGE;
     }
+    if (page == PAGE_LINK) {
+        struct box b = LK_BTN;
+
+        return inside(x, y, 0, 0, 110, 44)            ? T_BACK
+               : inside(x, y, b.x, b.y - 6, b.w, b.h + 12) ? T_LINK_BTN
+                                                      : T_PAGE;
+    }
     if (page == PAGE_SETTINGS) {
         /* T_PAGE: elsewhere on the page; a tap there doesn't close it. */
         const struct box *g1 = &L->g1, *g2 = &L->g2;
 
         if (inside(x, y, 0, 0, 110, 44)) {
             return T_BACK;
+        }
+        if (IS_ENABLED(CONFIG_NEXUS_TOUCHPAD_EDITOR_BLE) && inside(x, y, UI_W - 130, 0, 130, 44)) {
+            return T_LINK;
         }
         for (int r = 0; r < 2; r++) {
             if (inside(x, y, g1->x, g1->y + r * SROW_H, g1->w, SROW_H)) {
@@ -3031,6 +3073,9 @@ static void slide(int y) {
     }
 }
 
+static void link_show(void); /* ui_link.c, below */
+static void link_button(void);
+
 static void tap(enum target t) {
     switch (t) {
     case T_BT:
@@ -3059,7 +3104,17 @@ static void tap(enum target t) {
         draw_settings();
         break;
     case T_BACK:
-        draw_panel();
+        if (page == PAGE_LINK) {
+            draw_settings(); /* the window stays as it is */
+        } else {
+            draw_panel();
+        }
+        break;
+    case T_LINK:
+        link_show();
+        break;
+    case T_LINK_BTN:
+        link_button();
         break;
     case T_NATURAL:
         nexus_prefs.natural = !nexus_prefs.natural;
@@ -3137,6 +3192,7 @@ static bool still(void) {
 }
 
 #include "ui_edit.c" /* the button editor: hold a shortcut button */
+#include "ui_link.c" /* Edit from PC: the Bluetooth editor's window */
 
 /* Sideways on the shortcut pad: the next page (dir 1) or the one before;
  * right from the first, back to the trackpad. */
@@ -3395,6 +3451,8 @@ static void ui_work_fn(struct k_work *work) {
             draw_deck();
         } else if (page == PAGE_EDIT) {
             draw_edit();
+        } else if (page == PAGE_LINK) {
+            draw_link();
         } else {
             draw_panel();
         }
@@ -3415,6 +3473,9 @@ static void ui_work_fn(struct k_work *work) {
             pt.down = false; /* the key under a finger may be gone */
             draw_deck();
         }
+    }
+    if (atomic_test_and_clear_bit(&todo, DO_LINK) && panel && page == PAGE_LINK) {
+        draw_link();
     }
     if (atomic_test_and_clear_bit(&todo, DO_DECK) && panel && deck) {
         draw_deck();

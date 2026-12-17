@@ -349,13 +349,27 @@ through restarts, deep sleep and firmware updates.
   can't). On its connect screen choose "Edit its shortcut buttons", then
   Connect over USB and pick the touchpad. Every page and button is there: rename a
   page, change a label (11 characters), an icon, a colour, add, move or
-  remove buttons, upload up to 8 icons of your own from any image (kept on
-  the touchpad only, so a brand's logo never goes in the repo), and set what each sends: a key combo (press it, or tick
+  remove buttons, upload up to 24 icons of your own from any image, white
+  like the built-in ones or in their own colours (kept in a flash area of
+  their own that reflashing leaves, never in the repo, so a brand's logo
+  stays yours), and set what each sends: a key combo (press it, or tick
   Ctrl/Shift/Alt/Win, as Windows keeps Win+letter from the browser), a
   media key, or an app or link typed into Windows' Run box (Win+R) and
   entered (`chrome`, `https://...`, `spotify:`). Save sends it all;
   Reset to defaults brings back the pages below. It works in dongle mode
   too: the USB cable is only for the editor.
+- **Wirelessly** (on the NEXUS dongle): on the touchpad, Settings >
+  **Edit from PC** opens a two-minute window and shows a 6-digit code; in
+  Anastasia choose Connect over Bluetooth, pick NEXUS Touchpad and enter
+  the code. The computer connects beside the dongle's link and never pairs
+  (a bond would make ZMK's split code reconnect to it instead of the
+  dongle), so the code is the lock: three wrong tries close the window, two
+  idle minutes drop the computer, and the link itself isn't encrypted. One
+  visit over USB first lets Anastasia keep the built-in icons, so Bluetooth
+  only fetches your own. `src/editor_ble.c` explains the two things it puts
+  right in ZMK's split code after a computer leaves.
+
+  ![Edit from PC](docs/screens/edit_from_pc.png)
 
 Apps open only if they're installed; typing assumes a US keyboard layout.
 The pages a new touchpad starts with, and what Reset brings back, are in
@@ -597,6 +611,7 @@ src/prefs.h                          Settings page values the trackpad reads
 src/font_aa.h                        fonts, from tools/gen_font.py
 src/shortcuts.c, src/deck.h          the shortcut pad's starting keys
 src/ui_edit.c                        the button editor on the glass (in ui.c)
+src/editor_ble.c, src/ui_link.c      the editor over Bluetooth, and its screen
 src/deck.c, src/deck_text.c          kept pages, the web editor's USB port
 src/keys.c                           sends them (keys, or Win+R and a name)
 src/ip_keys.c                        the dongle's side: presses the lanes

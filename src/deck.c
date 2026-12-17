@@ -23,7 +23,11 @@
  *     X <slot>               delete a user icon
  *
  * "I" gives a colour icon's colours on a "J <icon> <hex>" line after its
- * "I" line: 1600 RGB565 pixels, 4 hex digits each.
+ * "I" line: 1600 RGB565 pixels, 4 hex digits each. "Iu" gives only the
+ * user's icons (an editor that has the built-in ones from before).
+ *
+ * The same lines come over Bluetooth (editor_ble.c), each answered on the
+ * link it came on; there, nothing but "A <code>" until it is unlocked.
  *
  * The header's last two numbers are the first user icon's number and how
  * many slots there are.
@@ -224,7 +228,22 @@ void deck_save(int p) {
 
 static const struct device *const port = DEVICE_DT_GET(DT_NODELABEL(nexus_editor));
 
-K_MSGQ_DEFINE(line_q, LINE_MAX, 4, 1);
+struct line_msg {
+    char line[LINE_MAX];
+    uint8_t from; /* enum deck_link */
+};
+
+K_MSGQ_DEFINE(line_q, sizeof(struct line_msg), 4, 4);
+
+/* The link the line being answered came on. */
+static uint8_t answer_to;
+
+void deck_line_in(const char *line, enum deck_link from) {
+    struct line_msg m = {.from = from};
+
+    strncpy(m.line, line, sizeof(m.line) - 1);
+    k_msgq_put(&line_q, &m, K_NO_WAIT);
+}
 
 /* What the editor is uploading, and the pages the UI takes it into (only
  * when take: an icon changing just needs a redraw). */
@@ -259,7 +278,7 @@ static void rx(const struct device *dev, void *user) {
                 if (long_line) {
                     strcpy(buf, "!"); /* answered as an error, not dropped */
                 }
-                k_msgq_put(&line_q, buf, K_NO_WAIT);
+                deck_line_in(buf, LINK_USB);
                 len = 0;
                 long_line = false;
             } else if (len < sizeof(buf) - 1) {
@@ -273,9 +292,17 @@ static void rx(const struct device *dev, void *user) {
 
 /* Waits while the USB buffer is full (hw-flow-control in the overlay), so
  * only ever in answer to the editor, which is reading. */
+static void out_c(char c) {
+    if (answer_to == LINK_BLE) {
+        editor_ble_putc(c);
+    } else {
+        uart_poll_out(port, c);
+    }
+}
+
 static void out(const char *s) {
     while (*s) {
-        uart_poll_out(port, *s++);
+        out_c(*s++);
     }
 }
 
@@ -303,11 +330,11 @@ static void dump_pages(void) {
     out_line(".");
 }
 
-static void dump_icons(void) {
+static void dump_icons(bool user_only) {
     static const char hex[] = "0123456789abcdef";
     char head[12];
 
-    for (int i = 0; i < DECK_USER_ICON + DECK_USER_ICONS; i++) {
+    for (int i = user_only ? DECK_USER_ICON : 0; i < DECK_USER_ICON + DECK_USER_ICONS; i++) {
         if (i >= ICON_COUNT && !deck_user_icon(i - DECK_USER_ICON)) {
             continue; /* no such icon, or an empty slot */
         }
@@ -317,8 +344,8 @@ static void dump_icons(void) {
         const uint16_t *rgb = deck_icon_rgb(i);
 
         for (int b = 0; b < DECK_ICON_BYTES; b++) {
-            uart_poll_out(port, hex[bits[b] >> 4]);
-            uart_poll_out(port, hex[bits[b] & 0xF]);
+            out_c(hex[bits[b] >> 4]);
+            out_c(hex[bits[b] & 0xF]);
         }
         out("\n");
         if (rgb) {
@@ -326,7 +353,7 @@ static void dump_icons(void) {
             out(head);
             for (int p = 0; p < ICON_SIZE * ICON_SIZE; p++) {
                 for (int sh = 12; sh >= 0; sh -= 4) {
-                    uart_poll_out(port, hex[(rgb[p] >> sh) & 0xF]);
+                    out_c(hex[(rgb[p] >> sh) & 0xF]);
                 }
             }
             out("\n");
@@ -441,12 +468,18 @@ static void handle(char *line) {
     char err[LINE_MAX];
     const char *why = NULL;
 
+    if (answer_to == LINK_BLE && !editor_ble_unlocked()) {
+        why = editor_ble_unlock(line); /* the code shown on the glass, first */
+        snprintf(err, sizeof(err), "ERR %s", why ? why : "");
+        out_line(why ? err : "ok");
+        return;
+    }
     switch (line[0]) {
     case '?':
         dump_pages();
         return;
     case 'I':
-        dump_icons();
+        dump_icons(line[1] == 'u');
         return;
     case 'B':
         memcpy(staged, deck_pages, sizeof(staged));
@@ -493,11 +526,15 @@ static void handle(char *line) {
 }
 
 static void editor_thread(void *a, void *b, void *c) {
-    char line[LINE_MAX];
+    struct line_msg m;
 
     for (;;) {
-        k_msgq_get(&line_q, line, K_FOREVER);
-        handle(line);
+        k_msgq_get(&line_q, &m, K_FOREVER);
+        answer_to = m.from;
+        handle(m.line);
+        if (answer_to == LINK_BLE) {
+            editor_ble_flush(); /* the last of the answer */
+        }
     }
 }
 
