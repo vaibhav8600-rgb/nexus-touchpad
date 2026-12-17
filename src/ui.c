@@ -401,6 +401,60 @@ static void fill(int x, int y, int w, int h, uint16_t c) {
     }
 }
 
+/*
+ * The w x h box at (x, y) in c, except the holes: shapes drawn next that
+ * paint every pixel of their box. The panel's link moves only ~16 Mbit/s
+ * (a full screen ~0.16 s), so a page that painted itself black and then
+ * its tiles over that sent those pixels twice. Split into bands at the
+ * holes' tops and bottoms, each band filled between the holes it crosses.
+ */
+#define MAX_HOLES 16
+
+static void fill_except(int x, int y, int w, int h, uint16_t c, const struct box *holes, int n) {
+    int ys[2 * MAX_HOLES + 2], ny = 0;
+
+    n = MIN(n, MAX_HOLES);
+    ys[ny++] = y;
+    ys[ny++] = y + h;
+    for (int i = 0; i < n; i++) {
+        ys[ny++] = CLAMP(holes[i].y, y, y + h);
+        ys[ny++] = CLAMP(holes[i].y + holes[i].h, y, y + h);
+    }
+    for (int i = 1; i < ny; i++) { /* sort: a handful of values */
+        for (int j = i; j > 0 && ys[j - 1] > ys[j]; j--) {
+            int t = ys[j];
+
+            ys[j] = ys[j - 1];
+            ys[j - 1] = t;
+        }
+    }
+    for (int b = 0; b + 1 < ny; b++) {
+        int y0 = ys[b], y1 = ys[b + 1], cx = x;
+        int in[MAX_HOLES], m = 0;
+
+        if (y1 <= y0) {
+            continue;
+        }
+        for (int i = 0; i < n; i++) { /* the holes across this band, by x */
+            if (holes[i].y <= y0 && holes[i].y + holes[i].h >= y1) {
+                int j = m++;
+
+                for (; j > 0 && holes[in[j - 1]].x > holes[i].x; j--) {
+                    in[j] = in[j - 1];
+                }
+                in[j] = i;
+            }
+        }
+        for (int k = 0; k < m; k++) {
+            const struct box *o = &holes[in[k]];
+
+            fill(cx, y0, o->x - cx, y1 - y0, c);
+            cx = MAX(cx, o->x + o->w);
+        }
+        fill(cx, y0, x + w - cx, y1 - y0, c);
+    }
+}
+
 /* fg over bg, a of 16. */
 static uint16_t mix(uint16_t fg, uint16_t bg, int a) {
     if (a >= 16) {
@@ -1192,7 +1246,10 @@ static void draw_tiles(void) {
 }
 
 static void draw_panel(void) {
-    fill(0, 0, UI_W, UI_H, C_BLACK);
+    const struct box holes[] = {L->bt, L->batt, L->slider, L->out, L->scr, L->deck_btn,
+                                L->set_btn};
+
+    fill_except(0, 0, UI_W, UI_H, C_BLACK, holes, ARRAY_SIZE(holes));
     wordmark(C_BLACK);
     draw_status(C_BLACK);
     draw_tiles();
@@ -1330,7 +1387,9 @@ static void divider(const struct box *g, int y) {
 }
 
 static void draw_settings(void) {
-    fill(0, 0, UI_W, UI_H, C_BLACK);
+    const struct box holes[] = {L->g1, L->g2, L->g3};
+
+    fill_except(0, 0, UI_W, UI_H, C_BLACK, holes, ARRAY_SIZE(holes));
     int tw = text_w(&font_m, "Settings", 0);
 
     text(12, text_y(&font_m, 22), 70, AL_LEFT, &font_m, "< Back", 0, C_BLUE, C_BLACK);
@@ -1707,7 +1766,16 @@ static void draw_pad_status(void) {
 
 static void draw_pad(void) {
     page = PAGE_DECK; /* first: draw_pad_btn draws only on this page */
-    fill(0, 0, UI_W, UI_H, C_BLACK);
+    const struct box holes[] = {
+        {GD_X - GD_R, GD_Y - GD_R, 2 * GD_R, 2 * GD_R},
+        {GA_X - GA_R, GA_Y - GA_R, 2 * GA_R, 2 * GA_R},
+        {GB_X - GB_R, GB_Y - GB_R, 2 * GB_R, 2 * GB_R},
+        {GP_SYS_X(0) - GP_SYS_R, GP_SYS_Y - GP_SYS_R, 2 * GP_SYS_R, 2 * GP_SYS_R},
+        {GP_SYS_X(1) - GP_SYS_R, GP_SYS_Y - GP_SYS_R, 2 * GP_SYS_R, 2 * GP_SYS_R},
+        {GP_SYS_X(2) - GP_SYS_R, GP_SYS_Y - GP_SYS_R, 2 * GP_SYS_R, 2 * GP_SYS_R},
+    };
+
+    fill_except(0, 0, UI_W, UI_H, C_BLACK, holes, ARRAY_SIZE(holes));
     text(20, text_y(&font_m, 22), 92, AL_LEFT, &font_m, "Game Pad", 0, C_WHITE, C_BLACK);
     rrect(UI_W - 16 - 36, 8, 36, 4, 32, C_GRAY, C_BLACK); /* pull the control center from here */
     draw_pad_status();
@@ -2474,7 +2542,16 @@ static void draw_deck(void) {
         draw_pad();
         return;
     }
-    fill(0, 0, UI_W, UI_H, C_BLACK);
+    struct box holes[DECK_KEYS];
+    int n = MIN(deck_pages[deck_page].n, DECK_KEYS);
+
+    for (int i = 0; i < n; i++) {
+        int kx, ky;
+
+        key_at(i, &kx, &ky);
+        holes[i] = (struct box){kx, ky, DK_KEY, DK_KEY};
+    }
+    fill_except(0, 0, UI_W, UI_H, C_BLACK, holes, n);
     text(20, text_y(&font_m, 22), 200, AL_LEFT, &font_m, deck_pages[deck_page].name, 0, C_WHITE,
          C_BLACK);
     rrect(UI_W - 16 - 36, 8, 36, 4, 32, C_GRAY, C_BLACK); /* pull the control center from here */
