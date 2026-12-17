@@ -2111,7 +2111,9 @@ struct hud_ink {
 static uint16_t hud_ink_px(int px, int py, const void *p) {
     const struct hud_ink *t = p;
     struct rgb c = hud_bg(t->x + px, t->y + py);
-    int k = t->s ? text_ink(t->f, t->s, t->track, t->x0, 0, px, py) : 15;
+    /* "" (hud_fill): the grid alone. It has no font: text_ink read its
+     * height through NULL, which only the nRF's readable address 0 hid. */
+    int k = !t->s ? 15 : *t->s ? text_ink(t->f, t->s, t->track, t->x0, 0, px, py) : 0;
 
     if (!t->s && t->r16) {
         k = rr_cover(px, py, t->w, t->h, t->r16) * 15 / 16;
