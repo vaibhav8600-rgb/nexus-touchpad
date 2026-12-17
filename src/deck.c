@@ -10,13 +10,21 @@
  *     ?        the pages: "NEXUS-DECK 1 <pages> <keys> <icons>", then a
  *              "P <page> <n> <name>" and its "K ..." lines (deck_text.c),
  *              then "."
- *     I        the icons: "I <icon> <hex>" (40 x 40, 4-bit alpha), then "."
+ *     I        the icons: "I <icon> <hex>" (40 x 40, 4-bit alpha), the
+ *              built-in ones then the user's, then "."
  *     B        start an upload from the pages as they are
  *     P / K    lines of the upload
  *     S        check the upload; keep it and show it
- *     D        back to shortcuts.c's pages
+ *     D        back to shortcuts.c's pages (the user's icons stay)
+ *     U <slot> <row> <hex>   one row of a user icon (deck_text.c)
+ *     W <slot>               keep the icon whose 40 rows came, and show it
+ *     X <slot>               delete a user icon
+ *
+ * The header's last two numbers are the first user icon's number and how
+ * many slots there are.
  */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <zephyr/device.h>
@@ -35,6 +43,14 @@ LOG_MODULE_REGISTER(deck, LOG_LEVEL_INF);
 
 struct deck_page deck_pages[DECK_PAGES];
 
+/* The user's icons, and which slots hold one. */
+static uint8_t user_icons[DECK_USER_ICONS][DECK_ICON_BYTES];
+static uint8_t user_used;
+
+const uint8_t *deck_user_icon(int k) {
+    return k >= 0 && k < DECK_USER_ICONS && (user_used & BIT(k)) ? user_icons[k] : NULL;
+}
+
 static int deck_init(void) {
     for (int p = 0; p < DECK_PAGES; p++) {
         deck_from_default(&deck_pages[p], &deck_defaults[p]);
@@ -50,6 +66,15 @@ static int deck_set(const char *name, size_t len, settings_read_cb read_cb, void
     static struct deck_page pg;
     int p = name[0] - '0';
 
+    if (name[0] == 'i') { /* a user icon: nexus_deck/i<k> */
+        int k = name[1] - '0';
+
+        if (k >= 0 && k < DECK_USER_ICONS && !name[2] && len == DECK_ICON_BYTES &&
+            read_cb(cb_arg, user_icons[k], DECK_ICON_BYTES) == DECK_ICON_BYTES) {
+            user_used |= BIT(k);
+        }
+        return 0;
+    }
     if (p < 0 || p >= DECK_PAGES || name[1] || len != sizeof(pg) ||
         read_cb(cb_arg, &pg, sizeof(pg)) != sizeof(pg) || deck_page_check(&pg)) {
         return 0; /* not one of ours, or from another build: the default stays */
@@ -74,6 +99,20 @@ static void save(int p, bool as_default) {
 #endif
 }
 
+/* A user icon kept (or, without bits, deleted) in settings. */
+static void save_icon(int k, bool keep) {
+#if IS_ENABLED(CONFIG_SETTINGS)
+    char key[] = "nexus_deck/i0";
+
+    key[sizeof(key) - 2] = '0' + k;
+    if (keep) {
+        settings_save_one(key, user_icons[k], DECK_ICON_BYTES);
+    } else {
+        settings_delete(key);
+    }
+#endif
+}
+
 void deck_save(int p) {
     if (p >= 0 && p < DECK_PAGES) {
         save(p, false);
@@ -90,14 +129,24 @@ static const struct device *const port = DEVICE_DT_GET(DT_NODELABEL(nexus_editor
 
 K_MSGQ_DEFINE(line_q, LINE_MAX, 4, 1);
 
-/* What the editor is uploading, and the pages the UI takes it into. */
+/* What the editor is uploading, and the pages the UI takes it into (only
+ * when take: an icon changing just needs a redraw). */
 static struct deck_page staged[DECK_PAGES];
+static bool take;
 static K_SEM_DEFINE(taken, 0, 1);
 
 void deck_take_staged(void) {
-    memcpy(deck_pages, staged, sizeof(deck_pages));
+    if (take) {
+        memcpy(deck_pages, staged, sizeof(deck_pages));
+        take = false;
+    }
     k_sem_give(&taken);
 }
+
+/* The icon being uploaded, and which of its rows have come. */
+static uint8_t up_icon[DECK_ICON_BYTES];
+static int up_slot = -1;
+static uint64_t up_rows;
 
 static void rx(const struct device *dev, void *user) {
     static char buf[LINE_MAX];
@@ -140,7 +189,8 @@ static void out_line(const char *s) {
 static void dump_pages(void) {
     char line[LINE_MAX];
 
-    snprintf(line, sizeof(line), "NEXUS-DECK 1 %d %d %d", DECK_PAGES, DECK_KEYS, ICON_COUNT);
+    snprintf(line, sizeof(line), "NEXUS-DECK 1 %d %d %d %d %d", DECK_PAGES, DECK_KEYS, ICON_COUNT,
+             DECK_USER_ICON, DECK_USER_ICONS);
     out_line(line);
     for (int p = 0; p < DECK_PAGES; p++) {
         const struct deck_page *pg = &deck_pages[p];
@@ -159,12 +209,15 @@ static void dump_icons(void) {
     static const char hex[] = "0123456789abcdef";
     char head[12];
 
-    for (int i = 0; i < ICON_COUNT; i++) {
+    for (int i = 0; i < DECK_USER_ICON + DECK_USER_ICONS; i++) {
+        if (i >= ICON_COUNT && !deck_user_icon(i - DECK_USER_ICON)) {
+            continue; /* no such icon, or an empty slot */
+        }
         snprintf(head, sizeof(head), "I %d ", i);
         out(head);
         const uint8_t *bits = deck_icon(i);
 
-        for (int b = 0; b < ICON_SIZE * ICON_SIZE / 2; b++) {
+        for (int b = 0; b < DECK_ICON_BYTES; b++) {
             uart_poll_out(port, hex[bits[b] >> 4]);
             uart_poll_out(port, hex[bits[b] & 0xF]);
         }
@@ -179,6 +232,7 @@ static void keep(bool as_default) {
         deck_from_default(&staged[p], &deck_defaults[p]);
     }
     k_sem_reset(&taken);
+    take = true;
     ui_deck_changed(); /* the UI takes staged in, between its own draws */
     if (k_sem_take(&taken, K_SECONDS(2))) {
         deck_take_staged(); /* no UI running: take it here */
@@ -187,6 +241,69 @@ static void keep(bool as_default) {
         save(p, as_default);
     }
     LOG_INF("shortcut pages %s", as_default ? "reset" : "saved");
+}
+
+/* A user icon changed: redraw whatever shows it. */
+static void icons_changed(void) {
+    k_sem_reset(&taken);
+    take = false;
+    ui_deck_changed();
+    k_sem_take(&taken, K_SECONDS(2));
+}
+
+/* "W <slot>" / "X <slot>": the slot, or -1. */
+static int slot_of(const char *line) {
+    char *end;
+    long k = strtol(line + 1, &end, 10);
+
+    return end != line + 1 && !*end && k >= 0 && k < DECK_USER_ICONS ? k : -1;
+}
+
+static const char *icon_row(char *line) {
+    int slot, row;
+    uint8_t bits[ICON_SIZE / 2];
+    const char *why = deck_parse_icon_row(line, &slot, &row, bits);
+
+    if (why) {
+        return why;
+    }
+    if (slot != up_slot) { /* a new icon: start over */
+        up_slot = slot;
+        up_rows = 0;
+    }
+    memcpy(&up_icon[row * (ICON_SIZE / 2)], bits, sizeof(bits));
+    up_rows |= 1ULL << row;
+    return NULL;
+}
+
+static const char *icon_keep(const char *line) {
+    int k = slot_of(line);
+
+    if (k < 0) {
+        return "bad slot";
+    }
+    if (k != up_slot || up_rows != (1ULL << ICON_SIZE) - 1) {
+        return "icon not all sent";
+    }
+    memcpy(user_icons[k], up_icon, DECK_ICON_BYTES);
+    user_used |= BIT(k);
+    up_slot = -1;
+    save_icon(k, true);
+    icons_changed();
+    LOG_INF("user icon %d saved", k);
+    return NULL;
+}
+
+static const char *icon_delete(const char *line) {
+    int k = slot_of(line);
+
+    if (k < 0) {
+        return "bad slot";
+    }
+    user_used &= ~BIT(k);
+    save_icon(k, false);
+    icons_changed();
+    return NULL;
 }
 
 static void handle(char *line) {
@@ -217,6 +334,15 @@ static void handle(char *line) {
         break;
     case 'D':
         keep(true);
+        break;
+    case 'U':
+        why = icon_row(line);
+        break;
+    case 'W':
+        why = icon_keep(line);
+        break;
+    case 'X':
+        why = icon_delete(line);
         break;
     case '\0':
     case '\r':
@@ -268,3 +394,5 @@ SYS_INIT(editor_init, APPLICATION, 90);
 #else
 void deck_take_staged(void) {}
 #endif
+
+BUILD_ASSERT(DECK_USER_ICONS <= 8, "user_used is a byte");

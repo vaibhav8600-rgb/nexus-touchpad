@@ -71,6 +71,35 @@ int main(void) {
     pages[0].n = 2;
     assert(deck_page_check(&pages[0]));
 
+    /* A user icon's number is a button's icon; a gap number is not. */
+    assert(!parse("K 0 0 192 ffff 000c00cd Mine"));
+    assert(pages[0].keys[0].icon == 192);
+    assert(!parse("K 0 0 199 ffff 000c00cd Mine"));
+    assert(parse("K 0 0 200 ffff 000c00cd Mine"));
+    assert(parse("K 0 0 100 ffff 000c00cd Gap"));
+    assert(parse("K 0 0 256 ffff 000c00cd Big"));
+
+    /* A row of a user icon. */
+    {
+        char line[128];
+        int slot, row;
+        uint8_t bits[ICON_SIZE / 2];
+
+        snprintf(line, sizeof(line), "U 7 39 0123456789abcdefABCDEF0123456789abcdef01\r\n");
+        assert(!deck_parse_icon_row(line, &slot, &row, bits));
+        assert(slot == 7 && row == 39 && bits[0] == 0x01 && bits[7] == 0xef && bits[19] == 0x01);
+        snprintf(line, sizeof(line), "U 8 0 0123456789abcdefABCDEF0123456789abcdef01");
+        assert(deck_parse_icon_row(line, &slot, &row, bits));            /* no slot 8 */
+        snprintf(line, sizeof(line), "U 0 40 0123456789abcdefABCDEF0123456789abcdef01");
+        assert(deck_parse_icon_row(line, &slot, &row, bits));            /* no row 40 */
+        snprintf(line, sizeof(line), "U 0 0 0123456789abcdefABCDEF0123456789abcdef0");
+        assert(deck_parse_icon_row(line, &slot, &row, bits));            /* 39 digits */
+        snprintf(line, sizeof(line), "U 0 0 0123456789abcdefABCDEF0123456789abcdef0g");
+        assert(deck_parse_icon_row(line, &slot, &row, bits));            /* not hex */
+        snprintf(line, sizeof(line), "U 0 0");
+        assert(deck_parse_icon_row(line, &slot, &row, bits));
+    }
+
     puts("deck_test: all passed");
     return 0;
 }

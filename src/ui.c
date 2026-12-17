@@ -1468,6 +1468,7 @@ static const struct deck_page *shown(void) {
 
 struct key_look {
     const struct shortcut *s;
+    const uint8_t *bits; /* its icon */
     uint16_t c;   /* the key, pressed darker */
     int lx, ly;   /* label line */
     struct ink_cur cur;
@@ -1479,7 +1480,7 @@ static uint16_t key_px(int px, int py, const void *p) {
     uint16_t c = k->c;
 
     if (ix >= 0 && ix < ICON_SIZE && iy >= 0 && iy < ICON_SIZE) {
-        uint8_t b = icon_bits[k->s->icon][iy * (ICON_SIZE / 2) + ix / 2];
+        uint8_t b = k->bits[iy * (ICON_SIZE / 2) + ix / 2];
         int a = ix & 1 ? b & 0xF : b >> 4;
 
         c = mix(C_WHITE, c, a + (a >> 3));
@@ -1507,7 +1508,7 @@ static void draw_key(int i, bool pressed) {
 
     uint16_t c = pg->keys[i].color;
     struct key_look k = {
-        &pg->keys[i], pressed ? mix(C_BLACK, c, 6) : c,
+        &pg->keys[i], deck_icon(pg->keys[i].icon), pressed ? mix(C_BLACK, c, 6) : c,
         (DK_KEY - text_w(&font_s, pg->keys[i].label, 0)) / 2, text_y(&font_s, DK_LABEL_CY)};
 
     key_at(i, &x, &y);
@@ -2864,7 +2865,10 @@ void ui_deck_show(void) {
 }
 
 const uint8_t *deck_icon(int i) {
-    return icon_bits[i];
+    static const uint8_t blank[DECK_ICON_BYTES];
+    const uint8_t *user = deck_user_icon(i - DECK_USER_ICON);
+
+    return i >= 0 && i < ICON_COUNT ? icon_bits[i] : user ? user : blank;
 }
 
 /* The web editor changed the pages: taken in and shown by ui_work. */

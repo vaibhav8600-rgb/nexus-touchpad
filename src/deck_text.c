@@ -9,6 +9,8 @@
 
 #include "deck.h"
 
+_Static_assert(ICON_COUNT <= DECK_USER_ICON, "built-in icons run into the user's");
+
 #define HID_PAGE_KEYBOARD 0x07
 #define HID_PAGE_CONSUMER 0x0C
 
@@ -44,7 +46,7 @@ static const char *key_check(const struct shortcut *s) {
     if (!s->label[0] || !printable(s->label, sizeof(s->label))) {
         return "label";
     }
-    if (s->icon >= ICON_COUNT) {
+    if (!DECK_ICON_OK(s->icon)) {
         return "icon";
     }
     if (strnlen(s->run, sizeof(s->run)) == sizeof(s->run)) {
@@ -136,7 +138,7 @@ const char *deck_parse(char *line, struct deck_page *pages) {
         struct shortcut s = {0};
 
         if (!number(&at, 10, DECK_PAGES - 1, &p) || !number(&at, 10, DECK_KEYS - 1, &i) ||
-            !number(&at, 10, ICON_COUNT - 1, &icon) || !number(&at, 16, 0xFFFF, &color) ||
+            !number(&at, 10, 0xFF, &icon) || !number(&at, 16, 0xFFFF, &color) ||
             !number(&at, 16, 0xFFFFFFFF, &key)) {
             return "bad key line";
         }
@@ -164,6 +166,29 @@ const char *deck_parse(char *line, struct deck_page *pages) {
         return NULL;
     }
     return "unknown line";
+}
+
+const char *deck_parse_icon_row(char *line, int *slot, int *row, uint8_t *bits) {
+    unsigned long s, r;
+    char *at = line + 1;
+
+    line[strcspn(line, "\r\n")] = '\0';
+    if (line[0] != 'U' || !number(&at, 10, DECK_USER_ICONS - 1, &s) ||
+        !number(&at, 10, ICON_SIZE - 1, &r) || *at != ' ') {
+        return "bad icon line";
+    }
+    at++;
+    if (strlen(at) != ICON_SIZE || strspn(at, "0123456789abcdefABCDEF") != ICON_SIZE) {
+        return "icon row: 40 hex digits";
+    }
+    for (int i = 0; i < ICON_SIZE / 2; i++) {
+        char pair[3] = {at[2 * i], at[2 * i + 1], '\0'};
+
+        bits[i] = strtoul(pair, NULL, 16);
+    }
+    *slot = s;
+    *row = r;
+    return NULL;
 }
 
 int deck_format_key(char *buf, size_t size, int p, int i, const struct shortcut *s) {

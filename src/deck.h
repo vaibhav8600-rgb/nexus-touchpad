@@ -13,6 +13,14 @@
 #include "icons.h"
 
 #define DECK_PAGES 4
+/* Icons of the user's own, uploaded by the web editor and kept in settings
+ * (nexus_deck/i<k>): a button's icon is DECK_USER_ICON + k. Numbered well
+ * above the built-in ones, so those can grow without the two meeting. */
+#define DECK_USER_ICON 192
+#define DECK_USER_ICONS 8
+#define DECK_ICON_BYTES (ICON_SIZE * ICON_SIZE / 2) /* 4-bit alpha, two pixels a byte */
+#define DECK_ICON_OK(i)                                                                        \
+    ((i) < ICON_COUNT || ((i) >= DECK_USER_ICON && (i) < DECK_USER_ICON + DECK_USER_ICONS))
 #define DECK_KEYS 12 /* per page */
 #define DECK_LABEL 12 /* 11 characters and the NUL: ~11 fit on a button */
 #define DECK_RUN 48
@@ -70,8 +78,11 @@ void deck_send(const struct shortcut *s);
 
 /* Save page p (after changing deck_pages[p] on the UI queue). */
 void deck_save(int p);
-/* Icon i's bitmap (icons_aa.h, kept once, in ui.c). */
+/* Icon i's bitmap: built in (icons_aa.h, kept once, in ui.c) or the user's;
+ * blank for an empty user slot or an unknown number. */
 const uint8_t *deck_icon(int i);
+/* User icon slot k's bitmap, or NULL when the slot is empty (deck.c). */
+const uint8_t *deck_user_icon(int k);
 /* On the UI queue, after ui_deck_changed(): take the editor's upload in. */
 void deck_take_staged(void);
 
@@ -87,5 +98,8 @@ const char *deck_page_check(const struct deck_page *pg);
 /* One line of the editor's upload into pages: "P <page> <n> <name>" or
  * "K <page> <i> <icon> <colour hex> <key hex> <label>\t<run>". NULL or why not. */
 const char *deck_parse(char *line, struct deck_page *pages);
+/* "U <slot> <row> <40 hex digits>": one 40-pixel row of a user icon, two
+ * pixels a byte, high nibble first. NULL or why not. */
+const char *deck_parse_icon_row(char *line, int *slot, int *row, uint8_t *bits);
 /* A key's line as deck_parse reads it, without the newline. */
 int deck_format_key(char *buf, size_t size, int p, int i, const struct shortcut *s);
