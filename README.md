@@ -605,3 +605,8 @@ both together, on purpose.
 - `hardware/display/`: Waveshare's 3D model and drawing for the display.
 - `hardware/sofle/`: the original Sofle right shell the magnet pockets were
   cut into.
+
+## License
+
+MIT: firmware, case files and docs. See [LICENSE](LICENSE). Waveshare's
+model and drawing in `hardware/display/` stay under Waveshare's own terms.
