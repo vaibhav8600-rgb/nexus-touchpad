@@ -341,7 +341,8 @@ through restarts, deep sleep and firmware updates.
   can't). On its connect screen choose "Edit its shortcut buttons", then
   Connect over USB and pick the touchpad. Every page and button is there: rename a
   page, change a label (11 characters), an icon, a colour, add, move or
-  remove buttons, and set what each sends: a key combo (press it, or tick
+  remove buttons, upload up to 8 icons of your own from any image (kept on
+  the touchpad only, so a brand's logo never goes in the repo), and set what each sends: a key combo (press it, or tick
   Ctrl/Shift/Alt/Win, as Windows keeps Win+letter from the browser), a
   media key, or an app or link typed into Windows' Run box (Win+R) and
   entered (`chrome`, `https://...`, `spotify:`). Save sends it all;
