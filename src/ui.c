@@ -202,7 +202,7 @@ static volatile bool ready;
 static volatile bool panel;  /* the control center is up (or about to be drawn) */
 static uint8_t shown_mode;   /* enum gesture_mode in the pill */
 static uint8_t level = CONFIG_NEXUS_TOUCHPAD_BL_FULL; /* brightness, percent */
-enum page { PAGE_CC, PAGE_SETTINGS, PAGE_DECK };
+enum page { PAGE_CC, PAGE_SETTINGS, PAGE_DECK, PAGE_EDIT };
 static uint8_t page;       /* which page of the panel is up */
 static bool deck;          /* the shortcut pad, not the trackpad, is underneath */
 static uint8_t deck_page;  /* its page last shown */
@@ -242,6 +242,12 @@ struct layout {
     int16_t gp_sys_x0, gp_sys_y, gp_cap_cy, gd_x, gd_y, ga_x, ga_y, gb_x, gb_y;
     /* jog dial: its centre and its page dots */
     int16_t dl_x, dl_y, dl_dots_cx, dl_dots_y;
+    /* button editor (ui_edit.c): the preview, its column (summary, Remove),
+     * the tabs and what they show; Key combo's modifiers, key sets, keys
+     * (columns, height) and the combo's line (0: none) */
+    int16_t ed_pv_x, ed_pv_y, ed_col_w, ed_sum_cy, ed_rm_cy;
+    struct box ed_tabs, ed_body, ed_mods, ed_sets, ed_grid;
+    int16_t ed_grid_cols, ed_grid_kh, ed_combo_cy;
 };
 
 static const struct layout lay_portrait = {
@@ -265,6 +271,13 @@ static const struct layout lay_portrait = {
     .gp_sys_x0 = 80, .gp_sys_y = 112, .gp_cap_cy = 146,
     .gd_x = 96, .gd_y = 340, .ga_x = 228, .ga_y = 386, .gb_x = 278, .gb_y = 300,
     .dl_x = 160, .dl_y = 252, .dl_dots_cx = 160, .dl_dots_y = 458,
+    .ed_pv_x = 116, .ed_pv_y = 52, .ed_col_w = 320, .ed_sum_cy = 158, .ed_rm_cy = 458,
+    .ed_tabs = {16, 174, 288, 30},
+    .ed_body = {16, 216, 288, 230},
+    .ed_mods = {16, 52, 288, 34},
+    .ed_sets = {16, 96, 288, 30},
+    .ed_grid = {16, 140, 288, 296},
+    .ed_grid_cols = 5, .ed_grid_kh = 42, .ed_combo_cy = 456,
 };
 
 /* On its side: three columns of tiles, the slider in the middle; Settings
@@ -291,6 +304,14 @@ static const struct layout lay_landscape = {
     .gp_sys_x0 = 160, .gp_sys_y = 80, .gp_cap_cy = 114,
     .gd_x = 110, .gd_y = 210, .ga_x = 372, .ga_y = 240, .gb_x = 430, .gb_y = 158,
     .dl_x = 318, .dl_y = 166, .dl_dots_cx = 84, .dl_dots_y = 306,
+    /* the editor: the preview and Remove down the left, the tabs on the right */
+    .ed_pv_x = 46, .ed_pv_y = 60, .ed_col_w = 180, .ed_sum_cy = 166, .ed_rm_cy = 292,
+    .ed_tabs = {176, 52, 288, 30},
+    .ed_body = {176, 94, 288, 220},
+    .ed_mods = {16, 52, 210, 34},
+    .ed_sets = {238, 54, 226, 30},
+    .ed_grid = {16, 98, 448, 218},
+    .ed_grid_cols = 8, .ed_grid_kh = 38, .ed_combo_cy = 0,
 };
 
 static const struct layout *L = &lay_portrait;
@@ -1459,6 +1480,7 @@ static void draw_settings(void) {
  */
 #define PICK_MS 600
 static int8_t pick_slot = -1; /* the button being changed (n: a new one), -1: not picking */
+static bool pick_for_editor;  /* the editor's Built-in shortcut: what is picked goes back there */
 static uint8_t pick_from;
 static struct deck_page pick_cat; /* the catalog page shown */
 
@@ -1472,11 +1494,14 @@ struct key_look {
     uint16_t c;   /* the key, pressed darker */
     int lx, ly;   /* label line */
     struct ink_cur cur;
+    int size, icon_y; /* the tile, and its icon's top */
 };
+
+#define ED_PV 88 /* the editor's preview tile */
 
 static uint16_t key_px(int px, int py, const void *p) {
     const struct key_look *k = p;
-    int ix = px - (DK_KEY - ICON_SIZE) / 2, iy = py - DK_ICON_Y;
+    int ix = px - (k->size - ICON_SIZE) / 2, iy = py - k->icon_y;
     uint16_t c = k->c;
 
     if (ix >= 0 && ix < ICON_SIZE && iy >= 0 && iy < ICON_SIZE) {
@@ -1490,7 +1515,7 @@ static uint16_t key_px(int px, int py, const void *p) {
 
         c = mix(C_WHITE, c, a + (a >> 3));
     }
-    return mix(c, C_BLACK, rr_cover(px, py, DK_KEY, DK_KEY, DK_R16));
+    return mix(c, C_BLACK, rr_cover(px, py, k->size, k->size, DK_R16));
 }
 
 static void key_at(int i, int *x, int *y) {
@@ -1511,6 +1536,8 @@ static void draw_key(int i, bool pressed) {
         &pg->keys[i], deck_icon(pg->keys[i].icon), pressed ? mix(C_BLACK, c, 6) : c,
         (DK_KEY - text_w(&font_s, pg->keys[i].label, 0)) / 2, text_y(&font_s, DK_LABEL_CY)};
 
+    k.size = DK_KEY;
+    k.icon_y = DK_ICON_Y;
     key_at(i, &x, &y);
     paint(x, y, DK_KEY, DK_KEY, key_px, &k);
 }
@@ -2586,7 +2613,7 @@ static void draw_deck(void) {
     fill_except(0, 0, UI_W, UI_H, C_BLACK, holes, n);
     if (pick_slot >= 0) {
         text(20, text_y(&font_m, 22), 200, AL_LEFT, &font_m, "Pick one", 0, C_WHITE, C_BLACK);
-        if (pick_slot < deck_pages[pick_from].n) {
+        if (pick_slot < deck_pages[pick_from].n && !pick_for_editor) {
             text(UI_W - 120, text_y(&font_m, 22), 100, AL_RIGHT, &font_m, "Remove", 0, C_RED,
                  C_BLACK);
         }
@@ -2916,7 +2943,7 @@ static enum target hit(int x, int y) {
 
         pt.key = key_hit(x, y);
         if (pick_slot >= 0 && corner) {
-            return pick_slot < deck_pages[pick_from].n ? T_REMOVE : T_PAGE;
+            return pick_slot < deck_pages[pick_from].n && !pick_for_editor ? T_REMOVE : T_PAGE;
         }
         return corner ? T_PULL : pt.key >= 0 ? T_KEY : T_PAGE;
     }
@@ -3106,6 +3133,8 @@ static bool still(void) {
     return abs(pt.x - pt.x0) < TAP_PX && abs(pt.y - pt.y0) < TAP_PX;
 }
 
+#include "ui_edit.c" /* the button editor: hold a shortcut button */
+
 /* Sideways on the shortcut pad: the next page (dir 1) or the one before;
  * right from the first, back to the trackpad. */
 static void deck_turn(int dir) {
@@ -3132,6 +3161,10 @@ static void deck_turn(int dir) {
 
 /* Back to the pad's page, the button as it is now. */
 static void pick_end(void) {
+    if (pick_for_editor) {
+        edit_catalog_done(NULL);
+        return;
+    }
     deck_page = pick_from;
     pick_slot = -1;
     draw_deck();
@@ -3142,6 +3175,10 @@ static void pick_done(const struct shortcut *s) {
     struct deck_page *pg = &deck_pages[pick_from];
     int i = pick_slot;
 
+    if (pick_for_editor) {
+        edit_catalog_done(s);
+        return;
+    }
     if (s && i <= pg->n && i < DECK_KEYS) {
         pg->keys[i] = *s;
         pg->n = MAX(pg->n, i + 1);
@@ -3163,6 +3200,10 @@ static void pick_work_fn(struct k_work *work) {
         draw_key(pt.key, false);
     }
     pt.target = T_DONE; /* its lift does nothing */
+    if (pt.hold < deck_pages[deck_page].n) {
+        edit_open(deck_page, pt.hold);
+        return;
+    }
     pick_from = deck_page;
     pick_slot = pt.hold;
     deck_from_default(&pick_cat, &deck_defaults[deck_page]);
@@ -3261,10 +3302,10 @@ static void panel_touch(uint8_t id, enum ui_touch phase, int16_t x, int16_t y) {
     } else if (!pt.down || id != pt.id) {
         return;
     }
-    if (page == PAGE_DECK) {
+    if (page == PAGE_DECK || page == PAGE_EDIT) {
         if (phase == UI_DOWN) {
             pt.down = true;
-            pt.target = hit(x, y);
+            pt.target = page == PAGE_EDIT ? T_PAGE : hit(x, y);
             pt.x0 = pt.x = x;
             pt.y0 = pt.y = y;
         } else if (!pt.down) {
@@ -3275,7 +3316,11 @@ static void panel_touch(uint8_t id, enum ui_touch phase, int16_t x, int16_t y) {
         } else {
             pt.down = false;
         }
-        deck_touch(phase, x, y);
+        if (page == PAGE_EDIT) {
+            edit_touch(phase, x, y);
+        } else {
+            deck_touch(phase, x, y);
+        }
         return;
     }
     switch (phase) {
@@ -3345,6 +3390,8 @@ static void ui_work_fn(struct k_work *work) {
             draw_settings();
         } else if (page == PAGE_DECK) {
             draw_deck();
+        } else if (page == PAGE_EDIT) {
+            draw_edit();
         } else {
             draw_panel();
         }
@@ -3354,6 +3401,12 @@ static void ui_work_fn(struct k_work *work) {
             deck_page = pick_from;
             pick_slot = -1;
         }
+        if (ed.screen != ED_OFF) { /* the button may be gone: leave, unsaved */
+            deck_page = ed.from;
+            ed.screen = ED_OFF;
+            page = PAGE_DECK;
+        }
+        pick_for_editor = false;
         deck_take_staged();
         if (panel && page == PAGE_DECK && deck_page < deck_page_count) {
             pt.down = false; /* the key under a finger may be gone */

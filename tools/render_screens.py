@@ -167,7 +167,10 @@ LAYOUTS = {
         dk_key=88, dk_gx=12, dk_gy=12, dk_x=16, dk_y=52, dk_cols=3, dk_icon_y=14,
         dk_label_cy=70, dots_y=458, dots_cx=160,
         gp_sys_x0=80, gp_sys_y=112, gp_cap_cy=146, gd_x=96, gd_y=340, ga_x=228, ga_y=386,
-        gb_x=278, gb_y=300, dl_x=160, dl_y=252, dl_dots_cx=160, dl_dots_y=458),
+        gb_x=278, gb_y=300, dl_x=160, dl_y=252, dl_dots_cx=160, dl_dots_y=458,
+        ed_pv=(116, 52), ed_col_w=320, ed_sum_cy=158, ed_rm_cy=458, ed_tabs=(16, 174, 288, 30),
+        ed_body=(16, 216, 288, 230), ed_mods=(16, 52, 288, 34), ed_sets=(16, 96, 288, 30),
+        ed_grid=(16, 140, 288, 296), ed_grid_cols=5, ed_grid_kh=42, ed_combo_cy=456),
     True: dict(
         bt=(20, 52, 138, 103), batt=(20, 167, 138, 103), slider=(170, 52, 138, 218),
         out=(320, 52, 138, 103), scr=(320, 167, 138, 103), deck_btn=(20, 276, 214, 30),
@@ -177,7 +180,10 @@ LAYOUTS = {
         dk_key=80, dk_gx=12, dk_gy=10, dk_x=62, dk_y=40, dk_cols=4, dk_icon_y=10,
         dk_label_cy=64, dots_y=310, dots_cx=240,
         gp_sys_x0=160, gp_sys_y=80, gp_cap_cy=114, gd_x=110, gd_y=210, ga_x=372, ga_y=240,
-        gb_x=430, gb_y=158, dl_x=318, dl_y=166, dl_dots_cx=84, dl_dots_y=306),
+        gb_x=430, gb_y=158, dl_x=318, dl_y=166, dl_dots_cx=84, dl_dots_y=306,
+        ed_pv=(46, 60), ed_col_w=180, ed_sum_cy=166, ed_rm_cy=292, ed_tabs=(176, 52, 288, 30),
+        ed_body=(176, 94, 288, 220), ed_mods=(16, 52, 210, 34), ed_sets=(238, 54, 226, 30),
+        ed_grid=(16, 98, 448, 218), ed_grid_cols=8, ed_grid_kh=38, ed_combo_cy=0),
 }
 LAND = False
 LAY = LAYOUTS[False]
@@ -918,6 +924,200 @@ def dial_page(mode=0, knob=60, turn=1):
                  HUD_WHITE if i == n - 2 else (50, 80, 100))
 
 
+# --- the button editor, as ui_edit.c draws it (hold a shortcut button) ---
+ED_PV, ACT_ROW_H, KB_H, KB_GAP = 88, 64, 38, 5
+KB_TALL = 4 * KB_H + 3 * KB_GAP
+ED_COLOURS = [(10, 132, 255), (94, 92, 230), (191, 90, 242), (255, 55, 95), (255, 69, 58),
+              (255, 149, 0), (214, 170, 0), (40, 180, 80), (0, 175, 160), (40, 160, 190),
+              (172, 142, 104), (88, 88, 92)]
+KEY_SETS = [("ABC", list("ABCDEFGHIJKLMNOPQRSTUVWXYZ")),
+            ("123", list("1234567890-=[]\\;'`,./")),
+            ("F", [f"F{i}" for i in range(1, 25)]),
+            ("Media", ["Play", "Next", "Prev", "Stop", "Vol +", "Vol -", "Mute", "Brt +",
+                       "Brt -", "Calc", "Mail", "Home", "Search"]),
+            ("Nav", ["Up", "Down", "Left", "Right", "Home", "End", "PgUp", "PgDn", "Ins", "Del",
+                     "Esc", "Tab", "Enter", "Bksp", "Space", "PrtSc", "Menu", "Pause"])]
+KB_ROWS = [["qwertyuiop", "asdfghjkl", "zxcvbnm"], ["1234567890", "-/:;()&@\"", ".,?!'_=\\"]]
+RUN_CHARS = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 .-_/?:\\=&")
+TICK = [(4, 9, 8, 13), (8, 13, 14, 5)]
+SHIFT_ART = [(9, 2, 2, 9), (9, 2, 16, 9), (5, 9, 5, 16), (13, 9, 13, 16), (5, 16, 13, 16),
+             (2, 9, 5, 9), (13, 9, 16, 9)]
+BKSP_ART = [(7, 3, 2, 9), (2, 9, 7, 15), (7, 3, 19, 3), (7, 15, 19, 15), (19, 3, 19, 15),
+            (10, 6, 15, 12), (15, 6, 10, 12)]
+
+
+def button_tile(x, y, size, label, icon, colour):
+    """A shortcut button at any size, as draw_tile()."""
+    ip, icon_y = ICON_BITS[icon], size * 14 // 88
+    lx, ly = (size - text_w("font_s", label, 0)) // 2, text_y("font_s", size * 70 // 88)
+
+    def fn(px, py):
+        ix, iy = px - (size - gen_icons.SIZE) // 2, py - icon_y
+        if 0 <= ix < gen_icons.SIZE and 0 <= iy < gen_icons.SIZE:
+            a = (ip[ix, iy] * 15 + 127) // 255
+        else:
+            a = text_ink("font_s", label, 0, lx, ly, px, py)
+        c = mix(C_WHITE, colour, a + (a >> 3))
+        return mix(c, C_BLACK, rr_cover(px, py, size, size, DK_R16))
+    paint(x, y, size, size, fn)
+
+
+def ed_cap(x, y, w, h, label, on=False, dim=False):
+    face = C_BLUE if on else C_FILL
+    f = "font_m" if len(label) <= 2 else "font_s"
+    rrect(x, y, w, h, 96, face, C_BLACK)
+    tw = text_w(f, label, 0)
+    text(x + (w - tw) // 2, text_y(f, y + h // 2), tw, "L", f, label, 0,
+         C_GRAY3 if dim else C_WHITE, face)
+
+
+def strokes(x, y, w, h, segs, bg, w16=36):
+    def fn(px, py):
+        return mix(C_WHITE, bg, max(seg_ink(px, py, a * 16, b * 16, c * 16, d * 16, w16)
+                                    for a, b, c, d in segs))
+    paint(x, y, w, h, fn)
+
+
+def sym_cap(x, y, w, h, art, aw, on=False):
+    face = C_BLUE if on else C_FILL
+    rrect(x, y, w, h, 96, face, C_BLACK)
+    strokes(x + (w - aw) // 2, y + (h - 19) // 2, aw, 19, art, face)
+
+
+def ed_header(title, left, right):
+    text(12, text_y("font_m", 22), 90, "L", "font_m", left, 0, C_BLUE, C_BLACK)
+    tw = text_w("font_m", title, 0)
+    text((W - tw) // 2, text_y("font_m", 22), tw, "L", "font_m", title, 0, C_WHITE, C_BLACK)
+    if right:
+        text(W - 102, text_y("font_m", 22), 90, "R", "font_m", right, 0, C_BLUE, C_BLACK)
+
+
+def segmented(b, names, sel):
+    x, y, w, h = b
+    sw = w // len(names)
+    rrect(x, y, w, h, 128, C_FILL, C_BLACK)
+    rrect(x + sel * sw + 2, y + 2, sw - 4, h - 4, 112, C_GRAY3, C_FILL)
+    for i, n in enumerate(names):
+        tw = text_w("font_s", n, 0)
+        text(x + i * sw + (sw - tw) // 2, text_y("font_s", y + h // 2), tw, "L", "font_s", n, 0,
+             C_WHITE, C_GRAY3 if i == sel else C_FILL)
+
+
+def keyboard(x, y, w, layer=0, run=False):
+    kw = min((w - 36) // 10, 40)
+    for r, row in enumerate(KB_ROWS[layer]):
+        rx = x + (w - (len(row) * kw + (len(row) - 1) * 4)) // 2
+        if r == 2:
+            if layer == 0:
+                sym_cap(x, y, 42, KB_H, SHIFT_ART, 19)
+            else:
+                ed_cap(x, y, 42, KB_H, "", dim=True)
+            sym_cap(x + w - 42, y, 42, KB_H, BKSP_ART, 22)
+        for i, c in enumerate(row):
+            ed_cap(rx + i * (kw + 4), y, kw, KB_H, c, dim=run and c not in RUN_CHARS)
+        y += KB_H + KB_GAP
+    ed_cap(x, y, 66, KB_H, "ABC" if layer else "123")
+    ed_cap(x + 70, y, w - 70, KB_H, "space")
+
+
+def field(x, y, w, value, limit):
+    rrect(x, y, w, 40, 160, C_TILE, C_BLACK)
+    cnt = f"{len(value)}/{limit}"
+    cw = text_w("font_s", cnt, 0)
+    text(x + 12, text_y("font_m", y + 20), w - 30 - cw, "L", "font_m", value + "|", 0, C_WHITE,
+         C_TILE)
+    text(x + w - 12 - cw, text_y("font_s", y + 20), cw, "L", "font_s", cnt, 0, C_GRAY, C_TILE)
+
+
+def editor(tab, label="Undo", icon=3, colour=RGB(94, 92, 230), does="Sends Ctrl+Z",
+           combo="Ctrl+Z", icon_page=0):
+    """Edit button, one tab showing."""
+    fill(0, 0, W, H, C_BLACK)
+    ed_header("Edit button", "Cancel", "Done")
+    button_tile(*LAY["ed_pv"], ED_PV, label, icon, colour)
+    cw = LAY["ed_col_w"]
+    text(0, text_y("font_s", LAY["ed_sum_cy"]), cw, "C", "font_s", does, 0, C_GRAY, C_BLACK)
+    text(0, text_y("font_m", LAY["ed_rm_cy"]), cw, "C", "font_m", "Remove", 0, C_RED, C_BLACK)
+    segmented(LAY["ed_tabs"], ["Action", "Icon", "Colour", "Label"], tab)
+    bx, by, bw, bh = LAY["ed_body"]
+    if tab == 0:
+        rows = [("Built-in shortcut", "Copy, media, apps and more"), ("Key combo", combo),
+                ("App or link", "Typed into Run (Win+R)")]
+        rrect(bx, by, bw, 3 * ACT_ROW_H, 192, C_TILE, C_BLACK)
+        for i, (t, sub) in enumerate(rows):
+            y = by + i * ACT_ROW_H
+            if i:
+                fill(bx + 44, y, bw - 44, 1, C_FILL)
+            if i == 1:
+                rrect(bx + 14, y + ACT_ROW_H // 2 - 9, 18, 18, 144, C_BLUE, C_TILE)
+                strokes(bx + 14, y + ACT_ROW_H // 2 - 9, 18, 18, TICK, C_BLUE, 40)
+            text(bx + 44, text_y("font_m", y + 24), bw - 80, "L", "font_m", t, 0, C_WHITE, C_TILE)
+            text(bx + 44, text_y("font_s", y + 45), bw - 80, "L", "font_s", sub, 0, C_GRAY, C_TILE)
+            text(bx + bw - 24, text_y("font_m", y + ACT_ROW_H // 2), 12, "L", "font_m", ">", 0,
+                 C_GRAY3, C_TILE)
+    elif tab == 1:
+        x0 = bx + (bw - (6 * 44 + 5 * 4)) // 2
+        for i in range(24):
+            n = icon_page * 24 + i
+            if n >= len(ICON_BITS):
+                break
+            x, y = x0 + i % 6 * 48, by + i // 6 * 48
+            bg = C_BLUE if n == icon else C_TILE
+            rrect(x, y, 44, 44, 160, bg, C_BLACK)
+            ip = ICON_BITS[n]
+
+            def fn(px, py, ip=ip, bg=bg):
+                a = (ip[px + 2, py + 2] * 15 + 127) // 255
+                return mix(C_WHITE, bg, a + (a >> 3))
+            paint(x + 4, y + 4, 36, 36, fn)
+        dots((len(ICON_BITS) + 23) // 24, icon_page, bx + bw // 2, by + bh - 10)
+    elif tab == 2:
+        gx = (bw - 12 - 4 * 48) // 3
+        for i, rgb in enumerate(ED_COLOURS):
+            cx, cy = bx + 6 + i % 4 * (48 + gx) + 24, by + 8 + i // 4 * 66 + 24
+            c, on = RGB(*rgb), RGB(*rgb) == colour
+
+            def fn(px, py, c=c, on=on):
+                ring = min(disc(px, py, 480, 480, 480), 16 - disc(px, py, 480, 480, 432)) if on \
+                    else 0
+                if ring > 0:
+                    return mix(C_WHITE, C_BLACK, ring)
+                return mix(c, C_BLACK, disc(px, py, 480, 480, 384))
+            paint(cx - 30, cy - 30, 60, 60, fn)
+    else:
+        field(bx, by, bw, label, 11)
+        keyboard(bx, by + 52, bw)
+
+
+def key_combo(mods=("Ctrl",), key="Z", kset=0):
+    fill(0, 0, W, H, C_BLACK)
+    ed_header("Key combo", "< Back", None)
+    mx, my, mw, mh = LAY["ed_mods"]
+    w = (mw - 18) // 4
+    for i, m in enumerate(["Ctrl", "Shift", "Alt", "Win"]):
+        ed_cap(mx + i * (w + 6), my, w, mh, m, on=m in mods)
+    segmented(LAY["ed_sets"], [n for n, _ in KEY_SETS], kset)
+    gx, gy, gw, _ = LAY["ed_grid"]
+    cols, kh = LAY["ed_grid_cols"], LAY["ed_grid_kh"]
+    kw = (gw - (cols - 1) * 6) // cols
+    for i, k in enumerate(KEY_SETS[kset][1]):
+        ed_cap(gx + i % cols * (kw + 6), gy + i // cols * (kh + 6), kw, kh, k, on=k == key)
+    if LAY["ed_combo_cy"]:
+        shown = "+".join(list(mods) + [key])
+        text(0, text_y("font_m", LAY["ed_combo_cy"]), W, "C", "font_m", shown, 0, C_WHITE,
+             C_BLACK)
+
+
+def app_or_link(value="claude:"):
+    fill(0, 0, W, H, C_BLACK)
+    ed_header("App or link", "< Back", None)
+    field(16, 56, W - 32, value, 47)
+    hint = ("Typed into Windows' Run box (Win+R): an app, a link, or an app's link" if W > 400
+            else "Typed into Windows' Run box (Win+R)")
+    text(0, text_y("font_s", 112), W, "C", "font_s", hint, 0, C_GRAY, C_BLACK)
+    keyboard(16, H - KB_TALL - 12, W - 32, run=True)
+
+
 def show(left=False, warn=False, label=None):
     """Set what the home screen shows: strip side and pill."""
     global LEFT, WARN, UI_STRIP_X, STRIP_X, mode
@@ -977,8 +1177,15 @@ def render(out, land):
     gamepad("A")
     save("game_pad_a")
     shots.pop()
+    edits = []
+    for name, fn in (("edit_button", lambda: editor(0)), ("edit_icon", lambda: editor(1)),
+                     ("edit_colour", lambda: editor(2)), ("edit_label", lambda: editor(3)),
+                     ("key_combo", lambda: key_combo()), ("app_or_link", lambda: app_or_link())):
+        fn()
+        save(name)
+        edits.append(shots.pop())
     shots.append(pads[0])
-    return shots, pads
+    return shots, pads, edits
 
 
 def sheet(path, imgs, cols):
@@ -995,11 +1202,13 @@ def sheet(path, imgs, cols):
 
 def main():
     out = ROOT / "docs" / "screens"
-    shots, pads = render(out, False)
+    shots, pads, edits = render(out, False)
     sheet(out / "overview.png", shots, len(shots))
     sheet(out / "shortcut_pad.png", pads, len(pads))
-    shots, pads = render(out / "landscape", True)
+    sheet(out / "editor.png", edits, len(edits))
+    shots, pads, edits = render(out / "landscape", True)
     sheet(out / "overview_landscape.png", shots + pads[1:], 3)
+    sheet(out / "editor_landscape.png", edits, 3)
     orient(False)
 
 

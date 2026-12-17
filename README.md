@@ -45,7 +45,7 @@ needed: `python tools/render_hero.py hardware/case/nexus_touchpad_case_v11_4.stl
 | 4c | Shortcut pad: four pages of 12 keys, top left pull | done on the glass |
 | 4d | Game pad page, palm guard on the bottom edge | done on the glass |
 | 4e | Jog dial page: scroll, tabs, volume, zoom | done on the glass |
-| 4f | Editable shortcuts: hold a button, or the web editor over USB | **this build** |
+| 4f | Editable shortcuts: an editor on the glass, or the web editor over USB | **this build** |
 | 5 | Bluetooth, battery level, screen and deep sleep | done on the glass |
 | 6 | NEXUS dongle third peripheral (`zmk,input-split`), optional | done on the glass |
 
@@ -330,11 +330,19 @@ warning shows at the top, as on the trackpad.
 **Changing the keys**, no reflashing, two ways. Both keep the change
 through restarts, deep sleep and firmware updates.
 
-- **On the glass**: hold a button for about half a second. The pad shows
-  every shortcut it comes with, in its place (`Pick one`): swipe sideways
-  through them and tap the one you want. `Remove` (top right) takes the
-  button away and the ones after it move up; swipe up to leave it as it
-  was. Hold an empty place to add a button there.
+- **On the glass**: hold a button for about half a second and **Edit
+  button** opens: a live preview of it and what it does, `Remove`, and four
+  tabs. **Action**: a *built-in shortcut* (the pad's own, which fills in the
+  label, icon and colour too), a *key combo* (Ctrl, Shift, Alt and Win, then
+  a key from letters, numbers and signs, F1-F24, media or navigation), or an
+  *app or link* typed on an on-screen keyboard. **Icon**: pages of the
+  built-in icons and your own. **Colour**: the twelve. **Label**: an
+  on-screen keyboard, 11 characters. Nothing changes until `Done`; `Cancel`
+  or a swipe up leaves it as it was, and `Done` won't take a button with no
+  label or nothing to send. Hold an empty place to add a button from the
+  built-in ones (then hold it to change it).
+
+  ![The button editor: Action, Icon, Colour, Label, Key combo, App or link](docs/screens/editor.png)
 - **The web editor**, for anything else: plug the touchpad into the
   computer with USB and open [Anastasia UI](https://anastesia-ui.vercel.app)
   in Chrome or Edge (they can talk to USB serial ports; Firefox and Safari
@@ -588,6 +596,7 @@ src/ui.c, src/layout.h               screen, zones, backlight, deep sleep
 src/prefs.h                          Settings page values the trackpad reads
 src/font_aa.h                        fonts, from tools/gen_font.py
 src/shortcuts.c, src/deck.h          the shortcut pad's starting keys
+src/ui_edit.c                        the button editor on the glass (in ui.c)
 src/deck.c, src/deck_text.c          kept pages, the web editor's USB port
 src/keys.c                           sends them (keys, or Win+R and a name)
 src/ip_keys.c                        the dongle's side: presses the lanes
