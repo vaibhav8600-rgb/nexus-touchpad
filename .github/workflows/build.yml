@@ -11,5 +11,19 @@ jobs:
       - uses: actions/checkout@v4
       - run: gcc -Wall -Wextra -Werror -Isrc -o gestures_test tests/gestures_test.c src/gestures.c
       - run: ./gestures_test
+      - run: gcc -Wall -Wextra -Werror -Isrc -o deck_test tests/deck_test.c src/deck_text.c
+      - run: ./deck_test
       # The dongle's half of the shortcut pad must match src/shortcuts.c.
       - run: python3 tools/gen_deck_dtsi.py --check
+
+  # The bootloader only takes writes below 0xAC000 (tools/uf2_check.py).
+  flash-size:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: firmware
+          path: firmware
+      - run: python3 tools/uf2_check.py firmware/*.uf2

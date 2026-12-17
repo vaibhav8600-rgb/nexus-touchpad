@@ -1,0 +1,481 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NEXUS Touchpad — shortcut editor</title>
+<style>
+  :root { color-scheme: dark; --bg: #000; --card: #1c1c1e; --line: #38383a; --text: #f2f2f7;
+          --dim: #8e8e93; --blue: #0a84ff; --red: #ff453a; --green: #30d158; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 15px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; }
+  main { max-width: 980px; margin: 0 auto; padding: 32px 20px 60px; }
+  h1 { font-size: 28px; font-weight: 700; margin: 0 0 4px; }
+  p.sub { color: var(--dim); margin: 0 0 24px; }
+  button { font: inherit; border: 0; border-radius: 10px; padding: 9px 16px; cursor: pointer;
+           background: var(--card); color: var(--text); }
+  button.primary { background: var(--blue); color: #fff; font-weight: 600; }
+  button.danger { color: var(--red); }
+  button:disabled { opacity: .4; cursor: default; }
+  .bar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 20px; }
+  .bar .status { color: var(--dim); margin-left: auto; }
+  .tabs { display: flex; gap: 6px; background: var(--card); padding: 4px; border-radius: 12px;
+          width: fit-content; margin-bottom: 16px; }
+  .tabs button { background: transparent; padding: 7px 18px; }
+  .tabs button.on { background: #3a3a3c; font-weight: 600; }
+  .layout { display: grid; grid-template-columns: 340px 1fr; gap: 24px; align-items: start; }
+  @media (max-width: 760px) { .layout { grid-template-columns: 1fr; } }
+  .pad { background: #0b0b0c; border-radius: 22px; padding: 18px; border: 1px solid var(--line); }
+  .pad input.pname { width: 100%; background: transparent; border: 0; color: var(--text);
+                     font-family: inherit; font-size: 20px; font-weight: 600; margin-bottom: 14px; padding: 2px 0; }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+  .key { aspect-ratio: 1; border-radius: 18px; display: flex; flex-direction: column;
+         align-items: center; justify-content: center; gap: 4px; cursor: pointer; color: #fff;
+         font-size: 12px; outline: 3px solid transparent; outline-offset: 2px; user-select: none; }
+  .key.sel { outline-color: var(--blue); }
+  .key.add { background: transparent; border: 2px dashed var(--line); color: var(--dim);
+             font-size: 28px; }
+  .key canvas { width: 40px; height: 40px; }
+  .panel { background: var(--card); border-radius: 16px; padding: 20px; }
+  .panel h2 { font-size: 17px; margin: 0 0 14px; }
+  label.f { display: block; color: var(--dim); font-size: 13px; margin: 14px 0 6px; }
+  input[type=text], select { width: 100%; background: #2c2c2e; border: 1px solid var(--line);
+         color: var(--text); border-radius: 9px; padding: 9px 11px; font: inherit; }
+  .icons { display: grid; grid-template-columns: repeat(auto-fill, 44px); gap: 6px;
+           max-height: 196px; overflow-y: auto; }
+  .icons canvas { width: 44px; height: 44px; border-radius: 9px; background: #2c2c2e;
+                  cursor: pointer; padding: 2px; }
+  .icons canvas.on { background: var(--blue); }
+  .swatches { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .swatches span { width: 28px; height: 28px; border-radius: 50%; cursor: pointer;
+                   outline: 2px solid transparent; outline-offset: 2px; }
+  .swatches span.on { outline-color: #fff; }
+  .seg { display: flex; background: #2c2c2e; border-radius: 9px; padding: 3px; }
+  .seg button { flex: 1; background: transparent; padding: 6px; }
+  .seg button.on { background: #48484a; font-weight: 600; }
+  .mods { display: flex; gap: 6px; margin-bottom: 8px; }
+  .mods button { flex: 1; background: #2c2c2e; }
+  .mods button.on { background: var(--blue); color: #fff; }
+  .capture { text-align: center; padding: 12px; border: 1px dashed var(--line); border-radius: 9px;
+             cursor: pointer; color: var(--dim); }
+  .capture.listening { border-color: var(--blue); color: var(--text); }
+  .row { display: flex; gap: 8px; margin-top: 18px; flex-wrap: wrap; }
+  .hint { color: var(--dim); font-size: 13px; margin-top: 6px; }
+  .err { color: var(--red); }
+  .hidden { display: none !important; }
+  .intro { background: var(--card); border-radius: 16px; padding: 20px; color: var(--dim); }
+  .intro b { color: var(--text); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Shortcut editor</h1>
+  <p class="sub">NEXUS Touchpad · change the shortcut pad's buttons over USB</p>
+
+  <div class="bar">
+    <button class="primary" id="connect">Connect</button>
+    <button id="save" disabled>Save to touchpad</button>
+    <button id="reset" class="danger" disabled>Reset to defaults</button>
+    <span class="status" id="status">Not connected</span>
+  </div>
+
+  <div class="intro" id="intro">
+    <b>Plug the touchpad into this computer with USB</b>, then press Connect and pick
+    “NEXUS Touchpad”. Works in Chrome or Edge. Your changes go to the touchpad only when you
+    press Save; it keeps them through restarts and firmware updates.
+  </div>
+
+  <div id="app" class="hidden">
+    <div class="tabs" id="tabs"></div>
+    <div class="layout">
+      <div class="pad">
+        <input class="pname" id="pname" maxlength="11" spellcheck="false">
+        <div class="grid" id="grid"></div>
+      </div>
+      <div class="panel" id="panel">
+        <h2 id="ptitle">Pick a button</h2>
+        <div id="fields" class="hidden">
+          <label class="f">Label</label>
+          <input type="text" id="label" maxlength="11" spellcheck="false">
+          <label class="f">Icon</label>
+          <div class="icons" id="icons"></div>
+          <label class="f">Colour</label>
+          <div class="swatches" id="swatches"></div>
+          <label class="f">Does</label>
+          <div class="seg" id="kind">
+            <button data-k="key">Key combo</button>
+            <button data-k="media">Media key</button>
+            <button data-k="run">Open app or link</button>
+          </div>
+          <div id="k-key">
+            <label class="f">Modifiers and key</label>
+            <div class="mods" id="mods"></div>
+            <div class="capture" id="capture" tabindex="0">Click, then press a key</div>
+            <div class="hint">Hold the modifiers while you press the key, or tick them. Win
+              shortcuts (Win+D…) never reach the browser: tick Win, then press the letter.</div>
+          </div>
+          <div id="k-media" class="hidden">
+            <label class="f">Media key</label>
+            <select id="media"></select>
+          </div>
+          <div id="k-run" class="hidden">
+            <label class="f">Typed into Windows' Run box (Win+R)</label>
+            <input type="text" id="run" maxlength="47" spellcheck="false"
+                   placeholder="notepad, https://example.com, spotify:">
+            <div class="hint" id="runhint">Letters, digits and . - _ / : \ ? = &amp; and space.</div>
+          </div>
+          <div class="row">
+            <button id="left">← Move</button>
+            <button id="right">Move →</button>
+            <button id="del" class="danger">Remove</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</main>
+
+<script>
+"use strict";
+// --- what the firmware takes (src/deck.h, src/deck_text.c) ------------------
+const LABEL_MAX = 11, RUN_MAX = 47;
+const RUN_OK = /^[a-zA-Z0-9 .\-_/?:\\=&]*$/;
+const LABEL_OK = /^[\x20-\x7e]*$/;
+const COLOURS = [ // K_* in deck.h, as RGB
+  [10, 132, 255], [94, 92, 230], [191, 90, 242], [255, 55, 95], [255, 69, 58], [255, 149, 0],
+  [214, 170, 0], [40, 180, 80], [0, 175, 160], [40, 160, 190], [172, 142, 104], [88, 88, 92]];
+const rgb565 = ([r, g, b]) => ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3);
+const css565 = c => { const r = (c >> 11) & 31, g = (c >> 5) & 63, b = c & 31;
+  return `rgb(${(r << 3) | (r >> 2)},${(g << 2) | (g >> 4)},${(b << 3) | (b >> 2)})`; };
+
+// HID keyboard usages by KeyboardEvent.code (USB HID usage tables, page 7).
+const HID = {};
+"ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("").forEach((c, i) => HID["Key" + c] = 0x04 + i);
+"1234567890".split("").forEach((c, i) => HID["Digit" + c] = 0x1e + i);
+Object.assign(HID, { Enter: 0x28, Escape: 0x29, Backspace: 0x2a, Tab: 0x2b, Space: 0x2c,
+  Minus: 0x2d, Equal: 0x2e, BracketLeft: 0x2f, BracketRight: 0x30, Backslash: 0x31,
+  Semicolon: 0x33, Quote: 0x34, Backquote: 0x35, Comma: 0x36, Period: 0x37, Slash: 0x38,
+  CapsLock: 0x39, PrintScreen: 0x46, ScrollLock: 0x47, Pause: 0x48, Insert: 0x49, Home: 0x4a,
+  PageUp: 0x4b, Delete: 0x4c, End: 0x4d, PageDown: 0x4e, ArrowRight: 0x4f, ArrowLeft: 0x50,
+  ArrowDown: 0x51, ArrowUp: 0x52, NumLock: 0x53, NumpadDivide: 0x54, NumpadMultiply: 0x55,
+  NumpadSubtract: 0x56, NumpadAdd: 0x57, NumpadEnter: 0x58, NumpadDecimal: 0x63,
+  ContextMenu: 0x65 });
+for (let i = 1; i <= 12; i++) HID["F" + i] = 0x39 + i;
+for (let i = 13; i <= 24; i++) HID["F" + i] = 0x68 + i - 13;
+for (let i = 1; i <= 9; i++) HID["Numpad" + i] = 0x58 + i;
+HID.Numpad0 = 0x62;
+const KEY_NAME = {};
+for (const [code, u] of Object.entries(HID))
+  KEY_NAME[u] = code.replace(/^(Key|Digit)/, "").replace(/^Arrow/, "") ;
+const MODS = ["Ctrl", "Shift", "Alt", "Win"]; // bits 0-3: left modifiers, as ZMK's LC/LS/LA/LG
+const MEDIA = [["Play / pause", 0xcd], ["Next track", 0xb5], ["Previous track", 0xb6],
+  ["Stop", 0xb7], ["Volume up", 0xe9], ["Volume down", 0xea], ["Mute", 0xe2],
+  ["Brightness up", 0x6f], ["Brightness down", 0x70], ["Calculator", 0x192],
+  ["Mail", 0x18a], ["Browser home", 0x223], ["Search", 0x221]];
+
+function keyName(key) {
+  const mods = key >>> 24, page = (key >>> 16) & 0xff, id = key & 0xffff;
+  if (page === 0x0c) return (MEDIA.find(m => m[1] === id) || ["Media " + id.toString(16)])[0];
+  const parts = MODS.filter((_, b) => mods & (1 << b | 1 << (b + 4)));
+  parts.push(KEY_NAME[id] || "0x" + id.toString(16));
+  return parts.join("+");
+}
+
+// --- serial ----------------------------------------------------------------
+let port, reader, writer, lines = [], waiting = null, buf = "";
+
+async function readLoop() {
+  const dec = new TextDecoder();
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let i;
+      while ((i = buf.indexOf("\n")) >= 0) {
+        lines.push(buf.slice(0, i).replace(/\r$/, ""));
+        buf = buf.slice(i + 1);
+      }
+      if (waiting) waiting();
+    }
+  } catch (e) { /* unplugged */ }
+  disconnected();
+}
+
+async function nextLine(ms = 4000) {
+  const end = Date.now() + ms;
+  while (!lines.length) {
+    const left = end - Date.now();
+    if (left <= 0) throw new Error("the touchpad didn't answer");
+    await new Promise(r => { waiting = r; setTimeout(r, left); });
+    waiting = null;
+  }
+  return lines.shift();
+}
+
+async function send(line) { await writer.write(new TextEncoder().encode(line + "\n")); }
+
+async function ask(line) { // one answer: "ok" or "ERR ..."
+  await send(line);
+  const a = await nextLine();
+  if (a !== "ok") throw new Error(a.replace(/^ERR /, "") + " (" + line.split("\t")[0] + ")");
+}
+
+async function askList(line) { // lines up to "."
+  await send(line);
+  const out = [];
+  for (let l; (l = await nextLine()) !== ".";) out.push(l);
+  return out;
+}
+
+// --- state -----------------------------------------------------------------
+let pages = [], icons = [], cur = 0, sel = -1, dirty = false;
+const $ = id => document.getElementById(id);
+
+function status(text, bad) { $("status").textContent = text; $("status").className = "status" + (bad ? " err" : ""); }
+
+async function load() {
+  lines = [];
+  const head = await askList("?");
+  if (!/^NEXUS-DECK 1 /.test(head[0] || "")) throw new Error("this isn't a NEXUS Touchpad editor port");
+  pages = [];
+  for (const l of head.slice(1)) {
+    if (l[0] === "P") {
+      const m = l.match(/^P (\d+) (\d+) (.*)$/);
+      pages[+m[1]] = { name: m[3], keys: [] };
+    } else if (l[0] === "K") {
+      const m = l.match(/^K (\d+) (\d+) (\d+) ([0-9a-f]+) ([0-9a-f]+) ([^\t]*)\t?(.*)$/);
+      pages[+m[1]].keys[+m[2]] = { label: m[6], icon: +m[3], color: parseInt(m[4], 16),
+                                   key: parseInt(m[5], 16) >>> 0, run: m[7] };
+    }
+  }
+  if (!icons.length) {
+    icons = (await askList("I")).map(l => {
+      const hex = l.split(" ")[2], a = new Uint8Array(1600);
+      for (let i = 0; i < 800; i++) {
+        const b = parseInt(hex.substr(i * 2, 2), 16);
+        a[i * 2] = b >> 4; a[i * 2 + 1] = b & 15;
+      }
+      return a;
+    });
+  }
+  cur = Math.min(cur, pages.length - 1);
+  sel = -1;
+  setDirty(false);
+  render();
+}
+
+function drawIcon(cv, i) {
+  cv.width = cv.height = 40;
+  const ctx = cv.getContext("2d"), img = ctx.createImageData(40, 40), a = icons[i];
+  if (!a) return cv;
+  for (let p = 0; p < 1600; p++) {
+    img.data.set([255, 255, 255, Math.round(a[p] * 255 / 15)], p * 4);
+  }
+  ctx.putImageData(img, 0, 0);
+  return cv;
+}
+
+function setDirty(d) { dirty = d; $("save").disabled = !d; status(d ? "Unsaved changes" : "Saved on the touchpad"); }
+
+// --- drawing ----------------------------------------------------------------
+function render() {
+  $("intro").classList.add("hidden");
+  $("app").classList.remove("hidden");
+  $("tabs").innerHTML = "";
+  pages.forEach((pg, i) => {
+    const b = document.createElement("button");
+    b.textContent = pg.name || "Page " + (i + 1);
+    b.className = i === cur ? "on" : "";
+    b.onclick = () => { cur = i; sel = -1; render(); };
+    $("tabs").append(b);
+  });
+  const pg = pages[cur];
+  $("pname").value = pg.name;
+  $("grid").innerHTML = "";
+  pg.keys.forEach((k, i) => {
+    const d = document.createElement("div");
+    d.className = "key" + (i === sel ? " sel" : "");
+    d.style.background = css565(k.color);
+    d.append(drawIcon(document.createElement("canvas"), k.icon));
+    d.append(Object.assign(document.createElement("span"), { textContent: k.label }));
+    d.title = k.run ? "Opens " + k.run : keyName(k.key);
+    d.onclick = () => { sel = i; render(); };
+    $("grid").append(d);
+  });
+  if (pg.keys.length < 12) {
+    const d = document.createElement("div");
+    d.className = "key add"; d.textContent = "+"; d.title = "Add a button";
+    d.onclick = () => {
+      pg.keys.push({ label: "New", icon: 0, color: rgb565(COLOURS[0]), key: 0x00070004, run: "" });
+      sel = pg.keys.length - 1; setDirty(true); render();
+    };
+    $("grid").append(d);
+  }
+  renderPanel();
+}
+
+function kindOf(k) { return k.run ? "run" : ((k.key >>> 16) & 0xff) === 0x0c ? "media" : "key"; }
+
+function renderPanel() {
+  const k = pages[cur].keys[sel];
+  $("fields").classList.toggle("hidden", !k);
+  $("ptitle").textContent = k ? "Button " + (sel + 1) : "Pick a button";
+  if (!k) return;
+  $("label").value = k.label;
+  $("icons").innerHTML = "";
+  icons.forEach((_, i) => {
+    const cv = drawIcon(document.createElement("canvas"), i);
+    if (i === k.icon) cv.className = "on";
+    cv.onclick = () => { k.icon = i; changed(); };
+    $("icons").append(cv);
+  });
+  $("swatches").innerHTML = "";
+  COLOURS.forEach(c => {
+    const s = document.createElement("span"), v = rgb565(c);
+    s.style.background = css565(v);
+    if (v === k.color) s.className = "on";
+    s.onclick = () => { k.color = v; changed(); };
+    $("swatches").append(s);
+  });
+  const custom = Object.assign(document.createElement("input"), { type: "color", title: "Any colour" });
+  custom.oninput = () => { const h = custom.value; k.color = rgb565([1, 3, 5].map(i => parseInt(h.substr(i, 2), 16))); changed(); };
+  $("swatches").append(custom);
+  const kind = kindOf(k);
+  [...$("kind").children].forEach(b => b.classList.toggle("on", b.dataset.k === kind));
+  ["key", "media", "run"].forEach(n => $("k-" + n).classList.toggle("hidden", n !== kind));
+  $("mods").innerHTML = "";
+  MODS.forEach((m, b) => {
+    const btn = document.createElement("button");
+    btn.textContent = m;
+    if ((k.key >>> 24) & (1 << b)) btn.className = "on";
+    btn.onclick = () => { k.key = (k.key ^ (1 << (24 + b))) >>> 0; changed(); };
+    $("mods").append(btn);
+  });
+  $("capture").textContent = kind === "key" ? keyName(k.key) + "  ·  click to change" : "";
+  $("media").innerHTML = MEDIA.map(([n, u]) => `<option value="${u}">${n}</option>`).join("");
+  if (kind === "media") $("media").value = k.key & 0xffff;
+  $("run").value = k.run;
+  $("left").disabled = sel === 0;
+  $("right").disabled = sel === pages[cur].keys.length - 1;
+}
+
+function changed() { setDirty(true); render(); }
+
+// --- editing ----------------------------------------------------------------
+$("pname").oninput = e => {
+  if (!LABEL_OK.test(e.target.value)) e.target.value = e.target.value.replace(/[^\x20-\x7e]/g, "");
+  pages[cur].name = e.target.value; setDirty(true);
+  $("tabs").children[cur].textContent = e.target.value || "Page " + (cur + 1);
+};
+$("label").oninput = e => {
+  e.target.value = e.target.value.replace(/[^\x20-\x7e]/g, "");
+  pages[cur].keys[sel].label = e.target.value; setDirty(true);
+  $("grid").children[sel].querySelector("span").textContent = e.target.value;
+};
+$("run").oninput = e => {
+  const ok = RUN_OK.test(e.target.value);
+  $("runhint").classList.toggle("err", !ok);
+  if (ok) { pages[cur].keys[sel].run = e.target.value; setDirty(true); }
+};
+$("media").onchange = e => { pages[cur].keys[sel].key = (0x0c << 16) | +e.target.value; changed(); };
+[...$("kind").children].forEach(b => b.onclick = () => {
+  const k = pages[cur].keys[sel];
+  if (b.dataset.k === "run") { k.run = k.run || "notepad"; }
+  else { k.run = ""; k.key = b.dataset.k === "media" ? (0x0c << 16) | 0xcd : 0x00070004; }
+  changed();
+});
+$("capture").onclick = () => { $("capture").classList.add("listening"); $("capture").textContent = "Press a key…"; $("capture").focus(); };
+$("capture").onblur = () => $("capture").classList.remove("listening");
+$("capture").onkeydown = e => {
+  if (!$("capture").classList.contains("listening")) return;
+  e.preventDefault();
+  const u = HID[e.code];
+  if (!u) return; // a modifier on its own, or a key it can't send
+  const mods = (e.ctrlKey ? 1 : 0) | (e.shiftKey ? 2 : 0) | (e.altKey ? 4 : 0) | (e.metaKey ? 8 : 0);
+  const k = pages[cur].keys[sel];
+  // Held or ticked: Windows keeps Win+letter from the browser, so a tick counts.
+  k.key = (((mods | ((k.key >>> 24) & 15)) << 24) | (0x07 << 16) | u) >>> 0;
+  $("capture").blur(); changed();
+};
+function move(d) {
+  const ks = pages[cur].keys;
+  [ks[sel], ks[sel + d]] = [ks[sel + d], ks[sel]];
+  sel += d; changed();
+}
+$("left").onclick = () => move(-1);
+$("right").onclick = () => move(1);
+$("del").onclick = () => { pages[cur].keys.splice(sel, 1); sel = -1; changed(); };
+
+function problems() {
+  for (const [p, pg] of pages.entries()) {
+    if (!pg.name.trim()) return `Page ${p + 1} needs a name`;
+    for (const [i, k] of pg.keys.entries()) {
+      const where = `${pg.name}, button ${i + 1}`;
+      if (!k.label.trim()) return `${where} needs a label`;
+      if (k.label.length > LABEL_MAX || !LABEL_OK.test(k.label)) return `${where}: label`;
+      if (k.run && (!RUN_OK.test(k.run) || k.run.length > RUN_MAX)) return `${where}: app or link`;
+      if (!k.run && !(k.key & 0xffff)) return `${where} needs a key`;
+    }
+  }
+  return null;
+}
+
+$("save").onclick = async () => {
+  const bad = problems();
+  if (bad) { status(bad, true); return; }
+  $("save").disabled = true; status("Saving…");
+  try {
+    await ask("B");
+    for (const [p, pg] of pages.entries()) {
+      await ask(`P ${p} ${pg.keys.length} ${pg.name}`);
+      for (const [i, k] of pg.keys.entries()) {
+        await ask(`K ${p} ${i} ${k.icon} ${k.color.toString(16).padStart(4, "0")} ` +
+                  `${(k.run ? 0 : k.key).toString(16).padStart(8, "0")} ${k.label}\t${k.run}`);
+      }
+    }
+    await ask("S");
+    await load();
+    status("Saved on the touchpad");
+  } catch (e) { status("Not saved: " + e.message, true); $("save").disabled = false; }
+};
+
+$("reset").onclick = async () => {
+  if (!confirm("Put every shortcut page back to how the firmware starts them?")) return;
+  try { await ask("D"); await load(); status("Back to the defaults"); }
+  catch (e) { status(e.message, true); }
+};
+
+// --- connecting -------------------------------------------------------------
+async function disconnected() {
+  const p = port;
+  port = null;
+  try { writer.releaseLock(); reader.releaseLock(); await p.close(); } catch (e) { /* gone */ }
+  reader = writer = null;
+  $("connect").textContent = "Connect"; $("save").disabled = $("reset").disabled = true;
+  status("Not connected");
+}
+
+$("connect").onclick = async () => {
+  if (!("serial" in navigator)) { status("This browser can't use USB serial: open it in Chrome or Edge", true); return; }
+  if (port) { try { reader.cancel(); } catch (e) {} return; }
+  try {
+    port = await navigator.serial.requestPort({ filters: [{ usbVendorId: 0x1d50, usbProductId: 0x615f }] });
+    await port.open({ baudRate: 115200 });
+    await port.setSignals({ dataTerminalReady: true });
+    reader = port.readable.getReader(); writer = port.writable.getWriter();
+    readLoop();
+    status("Reading…");
+    await load();
+    $("connect").textContent = "Disconnect"; $("reset").disabled = false;
+  } catch (e) {
+    status(e.name === "NotFoundError" ? "No port picked" : e.message, true);
+    if (reader) reader.cancel(); else if (port) { port.close().catch(() => {}); port = null; }
+  }
+};
+
+window.onbeforeunload = () => dirty ? true : undefined;
+</script>
+</body>
+</html>

@@ -167,6 +167,25 @@ config NEXUS_TOUCHPAD_SLEEP_AFTER_S
       System OFF) holds the display in reset and wakes on a touch, which
       restarts the touchpad (about a second); that touch only wakes it.
 
+config NEXUS_TOUCHPAD_EDITOR
+    bool "Shortcut editor over USB (docs/editor)"
+    default y
+    # What ZMK's USB logging selects, so it builds as a dongle peripheral too.
+    select USB
+    select USB_DEVICE_STACK
+    select USB_CDC_ACM
+    select SERIAL
+    select UART_INTERRUPT_DRIVEN
+    select UART_LINE_CTRL
+    help
+      A USB serial port of its own (nexus_editor in the overlay) that the
+      web editor uses to read and change the shortcut pages. Only works
+      while plugged into USB; it costs nothing on battery.
+
 endif
 
 endif
+
+# On the NEXUS dongle (dongle.dtsi): presses the keys the touchpad sends.
+config NEXUS_INPUT_PROCESSOR_KEYS
+    def_bool DT_HAS_NEXUS_INPUT_PROCESSOR_KEYS_ENABLED

@@ -3,16 +3,18 @@
  * typed into the Run box and Enter. On its own thread, as it sleeps between
  * keys: the screen and the trackpad don't wait for it.
  *
- * As a NEXUS dongle peripheral it can't type: the key goes to the dongle as
- * an input key code (DECK_CODE), which the dongle turns into the same key,
- * or for a key that opens an app, into a macro typing Win+R, the name and
- * Enter (dts/nexus_touchpad/dongle.dtsi, written from shortcuts.c).
+ * As a NEXUS dongle peripheral it can't type itself: each key and modifier
+ * goes to the dongle as a press on a lane (NEXUS_LANE_CODE in deck.h), which
+ * the dongle presses as that key (src/ip_keys.c). The jog dial's keys too.
  *
  * The game pad's buttons (gamepad.h) are held, not tapped: pad_key() sends
  * the press and the release as the finger lands and lifts.
  */
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
+
+#include <dt-bindings/zmk/keys.h>
+#include <dt-bindings/zmk/modifiers.h>
 
 #include "deck.h"
 #include "dial.h"
@@ -22,8 +24,6 @@
 #if NEXUS_DONGLE
 #include <zephyr/input/input.h>
 #else
-#include <dt-bindings/zmk/keys.h>
-#include <dt-bindings/zmk/modifiers.h>
 #include <zmk/events/keycode_state_changed.h>
 #endif
 
@@ -32,16 +32,12 @@ LOG_MODULE_REGISTER(deck_keys, LOG_LEVEL_INF);
 #define HOLD_MS 20     /* a key down this long: every host sees it */
 #define RUN_OPEN_MS 400 /* for the Run box to open before typing into it */
 
-/* 16: a quick turn of the jog dial is a run of taps. */
-K_MSGQ_DEFINE(key_q, sizeof(const struct shortcut *), 16, 4);
+/* 16: a quick turn of the jog dial is a run of taps. A button is copied in,
+ * so an edit while it is still typing can't change it halfway. */
+K_MSGQ_DEFINE(key_q, sizeof(struct shortcut), 16, 4);
 
-/* The jog dial's keys, as shortcuts so they go the same way (and through
- * the dongle as DIAL_CODE). */
-#if NEXUS_DONGLE
-#define DIAL_SC(name, key) {#name, 0, 0, 0, NULL},
-#else
-#define DIAL_SC(name, key) {#name, 0, 0, key, NULL},
-#endif
+/* The jog dial's keys, as shortcuts so they go the same way. */
+#define DIAL_SC(name, key) {#name, 0, 0, key},
 static const struct shortcut dial_sc[] = {DIAL_KEYS(DIAL_SC)};
 #undef DIAL_SC
 
@@ -49,30 +45,31 @@ static const struct shortcut dial_sc[] = {DIAL_KEYS(DIAL_SC)};
 
 static const struct device *const touch = DEVICE_DT_GET(DT_NODELABEL(touch));
 
-/* The key's code: its page and place in deck_pages. */
-static int deck_code(const struct shortcut *s) {
-    if (s >= dial_sc && s < dial_sc + ARRAY_SIZE(dial_sc)) {
-        return DIAL_CODE(s - dial_sc);
-    }
-    for (int p = 0; p < deck_page_count; p++) {
-        const struct deck_page *pg = &deck_pages[p];
+/* The key's modifiers, left Ctrl first, then the key, each on a lane: down
+ * in that order, up the other way. */
+static void lanes(uint32_t key, bool down) {
+    uint32_t usage[NEXUS_LANES];
+    int n = 0;
 
-        if (s >= pg->keys && s < pg->keys + pg->n) {
-            return DECK_CODE(p, s - pg->keys);
+    for (int m = 0; m < 8 && n < NEXUS_LANES - 1; m++) {
+        if (SELECT_MODS(key) & BIT(m)) {
+            usage[n++] = (0x07 << 16) | (0xE0 + m); /* HID: LCtrl is 0xE0 */
         }
     }
-    return -1;
+    usage[n++] = STRIP_MODS(key);
+    for (int i = 0; i < n; i++) {
+        int l = down ? i : n - 1 - i;
+
+        input_report(touch, INPUT_EV_KEY, NEXUS_LANE_CODE + l, down ? usage[l] : 0, true,
+                     K_FOREVER);
+    }
 }
 
-static void send(const struct shortcut *s) {
-    int code = deck_code(s);
-
-    if (code < 0) {
-        return;
-    }
-    input_report_key(touch, code, 1, true, K_FOREVER);
+static void tap(uint32_t key) {
+    lanes(key, true);
     k_msleep(HOLD_MS);
-    input_report_key(touch, code, 0, true, K_FOREVER);
+    lanes(key, false);
+    k_msleep(HOLD_MS);
 }
 
 #else
@@ -84,7 +81,10 @@ static void tap(uint32_t key) {
     k_msleep(HOLD_MS);
 }
 
-/* The key that types c on a US layout, or 0. */
+#endif
+
+/* The key that types c on a US layout, or 0: every character of
+ * DECK_RUN_CHARS (deck.h). */
 static uint32_t char_key(char c) {
     if (c >= 'a' && c <= 'z') {
         return A + (c - 'a');
@@ -124,7 +124,7 @@ static uint32_t char_key(char c) {
 }
 
 static void send(const struct shortcut *s) {
-    if (!s->run) {
+    if (!s->run[0]) {
         tap(s->key);
         return;
     }
@@ -142,14 +142,12 @@ static void send(const struct shortcut *s) {
     tap(RET);
 }
 
-#endif
-
 static void key_thread(void *a, void *b, void *c) {
-    const struct shortcut *s;
+    struct shortcut s;
 
     for (;;) {
         k_msgq_get(&key_q, &s, K_FOREVER);
-        send(s);
+        send(&s);
     }
 }
 
@@ -212,7 +210,7 @@ void dial_key(enum dial_key k) {
 }
 
 void deck_send(const struct shortcut *s) {
-    if (k_msgq_put(&key_q, &s, K_NO_WAIT)) {
+    if (k_msgq_put(&key_q, s, K_NO_WAIT)) {
         LOG_WRN("busy: %s dropped", s->label);
     }
 }

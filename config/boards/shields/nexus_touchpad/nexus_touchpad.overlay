@@ -179,3 +179,14 @@
     pinctrl-1 = <&pwm0_sleep>;
     pinctrl-names = "default", "sleep";
 };
+
+/*
+ * The shortcut editor's USB serial port (src/deck.c, docs/editor). Flow
+ * control so a long answer waits for the computer instead of being cut.
+ */
+&zephyr_udc0 {
+    nexus_editor: nexus_editor {
+        compatible = "zephyr,cdc-acm-uart";
+        hw-flow-control;
+    };
+};

@@ -2754,7 +2754,7 @@ SETTINGS_STATIC_HANDLER_DEFINE(nexus_ui, "nexus_ui", NULL, ui_settings_set, NULL
 /* --- hooks from the trackpad -------------------------------------------- */
 
 /* What the trackpad asked for, done by ui_work on the UI queue. */
-enum { DO_WAKE, DO_MODE, DO_STRIP, DO_PANEL, DO_DECK, DO_ORIENT };
+enum { DO_WAKE, DO_MODE, DO_STRIP, DO_PANEL, DO_DECK, DO_ORIENT, DO_EDIT };
 static atomic_t todo;
 static volatile uint8_t want_mode;
 static volatile bool want_strip;
@@ -2820,6 +2820,15 @@ void ui_deck_show(void) {
         deck = true;
         ask(DO_DECK);
     }
+}
+
+const uint8_t *deck_icon(int i) {
+    return icon_bits[i];
+}
+
+/* The web editor changed the pages: taken in and shown by ui_work. */
+void ui_deck_changed(void) {
+    ask(DO_EDIT);
 }
 
 void ui_panel_touch(uint8_t id, enum ui_touch phase, int16_t x, int16_t y) {
@@ -3101,7 +3110,7 @@ static void deck_touch(enum ui_touch phase, int16_t x, int16_t y) {
         }
         break;
     case UI_UP:
-        if (pt.target == T_KEY) {
+        if (pt.target == T_KEY && pt.key < deck_pages[deck_page].n) {
             draw_key(pt.key, false);
             deck_send(&deck_pages[deck_page].keys[pt.key]);
         }
@@ -3218,6 +3227,13 @@ static void ui_work_fn(struct k_work *work) {
             draw_deck();
         } else {
             draw_panel();
+        }
+    }
+    if (atomic_test_and_clear_bit(&todo, DO_EDIT)) {
+        deck_take_staged();
+        if (panel && page == PAGE_DECK && deck_page < deck_page_count) {
+            pt.down = false; /* the key under a finger may be gone */
+            draw_deck();
         }
     }
     if (atomic_test_and_clear_bit(&todo, DO_DECK) && panel && deck) {
