@@ -22,9 +22,11 @@
  * Every shape is painted a band of rows at a time from a function that
  * gives each pixel's colour, with anti-aliased edges and text
  * (font_aa.h). Two band buffers: while one goes out over SPI (a blitter
- * thread), the next is being worked out, so a whole screen costs about its
- * SPI time (~0.08 s at 32 MHz). Screens are drawn whole only when they
- * change; afterwards only the small parts that change are redrawn.
+ * thread), the next is being worked out, from one shape to the next too:
+ * drawing waits for the SPI only before the panel's own commands. A screen
+ * costs mostly its pixel maths (~0.3 s for the trackpad on the nRF; the SPI
+ * alone ~0.08 s at 32 MHz). Screens are drawn whole only when they change;
+ * afterwards only the small parts that change are redrawn.
  *
  * All drawing runs on its own low-priority work queue. The trackpad's hooks
  * only note what changed and queue it, so a redraw never holds up a touch
@@ -162,10 +164,13 @@ static const struct mipi_dbi_config dbi_cfg =
 #define LCD_SLPIN 0x10
 #define LCD_SLPOUT 0x11
 
+static void flush(void);
+
 /* Screen off: display off, then the controller to sleep (it keeps the
  * picture). Back on: out of sleep, the 5 ms the datasheet asks before the
  * next command, display on. */
 static void panel_sleep(bool sleep) {
+    flush(); /* a command must not land between a band's address and pixels */
     if (sleep) {
         display_blanking_on(disp);
         mipi_dbi_command_write(dbi, &dbi_cfg, LCD_SLPIN, NULL, 0);
@@ -186,6 +191,7 @@ BUILD_ASSERT(DT_PROP(DT_CHOSEN(zephyr_display), madctl) == 0x48,
 static void panel_orient(void) {
     static const uint8_t madctl[ORIENT_COUNT] = {0x48, 0xE8, 0x28};
 
+    flush(); /* the bands drawn the old way up go out first */
     mipi_dbi_command_write(dbi, &dbi_cfg, LCD_MADCTL, &madctl[nexus_orient], 1);
 }
 
@@ -346,7 +352,13 @@ static void blit(int x, int y, int w, int h) {
     k_msgq_put(&blit_q, &j, K_FOREVER);
 }
 
-/* Wait until every queued band is on the display. */
+/*
+ * Wait until every queued band is on the display: only before a command
+ * of the panel's own (sleep, turning, blanking, reset) and the "drawn in"
+ * logs. Drawing doesn't wait: the next shape is worked out while the last
+ * one goes out over SPI, the two band buffers keeping them in order. (Each
+ * shape waiting for its own SPI cost the control center ~0.15 s.)
+ */
 static void flush(void) {
     k_sem_take(&buf_free, K_FOREVER);
     k_sem_take(&buf_free, K_FOREVER);
@@ -372,7 +384,6 @@ static void paint(int x, int y, int w, int h, pixel_fn fn, const void *ctx) {
         }
         blit(x, y + r0, w, nr);
     }
-    flush();
 }
 
 static void fill(int x, int y, int w, int h, uint16_t c) {
@@ -388,7 +399,6 @@ static void fill(int x, int y, int w, int h, uint16_t c) {
         }
         blit(x, y + r, w, MIN(rows, h - r));
     }
-    flush();
 }
 
 /* fg over bg, a of 16. */
@@ -460,21 +470,38 @@ static uint16_t rr_px(int px, int py, const void *p) {
                rr_cover(px, py, s->w, s->h, s->r16));
 }
 
+/* Only the top and bottom rows within the radius have a curve: the rows
+ * between are one colour (rr_cover is 16 there), so they're filled. */
 static void rrect(int x, int y, int w, int h, int r16, uint16_t c, uint16_t bg) {
-    const struct rr s = {w, h, r16, w, 0, 0, c, c, bg};
+    int band = (r16 + 15) / 16;
+    struct rr s = {w, h, r16, w, 0, 0, c, c, bg};
 
-    paint(x, y, w, h, rr_px, &s);
+    if (2 * band >= h) {
+        paint(x, y, w, h, rr_px, &s);
+        return;
+    }
+    paint(x, y, w, band, rr_px, &s);
+    fill(x, y + band, w, h - 2 * band, c);
+    s.oy = h - band;
+    paint(x, y + h - band, w, band, rr_px, &s);
 }
 
 /* --- text ----------------------------------------------------------------- */
 
 enum align { AL_LEFT, AL_CENTER, AL_RIGHT };
 
+/* Where text_ink_row's walk along a row of a string got to (below). */
+struct ink_cur {
+    const char *at; /* the first glyph that may still have ink, or NULL */
+    int pen, x;     /* where it starts; the pixel it was for */
+};
+
 struct txt {
     const struct aa_font *f;
     const char *s;
     int track, x0;
     uint16_t fg, bg;
+    struct ink_cur cur;
 };
 
 static const struct aa_glyph *glyph_of(const struct aa_font *f, char c) {
@@ -522,9 +549,40 @@ static int text_ink(const struct aa_font *f, const char *s, int track, int x0, i
     return 0;
 }
 
+/*
+ * The same along a row: paint() hands pixels left to right, so the glyphs
+ * that end left of x stay behind it, and a cursor starts the walk past them
+ * instead of at the first letter, for every pixel. Each label keeps its own
+ * cursor (zeroed: none yet), for as long as it is being painted. For labels
+ * and words; text_ink stays small for the one-letter glyphs in buttons.
+ */
+static int text_ink_row(struct ink_cur *c, const struct aa_font *f, const char *s, int track,
+                        int x0, int y0, int x, int y) {
+    int py = y - y0;
+
+    if (py < 0 || py >= f->height || x < x0 - 4) {
+        return 0;
+    }
+    const char *at = c->at && x >= c->x ? c->at : s; /* a row starts again at its left */
+    int pen = c->at && x >= c->x ? c->pen : x0;
+
+    for (; *at; at++) {
+        const struct aa_glyph *g = glyph_of(f, *at);
+
+        if (pen + g->x + g->w > x) {
+            break;
+        }
+        pen += g->adv + track;
+    }
+    c->at = at;
+    c->pen = pen;
+    c->x = x;
+    return *at ? text_ink(f, at, track, pen, y0, x, y) : 0;
+}
+
 static uint16_t txt_px(int px, int py, const void *p) {
-    const struct txt *t = p;
-    int a = text_ink(t->f, t->s, t->track, t->x0, 0, px, py);
+    struct txt *t = (struct txt *)p; /* its cursor moves along */
+    int a = text_ink_row(&t->cur, t->f, t->s, t->track, t->x0, 0, px, py);
 
     return mix(t->fg, t->bg, a + (a >> 3));
 }
@@ -534,7 +592,7 @@ static uint16_t txt_px(int px, int py, const void *p) {
 static void text(int x, int y, int w, enum align al, const struct aa_font *f, const char *s,
                  int track, uint16_t fg, uint16_t bg) {
     int tw = text_w(f, s, track);
-    const struct txt t = {f, s, track, al == AL_LEFT ? 0 : al == AL_CENTER ? (w - tw) / 2 : w - tw,
+    struct txt t = {f, s, track, al == AL_LEFT ? 0 : al == AL_CENTER ? (w - tw) / 2 : w - tw,
                           fg, bg};
 
     paint(x, y, w, f->height, txt_px, &t);
@@ -793,6 +851,7 @@ static struct {
     int pill_x;
     bool strip;        /* a finger is on the strip */
     int wm_x, tech_x;  /* VAIBHAV, TECH */
+    struct ink_cur wm_cur, tech_cur; /* their text cursors, for one home_box */
     int wm_w, tech_w;
     int wm_y, tech_y, pill_y; /* their line tops */
 } home;
@@ -859,8 +918,8 @@ static uint16_t home_at(int x, int y) {
     }
 
     /* VAIBHAV TECH, faint white, in the middle of the glass. */
-    a = text_ink(&font_l, "VAIBHAV", 6, home.wm_x, home.wm_y, x, y) +
-        text_ink(&font_s, "TECH", 9, home.tech_x, home.tech_y, x, y);
+    a = text_ink_row(&home.wm_cur, &font_l, "VAIBHAV", 6, home.wm_x, home.wm_y, x, y) +
+        text_ink_row(&home.tech_cur, &font_s, "TECH", 9, home.tech_x, home.tech_y, x, y);
     over(&c, ON_WALL, a * 30 / 15);
 
     return pack(&c, x, y);
@@ -912,6 +971,7 @@ static void home_box(int x0, int y0, int w, int h) {
     if (w <= 0 || h <= 0) {
         return;
     }
+    home.wm_cur = home.tech_cur = (struct ink_cur){0};
     int rows = MIN(h, BUF_SIZE / (w * 2));
 
     for (int r0 = 0; r0 < h; r0 += rows) {
@@ -937,7 +997,6 @@ static void home_box(int x0, int y0, int w, int h) {
         }
         blit(x0, y0 + r0, w, nr);
     }
-    flush();
 }
 
 /* The pill at the top says Scroll / Zoom / Drag while that's happening;
@@ -1336,6 +1395,7 @@ struct key_look {
     const struct shortcut *s;
     uint16_t c;   /* the key, pressed darker */
     int lx, ly;   /* label line */
+    struct ink_cur cur;
 };
 
 static uint16_t key_px(int px, int py, const void *p) {
@@ -1349,7 +1409,8 @@ static uint16_t key_px(int px, int py, const void *p) {
 
         c = mix(C_WHITE, c, a + (a >> 3));
     } else {
-        int a = text_ink(&font_s, k->s->label, 0, k->lx, k->ly, px, py);
+        int a = text_ink_row((struct ink_cur *)&k->cur, &font_s, k->s->label, 0, k->lx, k->ly,
+                             px, py);
 
         c = mix(C_WHITE, c, a + (a >> 3));
     }
@@ -1370,7 +1431,7 @@ static void draw_key(int i, bool pressed) {
     const struct deck_page *pg = &deck_pages[deck_page];
 
     uint16_t c = pg->keys[i].color;
-    const struct key_look k = {
+    struct key_look k = {
         &pg->keys[i], pressed ? mix(C_BLACK, c, 6) : c,
         (DK_KEY - text_w(&font_s, pg->keys[i].label, 0)) / 2, text_y(&font_s, DK_LABEL_CY)};
 
@@ -2106,6 +2167,7 @@ struct hud_ink {
     const char *s;
     int track, x0, x, y, w, h, r16;
     struct rgb col;
+    struct ink_cur cur;
 };
 
 static uint16_t hud_ink_px(int px, int py, const void *p) {
@@ -2113,7 +2175,10 @@ static uint16_t hud_ink_px(int px, int py, const void *p) {
     struct rgb c = hud_bg(t->x + px, t->y + py);
     /* "" (hud_fill): the grid alone. It has no font: text_ink read its
      * height through NULL, which only the nRF's readable address 0 hid. */
-    int k = !t->s ? 15 : *t->s ? text_ink(t->f, t->s, t->track, t->x0, 0, px, py) : 0;
+    int k = !t->s    ? 15
+            : *t->s ? text_ink_row((struct ink_cur *)&t->cur, t->f, t->s, t->track, t->x0, 0, px,
+                                   py)
+                    : 0;
 
     if (!t->s && t->r16) {
         k = rr_cover(px, py, t->w, t->h, t->r16) * 15 / 16;
@@ -2128,7 +2193,7 @@ static uint16_t hud_ink_px(int px, int py, const void *p) {
 static void hud_text(int x, int cy, int w, enum align al, const struct aa_font *f, const char *s,
                      int track, struct rgb col) {
     int tw = text_w(f, s, track), y = text_y(f, cy);
-    const struct hud_ink t = {f, s, track, al == AL_LEFT ? 0 : al == AL_CENTER ? (w - tw) / 2
+    struct hud_ink t = {f, s, track, al == AL_LEFT ? 0 : al == AL_CENTER ? (w - tw) / 2
                                                                                 : w - tw,
                               x, y, w, f->height, 0, col};
 
@@ -2419,6 +2484,7 @@ static void draw_deck(void) {
     draw_dots();
     deck_status();
     page = PAGE_DECK;
+    flush();
     LOG_INF("shortcut pad drawn in %u ms", k_uptime_get_32() - t);
 }
 
@@ -2485,6 +2551,7 @@ static void deep_sleep(void) {
      * it pulsing once per report): a held level is a sure wake. */
     i2c_reg_write_byte_dt(&touch_bus, 0xA4, 0);
     /* Reset is the panel's own sleep state; holding it there costs least. */
+    flush();
     gpio_pin_configure_dt(&lcd_reset, GPIO_OUTPUT_ACTIVE);
     /* The touch chip keeps scanning slowly and pulls INT on a touch: that
      * level wakes the nRF, which then boots from the start. */
@@ -2504,6 +2571,7 @@ static void panel_close(void) {
     }
     panel = false;
     draw_home();
+    flush();
     LOG_INF("home drawn in %u ms", k_uptime_get_32() - t);
 }
 
@@ -3082,6 +3150,7 @@ static void ui_work_fn(struct k_work *work) {
         uint32_t t = k_uptime_get_32();
 
         draw_panel();
+        flush();
         LOG_INF("control center drawn in %u ms", k_uptime_get_32() - t);
     }
     while (!k_msgq_get(&touch_q, &m, K_NO_WAIT)) {
@@ -3108,6 +3177,7 @@ static void ui_work_fn(struct k_work *work) {
 static void boot_work_fn(struct k_work *work) {
     apply_orient(); /* the saved orientation, if it has loaded yet */
     draw_home();
+    flush();
     display_blanking_off(disp);
     bl_state = BL_FULL;
     backlight(level);
