@@ -7,7 +7,7 @@
  * It listens to the same input events the dongle gets (movement, wheels,
  * buttons, the pinch's Ctrl, the shortcut pad's key lanes, the game pad)
  * and only sends them while it is in charge (st.out): over USB while
- * plugged into a computer and either chosen (the Output tile) or no dongle
+ * plugged into a computer and either chosen (the Output screen) or no dongle
  * connected; over Bluetooth (ble_direct.c) while chosen and its paired
  * computer is connected. Then the dongle's link stays up (the halves never
  * notice) but gets nothing: ip_usb_gate.c stops the touchpad's events on
@@ -174,8 +174,9 @@ static K_SEM_DEFINE(in_ready, 1, 1);
 static K_MUTEX_DEFINE(lock);
 
 static struct {
+    bool powered;               /* VBUS: a computer or a charger */
     bool configured, suspended; /* USB's state */
-    enum nexus_out choice;      /* chosen on the Output tile */
+    enum nexus_out choice;      /* chosen on the Output screen */
     enum nexus_out out;         /* in charge now */
     uint32_t lane[NEXUS_LANES]; /* the shortcut pad's keys: a HID usage each, or 0 */
     bool pad[PAD_COUNT];        /* game pad buttons held */
@@ -207,6 +208,10 @@ enum nexus_out usb_direct_choice(void) {
 
 bool usb_direct_plugged(void) {
     return st.configured;
+}
+
+bool usb_direct_powered(void) {
+    return st.powered || st.configured;
 }
 
 /* --- reports --------------------------------------------------------------- */
@@ -448,8 +453,13 @@ void usb_direct_set_res(enum nexus_out out, uint8_t res) {
 }
 
 void usb_direct_status(enum usb_dc_status_code status, const uint8_t *param) {
+    bool powered = usb_direct_powered();
+
     ARG_UNUSED(param);
     switch (status) {
+    case USB_DC_CONNECTED: /* VBUS came */
+        st.powered = true;
+        break;
     case USB_DC_CONFIGURED:
         st.configured = true;
         st.suspended = false;
@@ -460,13 +470,19 @@ void usb_direct_status(enum usb_dc_status_code status, const uint8_t *param) {
     case USB_DC_SUSPEND: /* the computer sleeps: nothing goes, nothing hangs */
         st.suspended = true;
         break;
-    case USB_DC_DISCONNECTED:
+    case USB_DC_DISCONNECTED: /* VBUS went */
+        st.powered = false;
+        st.configured = false;
+        break;
     case USB_DC_RESET:
     case USB_DC_ERROR:
         st.configured = false;
         break;
     default:
         return;
+    }
+    if (powered != usb_direct_powered()) {
+        ui_status_changed(); /* the battery's "Plugged in" */
     }
     k_work_reschedule(&recheck, K_MSEC(50));
 }

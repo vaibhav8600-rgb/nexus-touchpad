@@ -211,8 +211,9 @@ config NEXUS_TOUCHPAD_USB_DIRECT
       As the NEXUS dongle's peripheral: plugged into a computer by USB with
       no dongle connected, the touchpad is a USB mouse and keyboard of its
       own (src/usb_direct.c): pointer, scroll, zoom, shortcuts, the jog
-      dial and the game pad's keys. The Output tile chooses: Dongle (USB
-      only without it) or USB (whenever plugged in).
+      dial and the game pad's keys. The Output screen (tap the Output
+      tile) chooses: Dongle (USB only without it), USB (whenever plugged
+      in) or a Bluetooth profile (NEXUS_TOUCHPAD_BLE_DIRECT).
 
 config NEXUS_TOUCHPAD_BLE_DIRECT
     bool "Without the dongle: a Bluetooth mouse and keyboard"

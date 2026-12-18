@@ -546,13 +546,14 @@ is the one to keep. In that firmware:
   only to the last bond on its identity). On the Output screen tap an
   empty profile: it says **Ready to pair**; on the computer, add a
   Bluetooth device and pick **NEXUS Touchpad**. Then **Connected**, and
-  the top row says `BT`. One profile is in use at a time; tap another to
+  the top row says `BT1` to `BT5`. One profile is in use at a time; tap another to
   switch. Hold a profile's row 1 s to forget its computer (remove NEXUS
   Touchpad on that computer too). An empty profile is open to pairing for
   two minutes after it is chosen, then says **Tap to pair** (tap it again):
-  open to anyone nearby, so not for long. Advertising for an absent
-  computer is fast for 30 s, then once a second, to spare the battery. While its computer isn't there it
-  advertises for it ("Not connected") and the dongle has the touchpad;
+  open to anyone nearby, so not for long. While its computer isn't there
+  it advertises for it ("Not connected"), every 100-150 ms as a ZMK
+  keyboard does (at 1 s a paired computer or TV missed it after a
+  restart), and the dongle has the touchpad;
   with the dongle gone too, the computer comes first. The Bluetooth
   editor's window (Edit from PC) goes first while it is open.
 - **Tap the Output tile** for the **Output** screen: Dongle, USB and BT 1

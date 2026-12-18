@@ -22,7 +22,7 @@ enum ble_direct_state {
 
 #ifdef CONFIG_NEXUS_TOUCHPAD_BLE_DIRECT
 #define NEXUS_BLE_DIRECT 1
-/* Chosen on the Output tile (usb_direct.c) or not. */
+/* Chosen on the Output screen (usb_direct.c) or not. */
 void ble_direct_enable(bool on);
 /* Its computer is connected, encrypted and listening. */
 bool ble_direct_ready(void);

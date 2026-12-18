@@ -733,7 +733,7 @@ static bool plugged(void) {
 #if IS_ENABLED(CONFIG_ZMK_USB)
     return zmk_usb_is_powered();
 #else
-    return false;
+    return usb_direct_powered(); /* the dongle's peripheral: no ZMK USB */
 #endif
 }
 
@@ -1288,9 +1288,9 @@ static void draw_tiles(void) {
 
     tile(out);
 #if NEXUS_DONGLE
-    /* Tap: Dongle, USB or Bluetooth (usb_direct.c). Chosen USB goes to the
-     * dongle while unplugged, Bluetooth while its computer isn't there;
-     * Dongle goes to USB while there is no dongle. */
+    /* Where the input goes (usb_direct.c); a tap opens the Output screen.
+     * Chosen USB goes to the dongle while unplugged, Bluetooth while its
+     * computer isn't there; Dongle goes to USB while there is no dongle. */
     enum nexus_out want = usb_direct_choice(), now = usb_direct_out();
     const char *title = "NEXUS", *badge_s = "N", *sub = "Output";
     char err[16], name[16];
@@ -3294,8 +3294,8 @@ static void idle_work_fn(struct k_work *work) {
         }
         break;
     case BL_OFF:
-#if IS_ENABLED(CONFIG_ZMK_USB)
-        if (zmk_usb_is_powered()) {
+#if IS_ENABLED(CONFIG_ZMK_USB) || defined(CONFIG_NEXUS_TOUCHPAD_USB_DIRECT)
+        if (plugged()) {
             /* Plugged in: stay awake, look again later. */
             idle_in(K_SECONDS(60));
             break;
@@ -3350,7 +3350,7 @@ static int ui_settings_set(const char *name, size_t len, settings_read_cb read_c
         ble_direct_set_profile(v); /* the Output screen's Bluetooth profile */
     } else if (settings_name_steq(name, "output", NULL) && len == sizeof(v) &&
                read_cb(cb_arg, &v, sizeof(v)) == sizeof(v)) {
-        /* The Output tile's choice: Dongle, USB or Bluetooth. */
+        /* The Output screen's choice: Dongle, USB or Bluetooth. */
         usb_direct_choose(v < OUT_COUNT && (v != OUT_BLE || NEXUS_BLE_DIRECT)
                               ? v
                               : OUT_DONGLE);
