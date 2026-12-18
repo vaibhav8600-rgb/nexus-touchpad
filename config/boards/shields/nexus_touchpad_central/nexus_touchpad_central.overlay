@@ -1,8 +1,7 @@
 /*
  * The dongle's side of the NEXUS Touchpad (see nexus_touchpad_central.conf):
  * its input-split, a listener that turns its events into the dongle's HID,
- * and its shortcut pad keys bound to the same keys as on the touchpad alone
- * (dts/nexus_touchpad/dongle.dtsi, written from src/shortcuts.c).
+ * and the keys its shortcut pad sends (dts/nexus_touchpad/dongle.dtsi).
  */
 #include <nexus_touchpad/dongle.dtsi>
 #include <input/processors.dtsi>

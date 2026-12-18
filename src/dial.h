@@ -27,10 +27,6 @@
 enum dial_key { DIAL_KEYS(DIAL_ENUM) DIAL_KEY_COUNT };
 #undef DIAL_ENUM
 
-/* To the dongle: input key codes below the shortcut pad's 0x2c0. */
-#define DIAL_CODE_BASE 0x2a0
-#define DIAL_CODE(k) (DIAL_CODE_BASE + (k))
-
 /* Tap a dial key, on the shortcut pad's key thread: returns at once. */
 void dial_key(enum dial_key k);
 /* Scroll by v sixteenths of a notch (positive: up), from any thread. */

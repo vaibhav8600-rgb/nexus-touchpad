@@ -38,6 +38,7 @@
  * reset (its sleep state) and the touch chip's interrupt line is the wake
  * source. A touch restarts the touchpad, about a second.
  */
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -57,6 +58,7 @@
 #include <zmk/event_manager.h>
 
 #include "ui.h" /* first: NEXUS_DONGLE and NEXUS_HOST_BLE pick the headers below */
+#include "editor_ble.h"
 
 #if IS_ENABLED(CONFIG_ZMK_BATTERY_REPORTING)
 #include <zmk/battery.h>
@@ -202,7 +204,7 @@ static volatile bool ready;
 static volatile bool panel;  /* the control center is up (or about to be drawn) */
 static uint8_t shown_mode;   /* enum gesture_mode in the pill */
 static uint8_t level = CONFIG_NEXUS_TOUCHPAD_BL_FULL; /* brightness, percent */
-enum page { PAGE_CC, PAGE_SETTINGS, PAGE_DECK };
+enum page { PAGE_CC, PAGE_SETTINGS, PAGE_DECK, PAGE_EDIT, PAGE_LINK };
 static uint8_t page;       /* which page of the panel is up */
 static bool deck;          /* the shortcut pad, not the trackpad, is underneath */
 static uint8_t deck_page;  /* its page last shown */
@@ -242,6 +244,15 @@ struct layout {
     int16_t gp_sys_x0, gp_sys_y, gp_cap_cy, gd_x, gd_y, ga_x, ga_y, gb_x, gb_y;
     /* jog dial: its centre and its page dots */
     int16_t dl_x, dl_y, dl_dots_cx, dl_dots_y;
+    /* button editor (ui_edit.c): the preview, its column (summary, Remove),
+     * the tabs and what they show; Key combo's modifiers, key sets, keys
+     * (columns, height) and the combo's line (0: none) */
+    int16_t ed_pv_x, ed_pv_y, ed_col_w, ed_sum_cy, ed_rm_cy;
+    struct box ed_tabs, ed_body, ed_mods, ed_sets, ed_grid;
+    int16_t ed_grid_cols, ed_grid_kh, ed_combo_cy;
+    /* Edit from PC (ui_link.c): the how-to lines, the code, the state, the
+     * button, the note */
+    int16_t lk_text_y, lk_code_cy, lk_status_cy, lk_btn_y, lk_note_cy;
 };
 
 static const struct layout lay_portrait = {
@@ -265,6 +276,14 @@ static const struct layout lay_portrait = {
     .gp_sys_x0 = 80, .gp_sys_y = 112, .gp_cap_cy = 146,
     .gd_x = 96, .gd_y = 340, .ga_x = 228, .ga_y = 386, .gb_x = 278, .gb_y = 300,
     .dl_x = 160, .dl_y = 252, .dl_dots_cx = 160, .dl_dots_y = 458,
+    .ed_pv_x = 116, .ed_pv_y = 52, .ed_col_w = 320, .ed_sum_cy = 158, .ed_rm_cy = 458,
+    .ed_tabs = {16, 174, 288, 30},
+    .ed_body = {16, 216, 288, 230},
+    .ed_mods = {16, 52, 288, 34},
+    .ed_sets = {16, 96, 288, 30},
+    .ed_grid = {16, 140, 288, 296},
+    .ed_grid_cols = 5, .ed_grid_kh = 42, .ed_combo_cy = 456,
+    .lk_text_y = 74, .lk_code_cy = 196, .lk_status_cy = 268, .lk_btn_y = 300, .lk_note_cy = 446,
 };
 
 /* On its side: three columns of tiles, the slider in the middle; Settings
@@ -291,10 +310,33 @@ static const struct layout lay_landscape = {
     .gp_sys_x0 = 160, .gp_sys_y = 80, .gp_cap_cy = 114,
     .gd_x = 110, .gd_y = 210, .ga_x = 372, .ga_y = 240, .gb_x = 430, .gb_y = 158,
     .dl_x = 318, .dl_y = 166, .dl_dots_cx = 84, .dl_dots_y = 306,
+    /* the editor: the preview and Remove down the left, the tabs on the right */
+    .ed_pv_x = 46, .ed_pv_y = 60, .ed_col_w = 180, .ed_sum_cy = 166, .ed_rm_cy = 292,
+    .ed_tabs = {176, 52, 288, 30},
+    .ed_body = {176, 94, 288, 220},
+    .ed_mods = {16, 52, 210, 34},
+    .ed_sets = {238, 54, 226, 30},
+    .ed_grid = {16, 98, 448, 218},
+    .ed_grid_cols = 8, .ed_grid_kh = 38, .ed_combo_cy = 0,
+    .lk_text_y = 62, .lk_code_cy = 150, .lk_status_cy = 206, .lk_btn_y = 226, .lk_note_cy = 296,
 };
 
 static const struct layout *L = &lay_portrait;
+
+#define LK_BTN ((struct box){UI_W / 2 - 80, L->lk_btn_y, 160, 44}) /* Stop / Open again */
 static uint8_t orient_applied; /* what the display and L are turned to */
+
+/* The dongle's link is up. ZMK's own flag reads "down" once a computer has
+ * used the Bluetooth editor and gone (editor_ble.c), so that one asks. */
+static inline bool dongle_link_up(void) {
+#if IS_ENABLED(CONFIG_NEXUS_TOUCHPAD_EDITOR_BLE)
+    return editor_ble_dongle_up();
+#elif NEXUS_DONGLE
+    return zmk_split_bt_peripheral_is_connected();
+#else
+    return false;
+#endif
+}
 
 /* --- painting ------------------------------------------------------------- */
 
@@ -716,7 +758,7 @@ static void draw_status(uint16_t bg) {
     bool up = false;
 #if NEXUS_DONGLE
     strcpy(s, "Dongle");
-    up = zmk_split_bt_peripheral_is_connected();
+    up = dongle_link_up();
 #else
     struct zmk_endpoint_instance ep = zmk_endpoint_get_selected();
 
@@ -1201,7 +1243,7 @@ static void draw_tiles(void) {
     up = zmk_ble_active_profile_is_connected();
     open = zmk_ble_active_profile_is_open();
 #elif NEXUS_DONGLE
-    up = zmk_split_bt_peripheral_is_connected();
+    up = dongle_link_up();
     open = dongle_unpaired();
 #endif
     const struct box *bt = &L->bt, *bat = &L->batt, *out = &L->out;
@@ -1395,6 +1437,10 @@ static void draw_settings(void) {
     text(12, text_y(&font_m, 22), 70, AL_LEFT, &font_m, "< Back", 0, C_BLUE, C_BLACK);
     text((UI_W - tw) / 2, text_y(&font_m, 22), tw, AL_LEFT, &font_m, "Settings", 0, C_WHITE,
          C_BLACK);
+#if IS_ENABLED(CONFIG_NEXUS_TOUCHPAD_EDITOR_BLE)
+    text(UI_W - 112, text_y(&font_m, 22), 100, AL_RIGHT, &font_m, "Edit from PC", 0, C_BLUE,
+         C_BLACK);
+#endif
 
     static const char *const sliders[] = {"Pointer speed", "Scroll speed"};
     static const char *const switches[] = {"Natural scrolling", "Tap to click", "Left-handed",
@@ -1450,30 +1496,94 @@ static void draw_settings(void) {
 #define DK_SWIPE 50 /* px sideways to turn the page */
 #define DOTS_Y (L->dots_y)
 
+/*
+ * Hold a button (or an empty place) and the pad shows the shortcuts it
+ * started with (shortcuts.c's pages, the catalog) in its own place: tap one
+ * and the button becomes it, swipe sideways for the catalog's other pages,
+ * Remove (top right) takes the button away, swipe up leaves it as it was.
+ * deck_page is then the catalog's page; pick_from the pad's.
+ */
+#define PICK_MS 600
+static int8_t pick_slot = -1; /* the button being changed (n: a new one), -1: not picking */
+static bool pick_for_editor;  /* the editor's Built-in shortcut: what is picked goes back there */
+static uint8_t pick_from;
+static struct deck_page pick_cat; /* the catalog page shown */
+
+static const struct deck_page *shown(void) {
+    return pick_slot >= 0 ? &pick_cat : &deck_pages[deck_page];
+}
+
 struct key_look {
     const struct shortcut *s;
+    const uint8_t *bits;  /* its icon */
+    const uint16_t *rgb;  /* its colours, or NULL: white */
     uint16_t c;   /* the key, pressed darker */
     int lx, ly;   /* label line */
     struct ink_cur cur;
+    int size, icon_y; /* the tile, and a 40 px icon's top there */
+    int isz, ix0, iy0; /* the icon as drawn: its size (DECK_ICON_PX) and where */
+    uint16_t title;    /* the label's colour */
 };
+
+/* Where the button's icon goes, at its size, centred where a 40 px one is;
+ * the label's colour (0: white). Before painting a key_look. */
+static void key_look_place(struct key_look *k) {
+    k->isz = DECK_ICON_PX(k->s->icon_size);
+    k->ix0 = (k->size - k->isz) / 2;
+    k->iy0 = k->icon_y + ICON_SIZE / 2 - k->isz / 2;
+    k->title = k->s->label_color ? k->s->label_color : C_WHITE;
+}
+
+/* An icon's alpha at (x, y) of its 40 x 40, held to the edge. */
+static int icon_alpha(const uint8_t *bits, int x, int y) {
+    x = CLAMP(x, 0, ICON_SIZE - 1);
+    y = CLAMP(y, 0, ICON_SIZE - 1);
+    uint8_t b = bits[y * (ICON_SIZE / 2) + x / 2];
+
+    return x & 1 ? b & 0xF : b >> 4;
+}
+
+/* Pixel (ix, iy) of an icon drawn isz px: its alpha (bilinear, so a smaller
+ * or larger icon stays smooth) and its ink (its colour, the nearest pixel's,
+ * or white). */
+static int icon_scaled(const struct key_look *k, int ix, int iy, uint16_t *ink) {
+    if (k->isz == ICON_SIZE) {
+        *ink = k->rgb ? k->rgb[iy * ICON_SIZE + ix] : C_WHITE;
+        return icon_alpha(k->bits, ix, iy);
+    }
+    /* The source point under the pixel's centre, in 1/256 px. */
+    int sx = MAX(((2 * ix + 1) * ICON_SIZE * 128) / k->isz - 128, 0);
+    int sy = MAX(((2 * iy + 1) * ICON_SIZE * 128) / k->isz - 128, 0);
+    int x0 = sx >> 8, y0 = sy >> 8, fx = sx & 255, fy = sy & 255;
+    int top = icon_alpha(k->bits, x0, y0) * (256 - fx) + icon_alpha(k->bits, x0 + 1, y0) * fx;
+    int bot = icon_alpha(k->bits, x0, y0 + 1) * (256 - fx) +
+              icon_alpha(k->bits, x0 + 1, y0 + 1) * fx;
+
+    *ink = k->rgb ? k->rgb[MIN((sy + 128) >> 8, ICON_SIZE - 1) * ICON_SIZE +
+                           MIN((sx + 128) >> 8, ICON_SIZE - 1)]
+                  : C_WHITE;
+    return (top * (256 - fy) + bot * fy + 32768) >> 16;
+}
+
+#define ED_PV 88 /* the editor's preview tile */
 
 static uint16_t key_px(int px, int py, const void *p) {
     const struct key_look *k = p;
-    int ix = px - (DK_KEY - ICON_SIZE) / 2, iy = py - DK_ICON_Y;
+    int ix = px - k->ix0, iy = py - k->iy0;
     uint16_t c = k->c;
 
-    if (ix >= 0 && ix < ICON_SIZE && iy >= 0 && iy < ICON_SIZE) {
-        uint8_t b = icon_bits[k->s->icon][iy * (ICON_SIZE / 2) + ix / 2];
-        int a = ix & 1 ? b & 0xF : b >> 4;
+    if (ix >= 0 && ix < k->isz && iy >= 0 && iy < k->isz) {
+        uint16_t ink;
+        int a = icon_scaled(k, ix, iy, &ink);
 
-        c = mix(C_WHITE, c, a + (a >> 3));
+        c = mix(ink, c, a + (a >> 3));
     } else {
         int a = text_ink_row((struct ink_cur *)&k->cur, &font_s, k->s->label, 0, k->lx, k->ly,
                              px, py);
 
-        c = mix(C_WHITE, c, a + (a >> 3));
+        c = mix(k->title, c, a + (a >> 3));
     }
-    return mix(c, C_BLACK, rr_cover(px, py, DK_KEY, DK_KEY, DK_R16));
+    return mix(c, C_BLACK, rr_cover(px, py, k->size, k->size, DK_R16));
 }
 
 static void key_at(int i, int *x, int *y) {
@@ -1484,16 +1594,20 @@ static void key_at(int i, int *x, int *y) {
 static void draw_key(int i, bool pressed) {
     int x, y;
 
-    if (deck_page >= deck_page_count || i < 0 || i >= deck_pages[deck_page].n) {
+    if (deck_page >= deck_page_count || i < 0 || i >= shown()->n) {
         return; /* the game pad's page has no keys */
     }
-    const struct deck_page *pg = &deck_pages[deck_page];
+    const struct deck_page *pg = shown();
 
     uint16_t c = pg->keys[i].color;
     struct key_look k = {
-        &pg->keys[i], pressed ? mix(C_BLACK, c, 6) : c,
+        &pg->keys[i], deck_icon(pg->keys[i].icon), deck_icon_rgb(pg->keys[i].icon),
+        pressed ? mix(C_BLACK, c, 6) : c,
         (DK_KEY - text_w(&font_s, pg->keys[i].label, 0)) / 2, text_y(&font_s, DK_LABEL_CY)};
 
+    k.size = DK_KEY;
+    k.icon_y = DK_ICON_Y;
+    key_look_place(&k);
     key_at(i, &x, &y);
     paint(x, y, DK_KEY, DK_KEY, key_px, &k);
 }
@@ -1503,7 +1617,20 @@ static int key_hit(int x, int y) {
     if (deck_page >= deck_page_count) {
         return -1;
     }
-    for (int i = 0; i < deck_pages[deck_page].n; i++) {
+    for (int i = 0; i < shown()->n; i++) {
+        int kx, ky;
+
+        key_at(i, &kx, &ky);
+        if (x >= kx && x < kx + DK_KEY && y >= ky && y < ky + DK_KEY) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+/* The button's place under (x, y), filled or not, or -1. */
+static int slot_at(int x, int y) {
+    for (int i = 0; i < DECK_KEYS; i++) {
         int kx, ky;
 
         key_at(i, &kx, &ky);
@@ -1517,10 +1644,12 @@ static int key_hit(int x, int y) {
 /* One dot per page: the trackpad, the shortcut pages, the dial and the game
  * pad, the one showing white. */
 static void draw_dots(void) {
-    int n = deck_page_count + 3, x0 = L->dots_cx - (n - 1) * 7 - 4;
+    /* Picking: one dot per catalog page. */
+    int n = pick_slot >= 0 ? deck_page_count : deck_page_count + 3;
+    int on = pick_slot >= 0 ? deck_page : deck_page + 1, x0 = L->dots_cx - (n - 1) * 7 - 4;
 
     for (int i = 0; i < n; i++) {
-        rrect(x0 + i * 14, DOTS_Y - 4, 8, 8, 64, i == deck_page + 1 ? C_WHITE : C_GRAY3, C_BLACK);
+        rrect(x0 + i * 14, DOTS_Y - 4, 8, 8, 64, i == on ? C_WHITE : C_GRAY3, C_BLACK);
     }
 }
 
@@ -1757,7 +1886,7 @@ static void draw_pad_status(void) {
     const char *s = "Arrows, X, Z, Enter, Esc";
 
 #if NEXUS_DONGLE
-    up = zmk_split_bt_peripheral_is_connected();
+    up = dongle_link_up();
     s = up ? "NEXUS connected" : "NEXUS not connected";
 #endif
     rrect(20, 42, 8, 8, 64, up ? C_GREEN : C_GRAY3, C_BLACK);
@@ -2543,7 +2672,7 @@ static void draw_deck(void) {
         return;
     }
     struct box holes[DECK_KEYS];
-    int n = MIN(deck_pages[deck_page].n, DECK_KEYS);
+    int n = MIN(shown()->n, DECK_KEYS);
 
     for (int i = 0; i < n; i++) {
         int kx, ky;
@@ -2552,14 +2681,24 @@ static void draw_deck(void) {
         holes[i] = (struct box){kx, ky, DK_KEY, DK_KEY};
     }
     fill_except(0, 0, UI_W, UI_H, C_BLACK, holes, n);
-    text(20, text_y(&font_m, 22), 200, AL_LEFT, &font_m, deck_pages[deck_page].name, 0, C_WHITE,
-         C_BLACK);
-    rrect(UI_W - 16 - 36, 8, 36, 4, 32, C_GRAY, C_BLACK); /* pull the control center from here */
-    for (int i = 0; i < deck_pages[deck_page].n; i++) {
+    if (pick_slot >= 0) {
+        text(20, text_y(&font_m, 22), 200, AL_LEFT, &font_m, "Pick one", 0, C_WHITE, C_BLACK);
+        if (pick_slot < deck_pages[pick_from].n && !pick_for_editor) {
+            text(UI_W - 120, text_y(&font_m, 22), 100, AL_RIGHT, &font_m, "Remove", 0, C_RED,
+                 C_BLACK);
+        }
+    } else {
+        text(20, text_y(&font_m, 22), 200, AL_LEFT, &font_m, deck_pages[deck_page].name, 0,
+             C_WHITE, C_BLACK);
+        rrect(UI_W - 16 - 36, 8, 36, 4, 32, C_GRAY, C_BLACK); /* pull the control center */
+    }
+    for (int i = 0; i < n; i++) {
         draw_key(i, false);
     }
     draw_dots();
-    deck_status();
+    if (pick_slot < 0) {
+        deck_status();
+    }
     page = PAGE_DECK;
     flush();
     LOG_INF("shortcut pad drawn in %u ms", k_uptime_get_32() - t);
@@ -2754,7 +2893,7 @@ SETTINGS_STATIC_HANDLER_DEFINE(nexus_ui, "nexus_ui", NULL, ui_settings_set, NULL
 /* --- hooks from the trackpad -------------------------------------------- */
 
 /* What the trackpad asked for, done by ui_work on the UI queue. */
-enum { DO_WAKE, DO_MODE, DO_STRIP, DO_PANEL, DO_DECK, DO_ORIENT };
+enum { DO_WAKE, DO_MODE, DO_STRIP, DO_PANEL, DO_DECK, DO_ORIENT, DO_EDIT, DO_LINK };
 static atomic_t todo;
 static volatile uint8_t want_mode;
 static volatile bool want_strip;
@@ -2822,6 +2961,24 @@ void ui_deck_show(void) {
     }
 }
 
+const uint8_t *deck_icon(int i) {
+    static const uint8_t blank[DECK_ICON_BYTES];
+    const uint8_t *user = deck_user_icon(i - DECK_USER_ICON);
+
+    return i >= 0 && i < ICON_COUNT ? icon_bits[i] : user ? user : blank;
+}
+/* (deck_icon_rgb, for colour icons, is deck.c's: only user icons have one.) */
+
+/* The web editor changed the pages: taken in and shown by ui_work. */
+void ui_deck_changed(void) {
+    ask(DO_EDIT);
+}
+
+/* The Bluetooth editor's window changed: its screen, if up, redraws. */
+void ui_link_changed(void) {
+    ask(DO_LINK);
+}
+
 void ui_panel_touch(uint8_t id, enum ui_touch phase, int16_t x, int16_t y) {
     const struct touch_msg m = {id, phase, x, y};
 
@@ -2838,8 +2995,10 @@ enum target {
     T_NONE, T_BT, T_BATTERY, T_SLIDER, T_OUTPUT, T_SCREEN, T_DECK, T_SETTINGS, T_DONE,
     /* the Settings page */
     T_BACK, T_SPEED, T_SCROLL, T_NATURAL, T_TAP, T_LEFT, T_PALM, T_SMOOTH, T_DIM, T_ORIENT, T_PAGE,
+    /* Edit from PC, and its screen's button */
+    T_LINK, T_LINK_BTN,
     /* the shortcut pad */
-    T_KEY, T_PULL,
+    T_KEY, T_PULL, T_REMOVE,
 };
 
 /* The finger on the control center: the first one down. */
@@ -2848,6 +3007,7 @@ static struct {
     uint8_t id;
     uint8_t target;
     int8_t key;   /* T_KEY: which */
+    int8_t hold;  /* on the shortcut pad: the button a hold would change */
     int16_t x0, y0, x, y;
 } pt;
 
@@ -2857,10 +3017,20 @@ static bool inside(int x, int y, int rx, int ry, int rw, int rh) {
 
 static enum target hit(int x, int y) {
     if (page == PAGE_DECK) {
+        bool corner = inside(x, y, UI_PULL_X, 0, UI_W - UI_PULL_X, UI_PULL_H);
+
         pt.key = key_hit(x, y);
-        return inside(x, y, UI_PULL_X, 0, UI_W - UI_PULL_X, UI_PULL_H) ? T_PULL
-               : pt.key >= 0                                          ? T_KEY
-                                                                      : T_PAGE;
+        if (pick_slot >= 0 && corner) {
+            return pick_slot < deck_pages[pick_from].n && !pick_for_editor ? T_REMOVE : T_PAGE;
+        }
+        return corner ? T_PULL : pt.key >= 0 ? T_KEY : T_PAGE;
+    }
+    if (page == PAGE_LINK) {
+        struct box b = LK_BTN;
+
+        return inside(x, y, 0, 0, 110, 44)            ? T_BACK
+               : inside(x, y, b.x, b.y - 6, b.w, b.h + 12) ? T_LINK_BTN
+                                                      : T_PAGE;
     }
     if (page == PAGE_SETTINGS) {
         /* T_PAGE: elsewhere on the page; a tap there doesn't close it. */
@@ -2868,6 +3038,9 @@ static enum target hit(int x, int y) {
 
         if (inside(x, y, 0, 0, 110, 44)) {
             return T_BACK;
+        }
+        if (IS_ENABLED(CONFIG_NEXUS_TOUCHPAD_EDITOR_BLE) && inside(x, y, UI_W - 130, 0, 130, 44)) {
+            return T_LINK;
         }
         for (int r = 0; r < 2; r++) {
             if (inside(x, y, g1->x, g1->y + r * SROW_H, g1->w, SROW_H)) {
@@ -2943,6 +3116,9 @@ static void slide(int y) {
     }
 }
 
+static void link_show(void); /* ui_link.c, below */
+static void link_button(void);
+
 static void tap(enum target t) {
     switch (t) {
     case T_BT:
@@ -2971,7 +3147,17 @@ static void tap(enum target t) {
         draw_settings();
         break;
     case T_BACK:
-        draw_panel();
+        if (page == PAGE_LINK) {
+            draw_settings(); /* the window stays as it is */
+        } else {
+            draw_panel();
+        }
+        break;
+    case T_LINK:
+        link_show();
+        break;
+    case T_LINK_BTN:
+        link_button();
         break;
     case T_NATURAL:
         nexus_prefs.natural = !nexus_prefs.natural;
@@ -3048,11 +3234,22 @@ static bool still(void) {
     return abs(pt.x - pt.x0) < TAP_PX && abs(pt.y - pt.y0) < TAP_PX;
 }
 
+#include "ui_edit.c" /* the button editor: hold a shortcut button */
+#include "ui_link.c" /* Edit from PC: the Bluetooth editor's window */
+
 /* Sideways on the shortcut pad: the next page (dir 1) or the one before;
  * right from the first, back to the trackpad. */
 static void deck_turn(int dir) {
     int next = deck_page + dir;
 
+    if (pick_slot >= 0) { /* the catalog's pages only */
+        if (next >= 0 && next < deck_page_count) {
+            deck_page = next;
+            deck_from_default(&pick_cat, &deck_defaults[next]);
+            draw_deck();
+        }
+        return;
+    }
     pad_release_all(); /* nothing stays held off the game pad */
     dial_release();
     if (next < 0) {
@@ -3064,16 +3261,81 @@ static void deck_turn(int dir) {
     }
 }
 
+/* Back to the pad's page, the button as it is now. */
+static void pick_end(void) {
+    if (pick_for_editor) {
+        edit_catalog_done(NULL);
+        return;
+    }
+    deck_page = pick_from;
+    pick_slot = -1;
+    draw_deck();
+}
+
+/* The button becomes s (NULL: it goes, the ones after move up). */
+static void pick_done(const struct shortcut *s) {
+    struct deck_page *pg = &deck_pages[pick_from];
+    int i = pick_slot;
+
+    if (pick_for_editor) {
+        edit_catalog_done(s);
+        return;
+    }
+    if (s && i <= pg->n && i < DECK_KEYS) {
+        pg->keys[i] = *s;
+        pg->n = MAX(pg->n, i + 1);
+    } else if (!s && i < pg->n) {
+        memmove(&pg->keys[i], &pg->keys[i + 1], (pg->n - i - 1) * sizeof(pg->keys[0]));
+        pg->n--;
+    }
+    deck_save(pick_from);
+    pick_end();
+}
+
+/* Held still long enough on a shortcut page: pick. */
+static void pick_work_fn(struct k_work *work) {
+    if (!pt.down || !still() || !panel || page != PAGE_DECK || pick_slot >= 0 ||
+        deck_page >= deck_page_count || pt.hold < 0) {
+        return;
+    }
+    if (pt.target == T_KEY) {
+        draw_key(pt.key, false);
+    }
+    pt.target = T_DONE; /* its lift does nothing */
+    if (pt.hold < deck_pages[deck_page].n) {
+        edit_open(deck_page, pt.hold);
+        return;
+    }
+    pick_from = deck_page;
+    pick_slot = pt.hold;
+    deck_from_default(&pick_cat, &deck_defaults[deck_page]);
+    draw_deck();
+}
+
+static K_WORK_DELAYABLE_DEFINE(pick_work, pick_work_fn);
+
 static void deck_touch(enum ui_touch phase, int16_t x, int16_t y) {
     switch (phase) {
     case UI_DOWN:
         if (pt.target == T_KEY) {
             draw_key(pt.key, true);
         }
+        /* A hold changes a button, or adds one in the first empty place. */
+        pt.hold = -1;
+        if (pick_slot < 0 && deck_page < deck_page_count) {
+            int s = pt.target == T_KEY ? pt.key : pt.target == T_PAGE ? slot_at(x, y) : -1;
+            int n = deck_pages[deck_page].n;
+
+            if (s >= 0 && (s < n || n < DECK_KEYS)) {
+                pt.hold = MIN(s, n);
+                k_work_reschedule_for_queue(&ui_q, &pick_work, K_MSEC(PICK_MS));
+            }
+        }
         break;
     case UI_MOVE:
         if (pt.target == T_PULL) {
             if (y - pt.y0 >= UI_PULL_OPEN) {
+                k_work_cancel_delayable(&pick_work);
                 pt.target = T_DONE;
                 draw_panel();
             }
@@ -3089,7 +3351,9 @@ static void deck_touch(enum ui_touch phase, int16_t x, int16_t y) {
                 draw_key(pt.key, false);
             }
             pt.target = T_DONE;
-            if (up) {
+            if (up && pick_slot >= 0) {
+                pick_end(); /* changed nothing */
+            } else if (up) {
                 deck = false;
                 panel_close();
             } else {
@@ -3099,9 +3363,17 @@ static void deck_touch(enum ui_touch phase, int16_t x, int16_t y) {
             draw_key(pt.key, false); /* slid off: not a press */
             pt.target = T_PAGE;
         }
+        if (!still()) {
+            k_work_cancel_delayable(&pick_work); /* moved: not a hold */
+        }
         break;
     case UI_UP:
-        if (pt.target == T_KEY) {
+        k_work_cancel_delayable(&pick_work);
+        if (pt.target == T_KEY && pick_slot >= 0 && pt.key < shown()->n) {
+            pick_done(&shown()->keys[pt.key]);
+        } else if (pt.target == T_REMOVE && still()) {
+            pick_done(NULL);
+        } else if (pt.target == T_KEY && pt.key < deck_pages[deck_page].n) {
             draw_key(pt.key, false);
             deck_send(&deck_pages[deck_page].keys[pt.key]);
         }
@@ -3132,10 +3404,10 @@ static void panel_touch(uint8_t id, enum ui_touch phase, int16_t x, int16_t y) {
     } else if (!pt.down || id != pt.id) {
         return;
     }
-    if (page == PAGE_DECK) {
+    if (page == PAGE_DECK || page == PAGE_EDIT) {
         if (phase == UI_DOWN) {
             pt.down = true;
-            pt.target = hit(x, y);
+            pt.target = page == PAGE_EDIT ? T_PAGE : hit(x, y);
             pt.x0 = pt.x = x;
             pt.y0 = pt.y = y;
         } else if (!pt.down) {
@@ -3146,7 +3418,11 @@ static void panel_touch(uint8_t id, enum ui_touch phase, int16_t x, int16_t y) {
         } else {
             pt.down = false;
         }
-        deck_touch(phase, x, y);
+        if (page == PAGE_EDIT) {
+            edit_touch(phase, x, y);
+        } else {
+            deck_touch(phase, x, y);
+        }
         return;
     }
     switch (phase) {
@@ -3216,9 +3492,44 @@ static void ui_work_fn(struct k_work *work) {
             draw_settings();
         } else if (page == PAGE_DECK) {
             draw_deck();
+        } else if (page == PAGE_EDIT) {
+            draw_edit();
+        } else if (page == PAGE_LINK) {
+            draw_link();
         } else {
             draw_panel();
         }
+    }
+    if (atomic_test_and_clear_bit(&todo, DO_EDIT)) {
+        if (!deck_take_staged()) {
+            /* An icon only (added, replaced, deleted): redraw what shows it;
+             * an editor that is open stays open. */
+            if (panel && page == PAGE_EDIT) {
+                draw_edit();
+            } else if (panel && page == PAGE_DECK && deck_page < deck_page_count) {
+                draw_deck();
+            }
+        } else {
+            /* The pages were replaced: what was being picked or edited may
+             * be gone, so that ends, unsaved. */
+            if (pick_slot >= 0) {
+                deck_page = pick_from;
+                pick_slot = -1;
+            }
+            if (ed.screen != ED_OFF) {
+                deck_page = ed.from;
+                ed.screen = ED_OFF;
+                page = PAGE_DECK;
+            }
+            pick_for_editor = false;
+            if (panel && page == PAGE_DECK && deck_page < deck_page_count) {
+                pt.down = false; /* the key under a finger may be gone */
+                draw_deck();
+            }
+        }
+    }
+    if (atomic_test_and_clear_bit(&todo, DO_LINK) && panel && page == PAGE_LINK) {
+        draw_link();
     }
     if (atomic_test_and_clear_bit(&todo, DO_DECK) && panel && deck) {
         draw_deck();

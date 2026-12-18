@@ -138,6 +138,9 @@ config NEXUS_TOUCHPAD_UI
     depends on DISPLAY
     select PWM
     select POWEROFF
+    # The user's icons live in a flash area of their own (deck.c).
+    select FLASH
+    select FLASH_MAP
 
 if NEXUS_TOUCHPAD_UI
 
@@ -167,6 +170,38 @@ config NEXUS_TOUCHPAD_SLEEP_AFTER_S
       System OFF) holds the display in reset and wakes on a touch, which
       restarts the touchpad (about a second); that touch only wakes it.
 
+config NEXUS_TOUCHPAD_EDITOR
+    bool "Shortcut editor over USB (Anastasia UI)"
+    default y
+    # What ZMK's USB logging selects, so it builds as a dongle peripheral too.
+    select USB
+    select USB_DEVICE_STACK
+    select USB_CDC_ACM
+    select SERIAL
+    select UART_INTERRUPT_DRIVEN
+    select UART_LINE_CTRL
+    help
+      A USB serial port of its own (nexus_editor in the overlay) that the
+      web editor (Anastasia UI) uses to read and change the shortcut pages. Only works
+      while plugged into USB; it costs nothing on battery.
+
 endif
 
 endif
+
+config NEXUS_TOUCHPAD_EDITOR_BLE
+    bool "Shortcut editor over Bluetooth (Settings > Edit from PC)"
+    default y
+    depends on NEXUS_TOUCHPAD_EDITOR && NEXUS_TOUCHPAD_DONGLE
+    select BT_SMP_APP_PAIRING_ACCEPT
+    help
+      As the NEXUS dongle's peripheral: Anastasia UI connects to the
+      touchpad over Bluetooth, beside the dongle's link, when Settings >
+      Edit from PC opens a two-minute window and shows a code. The
+      computer never pairs (src/editor_ble.c says why). Needs
+      CONFIG_BT_MAX_CONN=2 (nexus_touchpad_dongle.conf). Standalone, ZMK's
+      own Bluetooth code owns pairing: there the editor is USB only.
+
+# On the NEXUS dongle (dongle.dtsi): presses the keys the touchpad sends.
+config NEXUS_INPUT_PROCESSOR_KEYS
+    def_bool DT_HAS_NEXUS_INPUT_PROCESSOR_KEYS_ENABLED

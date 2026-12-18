@@ -179,3 +179,31 @@
     pinctrl-1 = <&pwm0_sleep>;
     pinctrl-names = "default", "sleep";
 };
+
+/*
+ * The user's icons (src/deck.c): 96 KB, a flash page per icon, at the top of
+ * the code partition. The bootloader writes firmware only below 0xAC000, so
+ * a reflash leaves them; the firmware ends near 0x78000.
+ */
+&code_partition {
+    reg = <0x00026000 0x000ae000>; /* to 0xd4000 */
+};
+
+&flash0 {
+    partitions {
+        icons_partition: partition@d4000 {
+            reg = <0x000d4000 0x00018000>;
+        };
+    };
+};
+
+/*
+ * The shortcut editor's USB serial port (src/deck.c, Anastasia UI). Flow
+ * control so a long answer waits for the computer instead of being cut.
+ */
+&zephyr_udc0 {
+    nexus_editor: nexus_editor {
+        compatible = "zephyr,cdc-acm-uart";
+        hw-flow-control;
+    };
+};

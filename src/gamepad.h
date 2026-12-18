@@ -32,8 +32,8 @@
 enum pad_btn { PAD_BUTTONS(PAD_ENUM) PAD_COUNT };
 #undef PAD_ENUM
 
-/* To the dongle: input key codes after the shortcut pad's 0x2c0-0x2ef
- * (DECK_CODE, at most 4 pages of 12). */
+/* To the dongle: input key codes from 0x2f0, bound there to NEXUS actions
+ * (dts/nexus_touchpad/dongle.dtsi). */
 #define PAD_CODE_BASE 0x2f0
 #define PAD_CODE(b) (PAD_CODE_BASE + (b))
 

@@ -1,5 +1,7 @@
 /*
- * The shortcut pad's buttons: edit here, push, flash the new build.
+ * The shortcut pad's buttons as a new touchpad starts with them. Change them
+ * on the touchpad (hold a button) or with the web editor (Anastasia UI, over
+ * USB); edit here to change what "Reset to defaults" brings back.
  *
  * A page is up to 12 buttons, left to right, top to bottom. A button is
  *
@@ -88,14 +90,12 @@ static const struct shortcut developer[] = {
 
 #define PAGE(name, keys) {name, keys, ARRAY_SIZE(keys)}
 
-const struct deck_page deck_pages[] = {
+const struct deck_default deck_defaults[DECK_PAGES] = {
     PAGE("Everyday", everyday),
     PAGE("Media", media),
     PAGE("Apps", apps),
     PAGE("Developer", developer),
 };
-
-const uint8_t deck_page_count = ARRAY_SIZE(deck_pages);
 
 BUILD_ASSERT(ARRAY_SIZE(everyday) <= DECK_KEYS && ARRAY_SIZE(media) <= DECK_KEYS &&
                  ARRAY_SIZE(apps) <= DECK_KEYS && ARRAY_SIZE(developer) <= DECK_KEYS,
