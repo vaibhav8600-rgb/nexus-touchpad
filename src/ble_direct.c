@@ -18,8 +18,9 @@
  * Bluetooth editor's window, while open, goes first.
  *
  * Pairing: only on the profile in use while it has no computer (Just
- * Works, as a ZMK keyboard pairs), and an empty profile only advertises for
- * two minutes after it is chosen (BLE_DIRECT_CLOSED after): open to anyone
+ * Works, as a ZMK keyboard pairs; its own computer may pair again), and an
+ * empty profile only advertises for two minutes after it is chosen
+ * (BLE_DIRECT_CLOSED after): open to anyone
  * nearby, so not for long, and not on battery all day. Choosing it again
  * opens it again. Holding a profile's row on the Output screen forgets its
  * computer (ui.c).
@@ -194,7 +195,12 @@ bool ble_direct_may_pair(struct bt_conn *conn) {
     if (bt_conn_get_info(conn, &info) || info.id == BT_ID_DEFAULT) {
         return true; /* the dongle's identity: ZMK's own pairing */
     }
-    return b.on && info.id == b.id && !paired();
+    if (!b.on || info.id != b.id) {
+        return false;
+    }
+    /* Empty, or its own computer pairing again (Android TVs do), as ZMK lets
+     * it (with CONFIG_BT_SMP_ALLOW_UNAUTH_OVERWRITE). */
+    return !paired() || bt_addr_le_is_bonded(info.id, info.le.dst);
 }
 
 /* --- advertising ---------------------------------------------------------------- */
@@ -403,6 +409,18 @@ static void after_computer_fn(struct k_work *w) {
     }
 }
 
+/* As a ZMK keyboard: the computer encrypts by itself (with its keys, or
+ * pairing when it reads the encrypted map). With a security request at once
+ * a Realme TV (Android) never reconnected until forgotten: Android may pair
+ * again on one, which a taken profile refused. Asked only if it hasn't
+ * encrypted after 2 s. */
+static void secure_fn(struct k_work *w) {
+    if (b.computer && !b.encrypted) {
+        bt_conn_set_security(b.computer, BT_SECURITY_L2);
+    }
+}
+static K_WORK_DELAYABLE_DEFINE(secure, secure_fn);
+
 static void on_connected(struct bt_conn *conn, uint8_t err) {
     struct bt_conn_info info;
 
@@ -418,8 +436,8 @@ static void on_connected(struct bt_conn *conn, uint8_t err) {
     b.computer = bt_conn_ref(conn);
     b.encrypted = false;
     k_work_cancel_delayable(&update);
-    bt_conn_set_security(conn, BT_SECURITY_L2); /* its keys, or pair */
-    dongle_advertising();                       /* the dongle's turn, if gone */
+    k_work_reschedule(&secure, K_SECONDS(2));
+    dongle_advertising(); /* the dongle's turn, if gone */
     ui_status_changed();
     LOG_INF("a computer connected");
 }
