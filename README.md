@@ -515,15 +515,28 @@ is the one to keep. In that firmware:
   smooth scroll, zoom, clicks, shortcuts, the jog dial, and the game pad
   as arrows, X, Z, Enter and Esc. No pairing and no driver. The top row
   and Output say **USB** while it is.
-- **Tap the Output tile** to choose **Dongle** or **USB** (kept across
-  restarts). Dongle: the dongle comes first; on a cable beside a connected
+- **No dongle, no cable? Bluetooth.** The touchpad pairs with a computer
+  as a Bluetooth mouse and keyboard of its own (`src/ble_direct.c`,
+  `CONFIG_NEXUS_TOUCHPAD_BLE_DIRECT`), on a second Bluetooth identity, so
+  the dongle's pairing is never touched (ZMK's split code advertises only
+  to the last bond on its identity). Choose Bluetooth on the Output tile:
+  it says **Ready to pair**; on the computer, add a Bluetooth device and
+  pick **NEXUS Touchpad**. Then **Connected**, and the top row says `BT`.
+  Hold the Output tile 1 s to forget that computer and pair another
+  (remove NEXUS Touchpad on the old one too). While the computer isn't
+  there it advertises for it ("Not connected") and the dongle has the
+  touchpad; with the dongle gone too, the computer comes first. The
+  Bluetooth editor's window (Edit from PC) goes first while it is open.
+- **Tap the Output tile** to choose **Dongle**, **USB** or **Bluetooth** (kept
+  across restarts). Dongle: the dongle comes first; on a cable beside a connected
   dongle (charging) nothing goes over USB, and USB only takes over while
   there is no dongle ("USB / No dongle"). USB: whenever the touchpad is
   plugged into a computer it is that computer's, even with the dongle on.
   The dongle's link stays up (the halves never notice) but the touchpad's
   events stop on their way to it (`src/ip_usb_gate.c`). Unplugged, it goes
   back to the dongle until it is plugged in again ("USB / Not plugged in").
-  Whenever USB stops being in charge it first lets go of anything held.
+  Bluetooth likewise, with its paired computer in place of the cable.
+  Whenever a link stops being in charge it first lets go of anything held.
 
 **The dongle** needs one shield and one setting:
 

@@ -59,6 +59,7 @@
 
 #include "ui.h" /* first: NEXUS_DONGLE and NEXUS_HOST_BLE pick the headers below */
 #include "editor_ble.h"
+#include "ble_direct.h"
 #include "usb_direct.h"
 
 #if IS_ENABLED(CONFIG_ZMK_BATTERY_REPORTING)
@@ -758,8 +759,8 @@ static void draw_status(uint16_t bg) {
     char s[8] = "--";
     bool up = false;
 #if NEXUS_DONGLE
-    if (usb_direct_active()) { /* no dongle: the touchpad is the computer's USB device */
-        strcpy(s, "USB");
+    if (usb_direct_out() != OUT_DONGLE) { /* the touchpad is the computer's own device */
+        strcpy(s, usb_direct_out() == OUT_USB ? "USB" : "BT");
         up = true;
     } else {
         strcpy(s, "Dongle");
@@ -1283,16 +1284,33 @@ static void draw_tiles(void) {
 
     tile(out);
 #if NEXUS_DONGLE
-    /* Tap: Dongle or USB (usb_direct.c). Chosen USB goes to the dongle while
-     * unplugged; chosen Dongle goes to USB while there is no dongle. */
-    bool usb = usb_direct_active(), want = usb_direct_preferred();
+    /* Tap: Dongle, USB or Bluetooth (usb_direct.c). Chosen USB goes to the
+     * dongle while unplugged, Bluetooth while its computer isn't there;
+     * Dongle goes to USB while there is no dongle. */
+    enum nexus_out want = usb_direct_choice(), now = usb_direct_out();
+    const char *title = "NEXUS", *badge_s = "N", *sub = "Output";
+    char err[16];
+    bool lit = true;
 
-    badge(out->x + CC_IN, out->y + 12, 36, usb || !want ? C_BLUE : C_FILL, &font_s,
-          want || usb ? "USB" : "N");
-    labels(out, 64, want || usb ? "USB" : "NEXUS",
-           want && !usb  ? "Not plugged in"
-           : !want && usb ? "No dongle"
-                          : "Output");
+    if (want == OUT_BLE) {
+        static const char *const states[] = {"", "Ready to pair", "Not connected", "Connected"};
+        enum ble_direct_state st = ble_direct_state();
+
+        title = "Bluetooth";
+        badge_s = "BT";
+        lit = now == OUT_BLE;
+        sub = st < ARRAY_SIZE(states) ? states[st] : "";
+        if (st == BLE_DIRECT_FAILED) {
+            snprintf(err, sizeof(err), "Failed (%d)", ble_direct_error());
+            sub = err;
+        }
+    } else if (want == OUT_USB || now == OUT_USB) {
+        title = badge_s = "USB";
+        lit = now == OUT_USB;
+        sub = want != OUT_USB ? "No dongle" : lit ? "Output" : "Not plugged in";
+    }
+    badge(out->x + CC_IN, out->y + 12, 36, lit ? C_BLUE : C_FILL, &font_s, badge_s);
+    labels(out, 64, title, sub);
 #else
     bool usb = zmk_endpoint_get_preferred_transport() == ZMK_TRANSPORT_USB;
 
@@ -1902,9 +1920,9 @@ static void draw_pad_status(void) {
 #if NEXUS_DONGLE
     up = dongle_link_up();
     s = up ? "NEXUS connected" : "NEXUS not connected";
-    if (usb_direct_active()) { /* no dongle: the keys go to the computer */
+    if (usb_direct_out() != OUT_DONGLE) { /* the keys go to the computer */
         up = true;
-        s = "USB: arrows, X, Z, Enter, Esc";
+        s = "Arrows, X, Z, Enter, Esc";
     }
 #endif
     rrect(20, 42, 8, 8, 64, up ? C_GREEN : C_GRAY3, C_BLACK);
@@ -2896,7 +2914,10 @@ static int ui_settings_set(const char *name, size_t len, settings_read_cb read_c
         nexus_smooth_motion = v != 0;
     } else if (settings_name_steq(name, "output", NULL) && len == sizeof(v) &&
                read_cb(cb_arg, &v, sizeof(v)) == sizeof(v)) {
-        usb_direct_prefer(v != 0); /* the Output tile's Dongle or USB */
+        /* The Output tile's choice: Dongle, USB or Bluetooth. */
+        usb_direct_choose(v < OUT_COUNT && (v != OUT_BLE || NEXUS_BLE_DIRECT)
+                              ? v
+                              : OUT_DONGLE);
     } else if (settings_name_steq(name, "orient", NULL) && len == sizeof(v) &&
                read_cb(cb_arg, &v, sizeof(v)) == sizeof(v) && v < ORIENT_COUNT) {
         nexus_orient = v; /* the touch turns at once; the screen on the UI queue */
@@ -3156,11 +3177,13 @@ static void tap(enum target t) {
         zmk_endpoint_toggle_preferred_transport();
 #elif IS_ENABLED(CONFIG_NEXUS_TOUCHPAD_USB_DIRECT)
     {
-        bool usb = !usb_direct_preferred();
+        /* Dongle, USB, Bluetooth (if built), round. */
+        uint8_t next = (usb_direct_choice() + 1) %
+                       (NEXUS_BLE_DIRECT ? OUT_COUNT : OUT_BLE);
 
-        usb_direct_prefer(usb);
+        usb_direct_choose(next);
 #if IS_ENABLED(CONFIG_SETTINGS)
-        settings_save_one("nexus_ui/output", &usb, sizeof(usb));
+        settings_save_one("nexus_ui/output", &next, sizeof(next));
 #endif
         ui_status_changed(); /* the tiles and the top row */
     }
@@ -3246,7 +3269,12 @@ static void tap(enum target t) {
 /* A finger held still on the Bluetooth tile: forget the device paired on
  * this profile (ZMK's "clear bonds"), so another one can pair. */
 static void forget_work_fn(struct k_work *work) {
-    if (!panel || !pt.down || pt.target != T_BT) {
+    if (!panel || !pt.down || (pt.target != T_BT && pt.target != T_OUTPUT)) {
+        return;
+    }
+    if (pt.target == T_OUTPUT) { /* on Bluetooth: forget its computer, pair another */
+        pt.target = T_DONE;
+        ble_direct_forget();
         return;
     }
     pt.target = T_DONE;
@@ -3469,7 +3497,8 @@ static void panel_touch(uint8_t id, enum ui_touch phase, int16_t x, int16_t y) {
         if (pt.target == T_SPEED || pt.target == T_SCROLL) {
             slide_pref(pt.target == T_SPEED ? 0 : 1, x); /* a tap on the track jumps there */
         }
-        if (pt.target == T_BT) {
+        if (pt.target == T_BT ||
+            (pt.target == T_OUTPUT && usb_direct_choice() == OUT_BLE)) {
             k_work_reschedule_for_queue(&ui_q, &forget_work, K_MSEC(FORGET_MS));
         }
         break;

@@ -39,6 +39,7 @@
 
 #include <zmk/events/split_peripheral_status_changed.h>
 
+#include "ble_direct.h"
 #include "deck.h"
 #include "editor_ble.h"
 #include "ui.h"
@@ -230,6 +231,7 @@ int editor_ble_open(void) {
     s.old_pairing = false;
     s.tries = s.drops = 0;
     s.why = EDITOR_BLE_WHY_NONE;
+    bt_le_adv_stop(); /* Bluetooth direct's, if it runs: the window goes first */
     err = start_advertising();
     if (err) {
         LOG_ERR("editor advertising failed (%d)", err);
@@ -317,8 +319,9 @@ static void after_computer_fn(struct k_work *w) {
 static void on_connected(struct bt_conn *conn, uint8_t err) {
     struct bt_conn_info info;
 
-    if (err || bt_conn_get_info(conn, &info) || info.role != BT_CONN_ROLE_PERIPHERAL) {
-        return;
+    if (err || bt_conn_get_info(conn, &info) || info.role != BT_CONN_ROLE_PERIPHERAL ||
+        info.id != BT_ID_DEFAULT) {
+        return; /* another identity: Bluetooth direct's computer (ble_direct.c) */
     }
     if (advertising && !s.computer) { /* ours: only the window advertises now */
         advertising = false;          /* a connection ends connectable advertising */
@@ -389,10 +392,13 @@ BT_CONN_CB_DEFINE(editor_ble_conn_cb) = {
     .security_changed = on_security,
 };
 
-/* No pairing for the computer: only the dongle bonds (see the top). */
+/* No pairing for the editor's computer: only the dongle bonds here (see the
+ * top). Bluetooth direct's computer, on its own identity, only while that
+ * is open to one (ble_direct.c). */
 static enum bt_security_err pairing_accept(struct bt_conn *conn,
                                            const struct bt_conn_pairing_feat *const feat) {
-    return conn == s.computer ? BT_SECURITY_ERR_PAIR_NOT_ALLOWED : BT_SECURITY_ERR_SUCCESS;
+    return conn == s.computer || !ble_direct_may_pair(conn) ? BT_SECURITY_ERR_PAIR_NOT_ALLOWED
+                                                            : BT_SECURITY_ERR_SUCCESS;
 }
 
 static struct bt_conn_auth_cb auth = {

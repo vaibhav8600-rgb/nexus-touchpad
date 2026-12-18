@@ -1,7 +1,7 @@
 /*
  * On the touchpad, in front of its link to the dongle (the input split in
- * nexus_touchpad_dongle.overlay): while USB direct is in charge
- * (usb_direct.c), the touchpad's events stop here, so the dongle's computer
+ * nexus_touchpad_dongle.overlay): while USB or Bluetooth direct is in
+ * charge (usb_direct.c), the touchpad's events stop here, so the dongle's computer
  * never gets them twice. The link itself stays up.
  */
 #define DT_DRV_COMPAT nexus_input_processor_usb_gate
@@ -16,7 +16,7 @@
 static int usb_gate_handle_event(const struct device *dev, struct input_event *event,
                                  uint32_t param1, uint32_t param2,
                                  struct zmk_input_processor_state *state) {
-    return usb_direct_active() ? ZMK_INPUT_PROC_STOP : ZMK_INPUT_PROC_CONTINUE;
+    return usb_direct_out() != OUT_DONGLE ? ZMK_INPUT_PROC_STOP : ZMK_INPUT_PROC_CONTINUE;
 }
 
 static const struct zmk_input_processor_driver_api usb_gate_api = {

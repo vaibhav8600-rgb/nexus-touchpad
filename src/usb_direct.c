@@ -6,13 +6,14 @@
  *
  * It listens to the same input events the dongle gets (movement, wheels,
  * buttons, the pinch's Ctrl, the shortcut pad's key lanes, the game pad)
- * and only sends them while it is in charge: plugged into a computer by USB
- * and either chosen (the Output tile) or no dongle connected. Chosen, the
- * dongle's link stays up (the halves never notice) but gets nothing:
- * ip_usb_gate.c stops the touchpad's events on their way to it. Not chosen,
- * the dongle comes first: plugged in to charge beside it, this sends
- * nothing. Whenever this stops being in charge, everything held here is
- * let go first.
+ * and only sends them while it is in charge (st.out): over USB while
+ * plugged into a computer and either chosen (the Output tile) or no dongle
+ * connected; over Bluetooth (ble_direct.c) while chosen and its paired
+ * computer is connected. Then the dongle's link stays up (the halves never
+ * notice) but gets nothing: ip_usb_gate.c stops the touchpad's events on
+ * their way to it. Chosen Dongle, the dongle comes first: plugged in to
+ * charge beside it, this sends nothing. Whenever a link stops being in
+ * charge, everything held on it is let go first.
  */
 #include <errno.h>
 #include <string.h>
@@ -35,6 +36,7 @@
 #include "editor_ble.h"
 #include "gamepad.h"
 #include "ui.h"
+#include "ble_direct.h"
 #include "usb_direct.h"
 
 LOG_MODULE_REGISTER(usb_direct, LOG_LEVEL_INF);
@@ -44,8 +46,9 @@ enum { ID_KEYS = 1, ID_MEDIA = 2, ID_MOUSE = 3 };
 /* Keyboard, media keys and mouse, as ZMK's own (app/include/zmk/hid.h), so
  * every computer treats it as it treats the dongle. The mouse's wheels go
  * in 1/16 notch when the computer sets the resolution multiplier (Windows,
- * Linux): smooth scrolling. Items Zephyr has no macro for are raw bytes. */
-static const uint8_t report_desc[] = {
+ * Linux): smooth scrolling. Items Zephyr has no macro for are raw bytes.
+ * Bluetooth's report map too (ble_direct.c). */
+const uint8_t usb_direct_report_desc[] = {
     HID_USAGE_PAGE(HID_USAGE_GEN_DESKTOP),
     HID_USAGE(HID_USAGE_GEN_DESKTOP_KEYBOARD),
     HID_COLLECTION(HID_COLLECTION_APPLICATION),
@@ -143,6 +146,8 @@ static const uint8_t report_desc[] = {
     HID_END_COLLECTION,
 };
 
+const size_t usb_direct_report_desc_len = sizeof(usb_direct_report_desc);
+
 struct keys_report {
     uint8_t id, mods, reserved, keys[6];
 } __packed;
@@ -170,15 +175,15 @@ static K_MUTEX_DEFINE(lock);
 
 static struct {
     bool configured, suspended; /* USB's state */
-    bool prefer;                /* chosen on the Output tile */
-    bool active;                /* in charge: configured, and chosen or no dongle */
+    enum nexus_out choice;      /* chosen on the Output tile */
+    enum nexus_out out;         /* in charge now */
     uint32_t lane[NEXUS_LANES]; /* the shortcut pad's keys: a HID usage each, or 0 */
     bool pad[PAD_COUNT];        /* game pad buttons held */
     bool ctrl;                  /* the pinch's Ctrl (INPUT_BTN_5) */
     uint8_t buttons;            /* left, right, middle */
     int32_t x, y;               /* movement not sent yet */
     int32_t wheel, pan;         /* scroll not sent yet, in UNITS x the host's multiplier */
-    uint8_t res;                /* the host's multipliers - 1: wheel low nibble, pan high */
+    uint8_t res[OUT_COUNT];     /* each host's multipliers - 1: wheel low nibble, pan high */
     struct keys_report keys;    /* as last sent */
     uint16_t media;
     uint8_t sent_buttons;
@@ -192,12 +197,12 @@ static bool dongle_up(void) {
 #endif
 }
 
-bool usb_direct_active(void) {
-    return st.active;
+enum nexus_out usb_direct_out(void) {
+    return st.out;
 }
 
-bool usb_direct_preferred(void) {
-    return st.prefer;
+enum nexus_out usb_direct_choice(void) {
+    return st.choice;
 }
 
 bool usb_direct_plugged(void) {
@@ -207,6 +212,9 @@ bool usb_direct_plugged(void) {
 /* --- reports --------------------------------------------------------------- */
 
 static int send(const void *report, size_t len) {
+    if (st.out == OUT_BLE) {
+        return ble_direct_send(report, len);
+    }
     if (!st.configured || st.suspended) {
         return -ENODEV;
     }
@@ -287,7 +295,7 @@ static void flush(void) {
     }
 }
 
-/* Nothing held on this computer any more: before the dongle takes over. */
+/* Nothing held on this computer any more: before another link takes over. */
 static void let_go(void) {
     memset(st.lane, 0, sizeof(st.lane));
     memset(st.pad, 0, sizeof(st.pad));
@@ -301,7 +309,7 @@ static void let_go(void) {
 
 /* The host's multiplier for the wheel (pan: true), 1 to 16. */
 static int mult(bool pan) {
-    return ((st.res >> (pan ? 4 : 0)) & 0x0F) + 1;
+    return ((st.res[st.out] >> (pan ? 4 : 0)) & 0x0F) + 1;
 }
 
 static void take(const struct input_event *e) {
@@ -340,7 +348,7 @@ static void on_input(struct input_event *e, void *user_data) {
     ARG_UNUSED(user_data);
     k_mutex_lock(&lock, K_FOREVER);
     take(e); /* kept while the dongle has it too: a key let go later lets go here */
-    if (!st.active) {
+    if (st.out == OUT_DONGLE) {
         st.x = st.y = st.wheel = st.pan = 0;
     } else if (e->sync) {
         flush();
@@ -354,17 +362,21 @@ INPUT_CALLBACK_DEFINE(DEVICE_DT_GET(DT_NODELABEL(touch)), on_input, NULL);
 
 static void recheck_fn(struct k_work *w) {
     ARG_UNUSED(w);
-    k_mutex_lock(&lock, K_FOREVER);
-    bool now = st.configured && (st.prefer || !dongle_up());
-    bool changed = now != st.active;
+    static const char *const names[] = {"the dongle", "USB", "Bluetooth"};
 
-    if (changed && st.active) {
-        let_go();
+    k_mutex_lock(&lock, K_FOREVER);
+    enum nexus_out now = st.choice == OUT_BLE && ble_direct_ready() ? OUT_BLE
+                         : st.configured && (st.choice == OUT_USB || !dongle_up()) ? OUT_USB
+                                                                                    : OUT_DONGLE;
+    enum nexus_out was = st.out;
+
+    if (now != was && was != OUT_DONGLE) {
+        let_go(); /* on the link that is going */
     }
-    st.active = now;
+    st.out = now;
     k_mutex_unlock(&lock);
-    if (changed) {
-        LOG_INF("%s", now ? "USB: talking to the computer" : "USB: stepped aside");
+    if (now != was) {
+        LOG_INF("output: %s", names[now]);
         ui_status_changed();
     }
 }
@@ -373,9 +385,33 @@ static void recheck_fn(struct k_work *w) {
  * event can come before editor_ble.c has seen the link). */
 static K_WORK_DELAYABLE_DEFINE(recheck, recheck_fn);
 
-void usb_direct_prefer(bool usb) {
-    st.prefer = usb;
+/* Bluetooth starts before (it is only in charge once its computer is
+ * there) and stops after: anything held there is let go first. */
+void usb_direct_choose(enum nexus_out choice) {
+    st.choice = choice;
+    if (choice == OUT_BLE) {
+        ble_direct_enable(true);
+    }
     recheck_fn(NULL); /* at once: the tile shows the result */
+    if (choice != OUT_BLE) {
+        ble_direct_enable(false);
+    }
+}
+
+void usb_direct_recheck(void) {
+    k_work_reschedule(&recheck, K_MSEC(20));
+}
+
+uint8_t usb_direct_res(enum nexus_out out) {
+    return st.res[out];
+}
+
+void usb_direct_set_res(enum nexus_out out, uint8_t res) {
+    k_mutex_lock(&lock, K_FOREVER);
+    st.res[out] = res;
+    st.wheel = st.pan = 0; /* counted at the old multiplier */
+    k_mutex_unlock(&lock);
+    LOG_INF("%s: scroll in 1/%d notch", out == OUT_BLE ? "Bluetooth" : "USB", (res & 0x0F) + 1);
 }
 
 void usb_direct_status(enum usb_dc_status_code status, const uint8_t *param) {
@@ -429,7 +465,7 @@ static int get_report(const struct device *dev, struct usb_setup_packet *setup, 
         return -ENOTSUP;
     }
     res[0] = ID_MOUSE;
-    res[1] = st.res;
+    res[1] = st.res[OUT_USB];
     *data = res;
     *len = sizeof(res);
     return 0;
@@ -441,11 +477,7 @@ static int set_report(const struct device *dev, struct usb_setup_packet *setup, 
     if (setup->wValue != (FEATURE | ID_MOUSE) || *len != 2) {
         return -ENOTSUP;
     }
-    k_mutex_lock(&lock, K_FOREVER);
-    st.res = (*data)[1];
-    st.wheel = st.pan = 0; /* counted at the old multiplier */
-    k_mutex_unlock(&lock);
-    LOG_INF("USB: scroll in 1/%d notch", mult(false));
+    usb_direct_set_res(OUT_USB, (*data)[1]);
     return 0;
 }
 
@@ -462,7 +494,7 @@ static int usb_direct_init(void) {
         LOG_ERR("no HID_0");
         return 0;
     }
-    usb_hid_register_device(hid, report_desc, sizeof(report_desc), &ops);
+    usb_hid_register_device(hid, usb_direct_report_desc, sizeof(usb_direct_report_desc), &ops);
     usb_hid_init(hid);
     return 0;
 }
