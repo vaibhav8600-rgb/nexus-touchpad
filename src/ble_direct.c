@@ -1,22 +1,25 @@
 /*
- * Bluetooth direct: chosen on the Output tile, the touchpad pairs with a
- * computer as a Bluetooth mouse and keyboard of its own (HID over GATT, as
- * ZMK's hog.c, with usb_direct.c's reports), beside its link to the dongle.
+ * Bluetooth direct: chosen on the Output screen, the touchpad pairs with a
+ * computer (or a TV) as a Bluetooth mouse and keyboard of its own (HID over
+ * GATT, as ZMK's hog.c, with usb_direct.c's reports), beside its link to
+ * the dongle. Five profiles, one computer each, one in use at a time.
  *
- * On a second Bluetooth identity (an address of its own). ZMK's split code
- * advertises only to the last bond on the first identity: a computer bonded
- * there could take the dongle's place. Its own identity keeps the two apart,
- * so forgetting either never touches the other. (On the dongle a second
- * identity couldn't advertise while it scanned for the halves; the touchpad
- * never scans.)
+ * Each profile is a Bluetooth identity of its own (an address): profile p
+ * is identity p + 1. ZMK's split code advertises only to the last bond on
+ * the first identity, so a computer bonded there could take the dongle's
+ * place; and with an address each, a computer only ever sees its own
+ * profile advertise, so two never fight over the touchpad. (On the dongle a
+ * second identity couldn't advertise while it scanned for the halves; the
+ * touchpad never scans.)
  *
  * There is one advertiser. While this is chosen and its computer is not
  * connected, it advertises for it, so the dongle, if gone too, waits until
  * the computer is there; then the dongle gets its advertising back. The
  * Bluetooth editor's window, while open, goes first.
  *
- * Pairing: only while chosen and no computer is paired yet (Just Works, as
- * a ZMK keyboard pairs). Holding the Output tile forgets it (ui.c).
+ * Pairing: only on the profile in use while it has no computer (Just
+ * Works, as a ZMK keyboard pairs). Holding a profile's row on the Output
+ * screen forgets its computer (ui.c).
  *
  * ZMK's split peripheral takes every connection for the dongle's: after
  * this computer leaves it advertises to the dongle it still has. As
@@ -42,7 +45,8 @@
 LOG_MODULE_REGISTER(ble_direct, LOG_LEVEL_INF);
 
 static struct {
-    int id;          /* our identity, -1 until made */
+    int prof;        /* the profile in use */
+    int id;          /* its identity (prof + 1), -1 until made */
     bool on;         /* chosen */
     bool advertising, encrypted;
     int err;         /* the last advertising failure */
@@ -164,22 +168,24 @@ static void count_bond(const struct bt_bond_info *info, void *n) {
     (*(int *)n)++;
 }
 
-static bool paired(void) {
+bool ble_direct_paired(int profile) {
     int n = 0;
 
-    if (b.id >= 0) {
-        bt_foreach_bond(b.id, count_bond, &n);
-    }
+    bt_foreach_bond(profile + 1, count_bond, &n);
     return n > 0;
+}
+
+static bool paired(void) {
+    return ble_direct_paired(b.prof);
 }
 
 bool ble_direct_may_pair(struct bt_conn *conn) {
     struct bt_conn_info info;
 
-    if (bt_conn_get_info(conn, &info) || b.id < 0 || info.id != b.id) {
+    if (bt_conn_get_info(conn, &info) || info.id == BT_ID_DEFAULT) {
         return true; /* the dongle's identity: ZMK's own pairing */
     }
-    return b.on && !paired();
+    return b.on && info.id == b.id && !paired();
 }
 
 /* --- advertising ---------------------------------------------------------------- */
@@ -220,13 +226,22 @@ static void dongle_advertising(void) {
     }
 }
 
-/* Make our identity once: Zephyr keeps it with the bonds. */
-static int make_identity(void) {
+/* Make identities up to id once each (Zephyr keeps them with the bonds):
+ * they come in order, so a profile's identity is always the same one. */
+static int make_identity(int id) {
     bt_addr_le_t addrs[CONFIG_BT_ID_MAX];
     size_t n = ARRAY_SIZE(addrs);
 
     bt_id_get(addrs, &n);
-    return n >= 2 ? 1 : bt_id_create(NULL, NULL);
+    while ((int)n <= id) {
+        int made = bt_id_create(NULL, NULL);
+
+        if (made < 0) {
+            return made;
+        }
+        n = made + 1;
+    }
+    return id;
 }
 
 static void update_fn(struct k_work *w);
@@ -235,12 +250,12 @@ static K_WORK_DELAYABLE_DEFINE(update, update_fn);
 /* Advertise for the computer while that is wanted; again every few
  * seconds, in case another stopped ours (ZMK's, the editor's). */
 static void update_fn(struct k_work *w) {
-    if (b.on && b.id < 0) {
+    if (b.on && b.id != b.prof + 1) {
         if (!bt_is_ready()) {
             k_work_reschedule(&update, K_SECONDS(1));
             return;
         }
-        int id = make_identity();
+        int id = make_identity(b.prof + 1);
 
         if (id < 0) {
             LOG_ERR("no identity of its own (%d)", id);
@@ -288,13 +303,35 @@ void ble_direct_enable(bool on) {
     k_work_reschedule(&update, K_MSEC(on ? 500 : 0));
 }
 
-void ble_direct_forget(void) {
-    if (b.id < 0) {
+void ble_direct_set_profile(int profile) {
+    if (profile < 0 || profile >= BLE_DIRECT_PROFILES || profile == b.prof) {
         return;
     }
-    LOG_INF("forgetting the computer");
-    bt_unpair(b.id, NULL); /* drops its link too */
-    k_work_reschedule(&update, K_MSEC(300));
+    b.prof = profile;
+    b.id = -1; /* its identity, made if new, at the update */
+    b.err = 0;
+    if (b.computer) {
+        bt_conn_disconnect(b.computer, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
+    }
+    if (b.on) {
+        b.advertising = false; /* the old profile's: the update restarts it as this one */
+        k_work_reschedule(&update, K_MSEC(100));
+    }
+}
+
+int ble_direct_profile(void) {
+    return b.prof;
+}
+
+void ble_direct_forget(int profile) {
+    if (profile < 0 || profile >= BLE_DIRECT_PROFILES) {
+        return;
+    }
+    LOG_INF("forgetting BT %d's computer", profile + 1);
+    bt_unpair(profile + 1, NULL); /* drops its link too */
+    if (b.on && profile == b.prof) {
+        k_work_reschedule(&update, K_MSEC(300));
+    }
 }
 
 enum ble_direct_state ble_direct_state(void) {
@@ -339,12 +376,12 @@ static void after_computer_fn(struct k_work *w) {
 static void on_connected(struct bt_conn *conn, uint8_t err) {
     struct bt_conn_info info;
 
-    if (err || b.id < 0 || bt_conn_get_info(conn, &info) || info.id != b.id ||
+    if (err || bt_conn_get_info(conn, &info) || info.id == BT_ID_DEFAULT ||
         info.role != BT_CONN_ROLE_PERIPHERAL) {
         return; /* the dongle's, or the editor's */
     }
     b.advertising = false; /* a connection ends connectable advertising */
-    if (!b.on || b.computer) {
+    if (!b.on || b.computer || info.id != b.id) { /* late, for a profile left behind */
         bt_conn_disconnect(conn, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
         return;
     }

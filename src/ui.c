@@ -87,6 +87,7 @@
 #include "deck.h"
 #include "dial.h"
 #include "gamepad.h"
+#include "remote.h"
 #include "font_aa.h"
 #include "icons_aa.h"
 #include "layout.h"
@@ -206,7 +207,7 @@ static volatile bool ready;
 static volatile bool panel;  /* the control center is up (or about to be drawn) */
 static uint8_t shown_mode;   /* enum gesture_mode in the pill */
 static uint8_t level = CONFIG_NEXUS_TOUCHPAD_BL_FULL; /* brightness, percent */
-enum page { PAGE_CC, PAGE_SETTINGS, PAGE_DECK, PAGE_EDIT, PAGE_LINK };
+enum page { PAGE_CC, PAGE_SETTINGS, PAGE_DECK, PAGE_EDIT, PAGE_LINK, PAGE_OUTPUT };
 static uint8_t page;       /* which page of the panel is up */
 static bool deck;          /* the shortcut pad, not the trackpad, is underneath */
 static uint8_t deck_page;  /* its page last shown */
@@ -1289,14 +1290,15 @@ static void draw_tiles(void) {
      * Dongle goes to USB while there is no dongle. */
     enum nexus_out want = usb_direct_choice(), now = usb_direct_out();
     const char *title = "NEXUS", *badge_s = "N", *sub = "Output";
-    char err[16];
+    char err[16], name[16];
     bool lit = true;
 
     if (want == OUT_BLE) {
         static const char *const states[] = {"", "Ready to pair", "Not connected", "Connected"};
         enum ble_direct_state st = ble_direct_state();
 
-        title = "Bluetooth";
+        snprintf(name, sizeof(name), "Bluetooth %d", ble_direct_profile() + 1);
+        title = name;
         badge_s = "BT";
         lit = now == OUT_BLE;
         sub = st < ARRAY_SIZE(states) ? states[st] : "";
@@ -1673,11 +1675,11 @@ static int slot_at(int x, int y) {
     return -1;
 }
 
-/* One dot per page: the trackpad, the shortcut pages, the dial and the game
- * pad, the one showing white. */
+/* One dot per page: the trackpad, the shortcut pages, the dial, the game
+ * pad and the TV remote, the one showing white. */
 static void draw_dots(void) {
     /* Picking: one dot per catalog page. */
-    int n = pick_slot >= 0 ? deck_page_count : deck_page_count + 3;
+    int n = pick_slot >= 0 ? deck_page_count : deck_page_count + 4;
     int on = pick_slot >= 0 ? deck_page : deck_page + 1, x0 = L->dots_cx - (n - 1) * 7 - 4;
 
     for (int i = 0; i < n; i++) {
@@ -1788,7 +1790,18 @@ static int tri_ink(int u16, int v16, int tip16, int len16, int half16) {
     return CLAMP((tip16 - u16) * half16 / len16 - v16 + 8, 0, 16);
 }
 
-enum gp_glyph { G_NONE, G_LETTER, G_GRID, G_CHEVRON, G_PLAY };
+enum gp_glyph {
+    G_NONE, G_LETTER, G_GRID, G_CHEVRON, G_PLAY,
+    /* the TV remote's */
+    G_POWER, G_SEARCH, G_MENU, G_HOME, G_MINUS, G_PLUS, G_MUTE,
+};
+
+/* A ring of radius r16 and width w16 round (cx, cy), all in 1/16 px: ink 0-16. */
+static int ring_ink(int px, int py, int cx, int cy, int r16, int w16) {
+    int x = px * 16 + 8 - cx, y = py * 16 + 8 - cy;
+
+    return CLAMP(w16 / 2 + 8 - abs((int)isqrt(x * x + y * y) - r16), 0, 16);
+}
 
 struct gp_round {
     int r;
@@ -1820,6 +1833,37 @@ static int glyph_ink(const struct gp_round *b, int px, int py) {
                    seg_ink(px, py, c - 72, c, c + 48, c + 136, 56));
     case G_PLAY: /* Start */
         return tri_ink(px * 16 + 8 - c + 40, abs(py * 16 + 8 - c), 168, 240, 144);
+    case G_POWER: { /* a ring open at the top, a stroke down into it */
+        int top = py * 16 + 8 - c < -48 && abs(px * 16 + 8 - c) < 80;
+
+        return MAX(top ? 0 : ring_ink(px, py, c, c + 16, 128, 36),
+                   seg_ink(px, py, c, c - 152, c, c - 16, 36));
+    }
+    case G_SEARCH: /* a lens and its handle */
+        return MAX(ring_ink(px, py, c - 24, c - 24, 88, 36),
+                   seg_ink(px, py, c + 48, c + 48, c + 120, c + 120, 44));
+    case G_MENU: /* three lines */
+        return MAX(MAX(seg_ink(px, py, c - 112, c - 80, c + 112, c - 80, 36),
+                       seg_ink(px, py, c - 112, c, c + 112, c, 36)),
+                   seg_ink(px, py, c - 112, c + 80, c + 112, c + 80, 36));
+    case G_HOME: /* a roof on a box */
+        return MAX(MAX(seg_ink(px, py, c - 136, c - 8, c, c - 136, 36),
+                       seg_ink(px, py, c, c - 136, c + 136, c - 8, 36)),
+                   MAX(MAX(seg_ink(px, py, c - 88, c - 48, c - 88, c + 120, 36),
+                           seg_ink(px, py, c + 88, c - 48, c + 88, c + 120, 36)),
+                       seg_ink(px, py, c - 88, c + 120, c + 88, c + 120, 36)));
+    case G_MINUS:
+        return seg_ink(px, py, c - 104, c, c + 104, c, 40);
+    case G_PLUS:
+        return MAX(seg_ink(px, py, c - 104, c, c + 104, c, 40),
+                   seg_ink(px, py, c, c - 104, c, c + 104, 40));
+    case G_MUTE: { /* a speaker, crossed out */
+        int x = px * 16 + 8 - c, y = abs(py * 16 + 8 - c);
+        int cone = x >= -136 && x <= -8 && y <= (x < -72 ? 48 : 48 + (x + 72) * 72 / 64) ? 16 : 0;
+
+        return MAX(cone, MAX(seg_ink(px, py, c + 32, c - 64, c + 136, c + 40, 32),
+                             seg_ink(px, py, c + 32, c + 40, c + 136, c - 64, 32)));
+    }
     default:
         return 0;
     }
@@ -1846,10 +1890,24 @@ static uint16_t round_px(int px, int py, const void *p) {
     return mix(mix(ink, c, glyph_ink(b, px, py)), C_BLACK, cov);
 }
 
+/* What a D-pad shows: the held quarters (a bit each, PAD_UP to PAD_RIGHT),
+ * its core's radius, and on the TV remote an OK in the core. */
+struct dpad {
+    uint16_t down;
+    int core;
+    const char *ok; /* NULL: the game pad's sunk core */
+    bool ok_down;
+    int lx, ly;
+};
+
+#define M_OK RGB(58, 58, 62) /* the TV remote's OK, a step up from the glass */
+
 /* The D-pad: a glass disc in four quarters, the held one lit, an arrow in
- * each, a sunk core. */
+ * each, a sunk core (or OK). */
 static uint16_t dpad_px(int px, int py, const void *p) {
-    uint16_t down = *(const uint16_t *)p;
+    const struct dpad *q = p;
+    uint16_t down = q->down;
+    int core = q->core;
     int dx = px * 16 + 8 - GD_R * 16, dy = py * 16 + 8 - GD_R * 16;
     int d = isqrt(dx * dx + dy * dy), cov = CLAMP(GD_R * 16 + 8 - d, 0, 16);
 
@@ -1861,15 +1919,20 @@ static uint16_t dpad_px(int px, int py, const void *p) {
     bool held = down & BIT(way);
     uint16_t c = shade(M_TOP, M_BOT, px, py, 2 * GD_R);
 
-    if (held && d > GD_CORE * 16) {
+    if (held && d > core * 16) {
         c = mix(C_WHITE, c, 5);
     }
-    if (d > GD_CORE * 16) { /* dividers along the diagonals */
+    if (d > core * 16) { /* dividers along the diagonals */
         int line = abs(abs(dx) - abs(dy)) * 181 / 256;
 
         c = mix(M_DIV, c, CLAMP(20 - line, 0, 12));
     }
-    c = mix(M_CORE, c, CLAMP(GD_CORE * 16 + 8 - d, 0, 16));
+    c = mix(!q->ok ? M_CORE : q->ok_down ? M_DOWN : M_OK, c, CLAMP(core * 16 + 8 - d, 0, 16));
+    if (q->ok && d < core * 16) {
+        int a = text_ink(&font_m, q->ok, 0, q->lx, q->ly, px, py);
+
+        c = mix(q->ok_down ? M_INK : C_WHITE, c, a + (a >> 3));
+    }
     c = mix(shade(M_RIM_TOP, M_RIM_BOT, px, py, 2 * GD_R), c, CLAMP(d - (GD_R * 16 - 24), 0, 16));
     c = mix(held ? C_WHITE : M_ARROW, c,
             tri_ink(vert ? abs(dy) : abs(dx), vert ? abs(dx) : abs(dy), (GD_R - 17) * 16, 14 * 16,
@@ -1896,7 +1959,7 @@ static void draw_pad_btn(int b) {
     bool on = pad_down & BIT(b);
 
     if (b <= PAD_RIGHT) {
-        uint16_t d = pad_down;
+        const struct dpad d = {pad_down, GD_CORE};
 
         paint(GD_X - GD_R, GD_Y - GD_R, 2 * GD_R, 2 * GD_R, dpad_px, &d);
     } else if (b == PAD_A) {
@@ -2054,6 +2117,312 @@ static bool pad_touch(uint8_t id, enum ui_touch phase, int16_t x, int16_t y) {
     }
     return true;
 }
+
+/* --- TV remote: the shortcut pad's last page ------------------------------------ */
+
+/*
+ * Android TV's remote (remote.h): Power, Search and Menu at the top, the
+ * game pad's D-pad with OK in its core, Back, Home and Play, then volume.
+ * The same glass as the game pad. One finger: a button is held as long as
+ * it is (a held arrow repeats on the TV), and a finger rolls from one
+ * D-pad direction to the next. Elsewhere a finger turns the page or pulls
+ * the control center.
+ */
+#define REMOTE_PAGE (deck_page_count + 2) /* last: after the game pad */
+#define RM_CORE 36
+
+struct rm_spot {
+    int16_t x, y, r;
+};
+
+/* Upright and on its side. The D-pad's four and OK share its centre. */
+#define RM_DPAD(x, y) {x, y, GD_R}, {x, y, GD_R}, {x, y, GD_R}, {x, y, GD_R}, {x, y, RM_CORE}
+static const struct rm_spot rm_at[2][RM_COUNT] = {
+    {RM_DPAD(160, 250), {80, 96, 22}, {160, 96, 22}, {240, 96, 22}, {80, 372, 24},
+     {160, 372, 24}, {240, 372, 24}, {100, 426, 20}, {160, 426, 20}, {220, 426, 20}},
+    {RM_DPAD(130, 184), {300, 90, 22}, {370, 90, 22}, {440, 90, 22}, {300, 174, 24},
+     {370, 174, 24}, {440, 174, 24}, {300, 240, 20}, {370, 240, 20}, {440, 240, 20}},
+};
+#undef RM_DPAD
+
+static uint16_t rm_down; /* buttons held: drawn lit */
+static uint8_t rm_id = GP_NO_ID;
+static int8_t rm_btn = GP_NONE;
+
+static bool remote_shown(void) {
+    return panel && page == PAGE_DECK && deck_page == REMOTE_PAGE;
+}
+
+static void draw_rm_btn(int b) {
+    if (!remote_shown() || b < 0 || b >= RM_COUNT) {
+        return;
+    }
+    const struct rm_spot *s = &rm_at[UI_LANDSCAPE][b];
+
+    if (b <= RM_OK) {
+        const struct dpad d = {rm_down & 0x0F, RM_CORE, "OK", rm_down & BIT(RM_OK),
+                               GD_R - text_w(&font_m, "OK", 0) / 2, text_y(&font_m, GD_R)};
+
+        paint(s->x - GD_R, s->y - GD_R, 2 * GD_R, 2 * GD_R, dpad_px, &d);
+    } else {
+        static const uint8_t glyphs[] = {G_POWER, G_SEARCH, G_MENU, G_CHEVRON, G_HOME,
+                                         G_PLAY,  G_MINUS,  G_MUTE, G_PLUS};
+
+        draw_round(s->x, s->y, s->r, glyphs[b - RM_POWER], NULL, rm_down & BIT(b));
+    }
+}
+
+/* Under the title: where the keys go. */
+static void draw_remote_status(void) {
+    char s[32] = "To the connected device";
+    bool up = true;
+
+#if NEXUS_DONGLE
+    enum nexus_out o = usb_direct_out();
+
+    if (o == OUT_BLE) {
+        snprintf(s, sizeof(s), "Bluetooth %d connected", ble_direct_profile() + 1);
+    } else if (o == OUT_USB) {
+        strcpy(s, "USB connected");
+    } else {
+        up = dongle_link_up();
+        strcpy(s, up ? "Through the NEXUS dongle" : "NEXUS not connected");
+    }
+#endif
+    rrect(20, 42, 8, 8, 64, up ? C_GREEN : C_GRAY3, C_BLACK);
+    text(34, text_y(&font_s, 46), 220, AL_LEFT, &font_s, s, 0, C_GRAY, C_BLACK);
+}
+
+static void draw_remote(void) {
+    page = PAGE_DECK; /* first: draw_rm_btn draws only on this page */
+    const struct rm_spot *s = rm_at[UI_LANDSCAPE];
+    struct box holes[RM_COUNT - RM_OK];
+    int n = 0;
+
+    holes[n++] = (struct box){s[RM_UP].x - GD_R, s[RM_UP].y - GD_R, 2 * GD_R, 2 * GD_R};
+    for (int b = RM_POWER; b < RM_COUNT; b++) {
+        holes[n++] = (struct box){s[b].x - s[b].r, s[b].y - s[b].r, 2 * s[b].r, 2 * s[b].r};
+    }
+    fill_except(0, 0, UI_W, UI_H, C_BLACK, holes, n);
+    text(20, text_y(&font_m, 22), 120, AL_LEFT, &font_m, "TV Remote", 0, C_WHITE, C_BLACK);
+    rrect(UI_W - 16 - 36, 8, 36, 4, 32, C_GRAY, C_BLACK); /* pull the control center */
+    draw_remote_status();
+    draw_rm_btn(RM_OK);
+    for (int b = RM_POWER; b < RM_COUNT; b++) {
+        draw_rm_btn(b);
+    }
+    static const char *const caps[] = {"Power", "Search", "Menu"};
+
+    for (int i = 0; i < 3; i++) {
+        const struct rm_spot *c = &s[RM_POWER + i];
+
+        text(c->x - 40, text_y(&font_s, c->y + c->r + 14), 80, AL_CENTER, &font_s, caps[i], 0,
+             C_GRAY, C_BLACK);
+    }
+    draw_dots();
+    deck_status();
+}
+
+/* The button under (x, y), or GP_NONE. */
+static int rm_hit(int x, int y) {
+    const struct rm_spot *s = rm_at[UI_LANDSCAPE];
+    int dx = x - s[RM_UP].x, dy = y - s[RM_UP].y;
+
+    if (in_circle(x, y, s[RM_UP].x, s[RM_UP].y, GD_R + GP_SLOP)) {
+        if (in_circle(x, y, s[RM_UP].x, s[RM_UP].y, RM_CORE)) {
+            return RM_OK;
+        }
+        return abs(dy) >= abs(dx) ? (dy < 0 ? RM_UP : RM_DOWN) : (dx < 0 ? RM_LEFT : RM_RIGHT);
+    }
+    for (int b = RM_POWER; b < RM_COUNT; b++) {
+        if (in_circle(x, y, s[b].x, s[b].y, s[b].r + GP_SLOP)) {
+            return b;
+        }
+    }
+    return GP_NONE;
+}
+
+/* The finger is now on b: let go of what it left, press what it reached. */
+static void rm_set(int b) {
+    int old = rm_btn;
+
+    if (old == b) {
+        return;
+    }
+    rm_btn = b;
+    if (old >= 0) {
+        rm_down &= ~BIT(old);
+        remote_key(old, false);
+        draw_rm_btn(old <= RM_OK ? RM_OK : old);
+    }
+    if (b >= 0) {
+        rm_down |= BIT(b);
+        remote_key(b, true);
+        draw_rm_btn(b <= RM_OK ? RM_OK : b);
+    }
+}
+
+/* Let go: leaving the page, the panel closing. */
+static void remote_release(void) {
+    rm_set(GP_NONE);
+    rm_id = GP_NO_ID;
+}
+
+/* A finger on the remote's page. True if it is a button's; false leaves it
+ * to the page (turning, the pull). */
+static bool remote_touch(uint8_t id, enum ui_touch phase, int16_t x, int16_t y) {
+    if (phase == UI_DOWN) {
+        int b = rm_hit(x, y);
+
+        if (rm_id != GP_NO_ID) {
+            return b != GP_NONE; /* a second finger on a button: nothing */
+        }
+        if (b == GP_NONE) {
+            return false;
+        }
+        rm_id = id;
+        rm_set(b);
+        return true;
+    }
+    if (id != rm_id) {
+        return false;
+    }
+    if (phase == UI_MOVE) {
+        rm_set(rm_hit(x, y)); /* rolls to the next, or lets go off the buttons */
+    } else {
+        remote_release();
+    }
+    return true;
+}
+
+#ifdef CONFIG_NEXUS_TOUCHPAD_USB_DIRECT
+/* --- Output: where the touchpad's input goes ------------------------------------ */
+
+/*
+ * The Output tile opens it: the dongle, USB, and five Bluetooth profiles
+ * (ble_direct.c), each with its state. Tap one to use it; hold a Bluetooth
+ * row to forget its computer. Settings' look: rows in rounded groups.
+ */
+#define OUT_ROW_H 46
+#define OUT_ROWS (2 + BLE_DIRECT_PROFILES)
+
+static const struct {
+    struct box a, b; /* Dongle and USB; the Bluetooth profiles */
+    int16_t label_cy, hint_cy, hint2_cy;
+} out_geo[2] = {
+    {{12, 52, 296, 2 * OUT_ROW_H}, {12, 178, 296, 5 * OUT_ROW_H}, 164, 428, 0},
+    {{12, 64, 224, 2 * OUT_ROW_H}, {244, 64, 224, 5 * OUT_ROW_H}, 54, 178, 198},
+};
+
+static struct box out_row(int i) {
+    const struct box *g = i < 2 ? &out_geo[UI_LANDSCAPE].a : &out_geo[UI_LANDSCAPE].b;
+
+    return (struct box){g->x, g->y + (i < 2 ? i : i - 2) * OUT_ROW_H, g->w, OUT_ROW_H};
+}
+
+/* A blue check mark, 16 px, on a tile. */
+static uint16_t check_px(int px, int py, const void *p) {
+    return mix(C_BLUE, C_TILE,
+               MAX(seg_ink(px, py, 32, 136, 96, 200, 40), seg_ink(px, py, 96, 200, 224, 56, 40)));
+}
+
+/* Row i: its badge (blue while it carries the input), name, state, and a
+ * check mark on the chosen one. */
+static void draw_out_row(int i) {
+    struct box r = out_row(i);
+    enum nexus_out want = usb_direct_choice(), now = usb_direct_out();
+    char num[4], name[8], st[20];
+    const char *badge_s = num, *sub = st;
+    bool lit, chosen;
+    uint16_t sc = C_GRAY;
+
+    if (i == 0) {
+        strcpy(name, "Dongle");
+        badge_s = "N";
+        chosen = want == OUT_DONGLE;
+        lit = now == OUT_DONGLE && dongle_link_up();
+        sub = dongle_link_up() ? "Connected" : dongle_unpaired() ? "Ready to pair" : "Not connected";
+    } else if (i == 1) {
+        strcpy(name, "USB");
+        badge_s = "USB";
+        chosen = want == OUT_USB;
+        lit = now == OUT_USB;
+        sub = lit ? "In use" : usb_direct_plugged() ? "Plugged in" : "Not plugged in";
+    } else {
+        int prof = i - 2;
+
+        snprintf(num, sizeof(num), "%d", prof + 1);
+        snprintf(name, sizeof(name), "BT %d", prof + 1);
+        chosen = want == OUT_BLE && ble_direct_profile() == prof;
+        lit = chosen && now == OUT_BLE;
+        if (!chosen) {
+            sub = ble_direct_paired(prof) ? "Paired" : "Empty";
+        } else {
+            switch (ble_direct_state()) {
+            case BLE_DIRECT_CONNECTED:
+                sub = "Connected";
+                sc = C_GREEN;
+                break;
+            case BLE_DIRECT_PAIRING:
+                sub = "Ready to pair";
+                break;
+            case BLE_DIRECT_FAILED:
+                snprintf(st, sizeof(st), "Failed (%d)", ble_direct_error());
+                break;
+            default:
+                sub = "Not connected";
+                break;
+            }
+        }
+    }
+    int right = r.x + r.w - 12 - (chosen ? 24 : 0);
+
+    fill(r.x + 12, r.y + 1, r.w - 24, r.h - 2, C_TILE);
+    badge(r.x + 10, r.y + 8, 30, lit ? C_BLUE : C_FILL, &font_s, badge_s);
+    text(r.x + 48, text_y(&font_m, r.y + r.h / 2), 60, AL_LEFT, &font_m, name, 0, C_WHITE, C_TILE);
+    text(r.x + 110, text_y(&font_s, r.y + r.h / 2), right - (r.x + 110), AL_RIGHT, &font_s, sub, 0,
+         sc, C_TILE);
+    if (chosen) {
+        paint(r.x + r.w - 30, r.y + 15, 16, 16, check_px, NULL);
+    }
+}
+
+static void draw_out_rows(void) {
+    for (int i = 0; i < OUT_ROWS; i++) {
+        draw_out_row(i);
+    }
+}
+
+static void draw_output(void) {
+    const struct box *a = &out_geo[UI_LANDSCAPE].a, *b = &out_geo[UI_LANDSCAPE].b;
+    const struct box holes[] = {*a, *b};
+    int tw = text_w(&font_m, "Output", 0);
+
+    fill_except(0, 0, UI_W, UI_H, C_BLACK, holes, ARRAY_SIZE(holes));
+    text(12, text_y(&font_m, 22), 70, AL_LEFT, &font_m, "< Back", 0, C_BLUE, C_BLACK);
+    text((UI_W - tw) / 2, text_y(&font_m, 22), tw, AL_LEFT, &font_m, "Output", 0, C_WHITE,
+         C_BLACK);
+    rrect(a->x, a->y, a->w, a->h, SP_R16, C_TILE, C_BLACK);
+    rrect(b->x, b->y, b->w, b->h, SP_R16, C_TILE, C_BLACK);
+    divider(a, a->y + OUT_ROW_H);
+    for (int r = 1; r < BLE_DIRECT_PROFILES; r++) {
+        divider(b, b->y + r * OUT_ROW_H);
+    }
+    text(b->x + 14, text_y(&font_s, out_geo[UI_LANDSCAPE].label_cy), 120, AL_LEFT, &font_s,
+         "BLUETOOTH", 0, C_GRAY, C_BLACK);
+    if (out_geo[UI_LANDSCAPE].hint2_cy) { /* on its side: two lines under Dongle and USB */
+        text(a->x, text_y(&font_s, out_geo[UI_LANDSCAPE].hint_cy), a->w, AL_CENTER, &font_s,
+             "Tap one to use it.", 0, C_GRAY3, C_BLACK);
+        text(a->x, text_y(&font_s, out_geo[UI_LANDSCAPE].hint2_cy), a->w, AL_CENTER, &font_s,
+             "Hold a BT row to forget it.", 0, C_GRAY3, C_BLACK);
+    } else {
+        text(0, text_y(&font_s, out_geo[UI_LANDSCAPE].hint_cy), UI_W, AL_CENTER, &font_s,
+             "Tap one to use it. Hold a BT row to forget it.", 0, C_GRAY3, C_BLACK);
+    }
+    page = PAGE_OUTPUT;
+    draw_out_rows();
+}
+#endif
 
 /* --- jog dial: the page before the game pad ------------------------------------ */
 
@@ -2707,6 +3076,10 @@ static void draw_deck(void) {
         draw_pad();
         return;
     }
+    if (deck_page == REMOTE_PAGE) {
+        draw_remote();
+        return;
+    }
     struct box holes[DECK_KEYS];
     int n = MIN(shown()->n, DECK_KEYS);
 
@@ -2755,7 +3128,13 @@ static void status_work_fn(struct k_work *work) {
         deck_status();
         if (deck_page == PAD_PAGE) {
             draw_pad_status(); /* the dongle came or went */
+        } else if (deck_page == REMOTE_PAGE) {
+            draw_remote_status();
         }
+#ifdef CONFIG_NEXUS_TOUCHPAD_USB_DIRECT
+    } else if (panel && page == PAGE_OUTPUT) {
+        draw_out_rows();
+#endif
     } else if (!panel) {
         draw_pill(shown_mode); /* the low-battery warning comes and goes */
     }
@@ -2820,6 +3199,7 @@ static void panel_close(void) {
     uint32_t t = k_uptime_get_32();
 
     pad_release_all();
+    remote_release();
     dial_release();
     if (deck) {
         draw_deck();
@@ -2912,6 +3292,9 @@ static int ui_settings_set(const char *name, size_t len, settings_read_cb read_c
     } else if (settings_name_steq(name, "smooth", NULL) && len == sizeof(v) &&
                read_cb(cb_arg, &v, sizeof(v)) == sizeof(v)) {
         nexus_smooth_motion = v != 0;
+    } else if (settings_name_steq(name, "btprof", NULL) && len == sizeof(v) &&
+               read_cb(cb_arg, &v, sizeof(v)) == sizeof(v)) {
+        ble_direct_set_profile(v); /* the Output screen's Bluetooth profile */
     } else if (settings_name_steq(name, "output", NULL) && len == sizeof(v) &&
                read_cb(cb_arg, &v, sizeof(v)) == sizeof(v)) {
         /* The Output tile's choice: Dongle, USB or Bluetooth. */
@@ -3045,6 +3428,8 @@ enum target {
     T_LINK, T_LINK_BTN,
     /* the shortcut pad */
     T_KEY, T_PULL, T_REMOVE,
+    /* the Output screen: a row (pt.key) */
+    T_OUT_ROW,
 };
 
 /* The finger on the control center: the first one down. */
@@ -3078,6 +3463,22 @@ static enum target hit(int x, int y) {
                : inside(x, y, b.x, b.y - 6, b.w, b.h + 12) ? T_LINK_BTN
                                                       : T_PAGE;
     }
+#ifdef CONFIG_NEXUS_TOUCHPAD_USB_DIRECT
+    if (page == PAGE_OUTPUT) {
+        if (inside(x, y, 0, 0, 110, 44)) {
+            return T_BACK;
+        }
+        for (int i = 0; i < OUT_ROWS; i++) {
+            struct box r = out_row(i);
+
+            if (inside(x, y, r.x, r.y, r.w, r.h)) {
+                pt.key = i;
+                return T_OUT_ROW;
+            }
+        }
+        return T_PAGE;
+    }
+#endif
     if (page == PAGE_SETTINGS) {
         /* T_PAGE: elsewhere on the page; a tap there doesn't close it. */
         const struct box *g1 = &L->g1, *g2 = &L->g2;
@@ -3176,19 +3577,29 @@ static void tap(enum target t) {
 #if !NEXUS_DONGLE
         zmk_endpoint_toggle_preferred_transport();
 #elif IS_ENABLED(CONFIG_NEXUS_TOUCHPAD_USB_DIRECT)
-    {
-        /* Dongle, USB, Bluetooth (if built), round. */
-        uint8_t next = (usb_direct_choice() + 1) %
-                       (NEXUS_BLE_DIRECT ? OUT_COUNT : OUT_BLE);
-
-        usb_direct_choose(next);
-#if IS_ENABLED(CONFIG_SETTINGS)
-        settings_save_one("nexus_ui/output", &next, sizeof(next));
-#endif
-        ui_status_changed(); /* the tiles and the top row */
-    }
+        draw_output();
 #endif
         break;
+#ifdef CONFIG_NEXUS_TOUCHPAD_USB_DIRECT
+    case T_OUT_ROW: { /* use it: the dongle, USB, or a Bluetooth profile */
+        uint8_t out = pt.key == 0 ? OUT_DONGLE : pt.key == 1 ? OUT_USB : OUT_BLE;
+
+        if (out == OUT_BLE) {
+            uint8_t prof = pt.key - 2;
+
+            ble_direct_set_profile(prof);
+#if IS_ENABLED(CONFIG_SETTINGS)
+            settings_save_one("nexus_ui/btprof", &prof, sizeof(prof));
+#endif
+        }
+        usb_direct_choose(out);
+#if IS_ENABLED(CONFIG_SETTINGS)
+        settings_save_one("nexus_ui/output", &out, sizeof(out));
+#endif
+        draw_out_rows();
+        break;
+    }
+#endif
     case T_SCREEN:
         panel_close();
         bl_state = BL_DIM; /* straight to off; a touch wakes it */
@@ -3269,14 +3680,17 @@ static void tap(enum target t) {
 /* A finger held still on the Bluetooth tile: forget the device paired on
  * this profile (ZMK's "clear bonds"), so another one can pair. */
 static void forget_work_fn(struct k_work *work) {
-    if (!panel || !pt.down || (pt.target != T_BT && pt.target != T_OUTPUT)) {
+    if (!panel || !pt.down || (pt.target != T_BT && pt.target != T_OUT_ROW)) {
         return;
     }
-    if (pt.target == T_OUTPUT) { /* on Bluetooth: forget its computer, pair another */
+#ifdef CONFIG_NEXUS_TOUCHPAD_USB_DIRECT
+    if (pt.target == T_OUT_ROW) { /* a Bluetooth profile: forget its computer */
         pt.target = T_DONE;
-        ble_direct_forget();
+        ble_direct_forget(pt.key - 2);
+        draw_out_rows();
         return;
     }
+#endif
     pt.target = T_DONE;
 #if NEXUS_HOST_BLE
     LOG_INF("forgetting the device on BT%d", zmk_ble_active_profile_index() + 1);
@@ -3314,11 +3728,12 @@ static void deck_turn(int dir) {
         return;
     }
     pad_release_all(); /* nothing stays held off the game pad */
+    remote_release();
     dial_release();
     if (next < 0) {
         deck = false;
         panel_close();
-    } else if (next <= PAD_PAGE) {
+    } else if (next <= REMOTE_PAGE) {
         deck_page = next;
         draw_deck();
     }
@@ -3448,12 +3863,16 @@ static void panel_touch(uint8_t id, enum ui_touch phase, int16_t x, int16_t y) {
     if (!ready || !panel) {
         pt.down = false;
         pad_release_all();
+        remote_release();
         dial_release();
         return;
     }
     /* The game pad takes every finger on its buttons; everything else
      * follows one finger, the first down. */
     if (page == PAGE_DECK && deck_page == PAD_PAGE && pad_touch(id, phase, x, y)) {
+        return;
+    }
+    if (page == PAGE_DECK && deck_page == REMOTE_PAGE && remote_touch(id, phase, x, y)) {
         return;
     }
     if (page == PAGE_DECK && deck_page == DIAL_PAGE && dial_touch(id, phase, x, y)) {
@@ -3497,8 +3916,7 @@ static void panel_touch(uint8_t id, enum ui_touch phase, int16_t x, int16_t y) {
         if (pt.target == T_SPEED || pt.target == T_SCROLL) {
             slide_pref(pt.target == T_SPEED ? 0 : 1, x); /* a tap on the track jumps there */
         }
-        if (pt.target == T_BT ||
-            (pt.target == T_OUTPUT && usb_direct_choice() == OUT_BLE)) {
+        if (pt.target == T_BT || (pt.target == T_OUT_ROW && pt.key >= 2)) {
             k_work_reschedule_for_queue(&ui_q, &forget_work, K_MSEC(FORGET_MS));
         }
         break;
@@ -3560,6 +3978,10 @@ static void ui_work_fn(struct k_work *work) {
             draw_edit();
         } else if (page == PAGE_LINK) {
             draw_link();
+#ifdef CONFIG_NEXUS_TOUCHPAD_USB_DIRECT
+        } else if (page == PAGE_OUTPUT) {
+            draw_output();
+#endif
         } else {
             draw_panel();
         }

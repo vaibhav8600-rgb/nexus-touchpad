@@ -219,11 +219,11 @@ config NEXUS_TOUCHPAD_BLE_DIRECT
     default y
     depends on NEXUS_TOUCHPAD_USB_DIRECT && NEXUS_TOUCHPAD_EDITOR_BLE
     help
-      A third choice on the Output tile: the touchpad pairs with a
-      computer as a Bluetooth mouse and keyboard of its own
-      (src/ble_direct.c), on a second Bluetooth identity so the dongle's
-      pairing is never touched. Needs CONFIG_BT_ID_MAX=2,
-      CONFIG_BT_MAX_PAIRED=2 and CONFIG_BT_MAX_CONN=3
+      Five Bluetooth profiles on the Output screen: the touchpad pairs
+      with computers (or a TV) as a Bluetooth mouse and keyboard of its
+      own (src/ble_direct.c), each profile on a Bluetooth identity of its
+      own so the dongle's pairing is never touched. Needs
+      CONFIG_BT_ID_MAX=6, CONFIG_BT_MAX_PAIRED=6 and CONFIG_BT_MAX_CONN=3
       (nexus_touchpad_dongle.conf).
 
 # On the NEXUS dongle (dongle.dtsi): presses the keys the touchpad sends.
