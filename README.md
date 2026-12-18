@@ -438,12 +438,17 @@ re-run `tools/gen_deck_dtsi.py` for the dongle's side.
 ### TV remote
 
 The page after the game pad: an Android TV remote in the same glass.
-Power, Search and Menu at the top; the D-pad with **OK** in its core; Back,
-Home and Play/Pause; then volume down, mute and up. A button is held as
+Power, Search, Menu and Keyboard at the top; the D-pad with **OK** in its
+core; Back, Home and Play/Pause; then volume down, mute and up. A button is held as
 long as the finger is, so a held arrow keeps moving on the TV, and a
 finger rolls from one direction to the next. The line under the title
 says where the keys go (a Bluetooth profile, USB or the dongle). The
 trackpad itself is a pointer on Android TV too.
+
+**Keyboard** opens the button editor's keyboard for typing into the TV (a
+search box, a password field): each key goes as it is tapped, with
+shift, the 123 layer, Backspace, the arrows and Enter. Above it an echo of
+what was typed since the last Enter. `< Remote` goes back.
 
 They are the keys any Bluetooth remote or keyboard sends Android TV
 (`REMOTE_BUTTONS` in `src/remote.h`): the arrows, Enter, Application for
@@ -543,7 +548,10 @@ is the one to keep. In that firmware:
   Bluetooth device and pick **NEXUS Touchpad**. Then **Connected**, and
   the top row says `BT`. One profile is in use at a time; tap another to
   switch. Hold a profile's row 1 s to forget its computer (remove NEXUS
-  Touchpad on that computer too). While its computer isn't there it
+  Touchpad on that computer too). An empty profile is open to pairing for
+  two minutes after it is chosen, then says **Tap to pair** (tap it again):
+  open to anyone nearby, so not for long. Advertising for an absent
+  computer is fast for 30 s, then once a second, to spare the battery. While its computer isn't there it
   advertises for it ("Not connected") and the dongle has the touchpad;
   with the dongle gone too, the computer comes first. The Bluetooth
   editor's window (Edit from PC) goes first while it is open.

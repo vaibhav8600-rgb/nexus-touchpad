@@ -17,6 +17,7 @@ enum ble_direct_state {
     BLE_DIRECT_WAITING,   /* advertising for the paired computer */
     BLE_DIRECT_CONNECTED, /* its computer is there */
     BLE_DIRECT_FAILED,    /* couldn't advertise: ble_direct_error() */
+    BLE_DIRECT_CLOSED,    /* no computer, its pairing window shut: choose it again */
 };
 
 #ifdef CONFIG_NEXUS_TOUCHPAD_BLE_DIRECT
@@ -28,7 +29,8 @@ bool ble_direct_ready(void);
 /* One of usb_direct.c's reports (its first byte the report ID). */
 int ble_direct_send(const uint8_t *report, size_t len);
 /* The profile in use (0 to BLE_DIRECT_PROFILES - 1): choosing another
- * drops the computer of the one before. */
+ * drops the computer of the one before; choosing it again opens its
+ * pairing window again. */
 void ble_direct_set_profile(int profile);
 int ble_direct_profile(void);
 /* A computer is paired on profile. */

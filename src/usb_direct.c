@@ -248,6 +248,19 @@ static void add_key(struct keys_report *r, uint32_t usage) {
     }
 }
 
+static void retry_fn(struct k_work *w);
+static K_WORK_DELAYABLE_DEFINE(retry, retry_fn);
+
+/* A report that didn't go (Bluetooth's buffers full, USB still busy) is
+ * tried again soon, not only at the next event: a key's release that never
+ * went would otherwise hold it down, repeating on the host. Not while the
+ * link is down (-ENODEV): it is let go of when it goes anyway. */
+static void sent(int err) {
+    if (err && err != -ENODEV) {
+        k_work_reschedule(&retry, K_MSEC(5));
+    }
+}
+
 /* Send what changed since the last time. Movement that doesn't go waits
  * for the next try (it is only taken off once sent). */
 static void flush(void) {
@@ -265,15 +278,22 @@ static void flush(void) {
             add_key(&k, pad_keys[b] & 0xFFFFFF); /* the usage, not ZMK's mod bits */
         }
     }
-    if (memcmp(&k, &st.keys, sizeof(k)) && !send(&k, sizeof(k))) {
-        st.keys = k;
+    if (memcmp(&k, &st.keys, sizeof(k))) {
+        int err = send(&k, sizeof(k));
+
+        if (!err) {
+            st.keys = k;
+        }
+        sent(err);
     }
     if (media != st.media) {
         struct media_report m = {ID_MEDIA, media};
+        int err = send(&m, sizeof(m));
 
-        if (!send(&m, sizeof(m))) {
+        if (!err) {
             st.media = media;
         }
+        sent(err);
     }
 
     struct mouse_report r = {
@@ -285,14 +305,27 @@ static void flush(void) {
         .pan = CLAMP(st.pan / UNITS, -INT16_MAX, INT16_MAX),
     };
 
-    if ((r.x || r.y || r.wheel || r.pan || r.buttons != st.sent_buttons) &&
-        !send(&r, sizeof(r))) {
-        st.x -= r.x;
-        st.y -= r.y;
-        st.wheel -= r.wheel * UNITS;
-        st.pan -= r.pan * UNITS;
-        st.sent_buttons = r.buttons;
+    if (r.x || r.y || r.wheel || r.pan || r.buttons != st.sent_buttons) {
+        int err = send(&r, sizeof(r));
+
+        if (!err) {
+            st.x -= r.x;
+            st.y -= r.y;
+            st.wheel -= r.wheel * UNITS;
+            st.pan -= r.pan * UNITS;
+            st.sent_buttons = r.buttons;
+        }
+        sent(err);
     }
+}
+
+static void retry_fn(struct k_work *w) {
+    ARG_UNUSED(w);
+    k_mutex_lock(&lock, K_FOREVER);
+    if (st.out != OUT_DONGLE) {
+        flush();
+    }
+    k_mutex_unlock(&lock);
 }
 
 /* Nothing held on this computer any more: before another link takes over. */

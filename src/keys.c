@@ -120,6 +120,23 @@ static uint32_t char_key(char c) {
         return EQUAL;
     case '&':
         return LS(N7);
+    /* the remote's keyboard has these too */
+    case ';':
+        return SEMI;
+    case '(':
+        return LS(N9);
+    case ')':
+        return LS(N0);
+    case '@':
+        return LS(N2);
+    case '"':
+        return LS(SQT);
+    case ',':
+        return COMMA;
+    case '!':
+        return LS(N1);
+    case '\'':
+        return SQT;
     default:
         return 0;
     }
@@ -236,6 +253,22 @@ void remote_key(enum rm_btn b, bool down) {
         LOG_WRN("remote busy: %s dropped", down ? "press" : "release");
     }
     k_work_submit(&pad_work);
+}
+
+void remote_type(char c) {
+    struct shortcut s = {.key = c == '\b' ? BSPC : char_key(c)};
+
+    if (s.key) {
+        deck_send(&s);
+    }
+}
+
+void remote_tap(enum rm_btn b) {
+    struct shortcut s = {.key = b < RM_COUNT ? remote_keys[b] : 0};
+
+    if (s.key) {
+        deck_send(&s);
+    }
 }
 
 void dial_key(enum dial_key k) {

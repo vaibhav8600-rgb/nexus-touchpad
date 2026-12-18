@@ -18,8 +18,14 @@
  * Bluetooth editor's window, while open, goes first.
  *
  * Pairing: only on the profile in use while it has no computer (Just
- * Works, as a ZMK keyboard pairs). Holding a profile's row on the Output
- * screen forgets its computer (ui.c).
+ * Works, as a ZMK keyboard pairs), and an empty profile only advertises for
+ * two minutes after it is chosen (BLE_DIRECT_CLOSED after): open to anyone
+ * nearby, so not for long, and not on battery all day. Choosing it again
+ * opens it again. Holding a profile's row on the Output screen forgets its
+ * computer (ui.c).
+ *
+ * Advertising for a computer that isn't there is fast (100 ms) for 30 s,
+ * then slow (1 s): a computer coming back still finds it in about a second.
  *
  * ZMK's split peripheral takes every connection for the dongle's: after
  * this computer leaves it advertises to the dongle it still has. As
@@ -50,6 +56,7 @@ static struct {
     bool on;         /* chosen */
     bool advertising, encrypted;
     int err;         /* the last advertising failure */
+    int64_t fast_until, open_until; /* fast advertising; an empty profile's window */
     struct bt_conn *computer;
 } b = {.id = -1};
 
@@ -247,6 +254,17 @@ static int make_identity(int id) {
 static void update_fn(struct k_work *w);
 static K_WORK_DELAYABLE_DEFINE(update, update_fn);
 
+#define FAST_MS 30000
+#define OPEN_MS 120000
+
+/* Chosen (again): fast advertising, and an empty profile's window open. */
+static void fresh(void) {
+    int64_t now = k_uptime_get();
+
+    b.fast_until = now + FAST_MS;
+    b.open_until = now + OPEN_MS;
+}
+
 /* Advertise for the computer while that is wanted; again every few
  * seconds, in case another stopped ours (ZMK's, the editor's). */
 static void update_fn(struct k_work *w) {
@@ -265,13 +283,20 @@ static void update_fn(struct k_work *w) {
         }
         b.id = id;
     }
-    bool want = b.on && b.id >= 0 && !b.computer && editor_ble_state() == EDITOR_BLE_OFF;
+    int64_t now = k_uptime_get();
+    bool waiting = b.on && b.id >= 0 && !b.computer && (paired() || now < b.open_until);
+    bool want = waiting && editor_ble_state() == EDITOR_BLE_OFF;
+    bool fast = now < b.fast_until;
 
     if (want) {
         struct bt_le_adv_param param = *BT_LE_ADV_CONN_FAST_2;
         int err;
 
         param.id = b.id;
+        if (!fast) { /* 1 s to 1.2 s */
+            param.interval_min = BT_GAP_ADV_SLOW_INT_MIN;
+            param.interval_max = BT_GAP_ADV_SLOW_INT_MAX;
+        }
         bt_le_adv_stop(); /* whatever runs: ZMK's for the dongle, or ours */
         err = bt_le_adv_start(&param, ad, ARRAY_SIZE(ad), sd, ARRAY_SIZE(sd));
         if (err != b.err) {
@@ -284,8 +309,8 @@ static void update_fn(struct k_work *w) {
         b.advertising = false;
         dongle_advertising();
     }
-    if (b.on && b.id >= 0 && !b.computer) { /* again soon: the editor's window may close */
-        k_work_reschedule(&update, K_SECONDS(want ? 10 : 2));
+    if (waiting) { /* again soon: slow down, shut the window, or the editor's closed */
+        k_work_reschedule(&update, K_SECONDS(!want ? 2 : fast ? 5 : 10));
     }
     ui_status_changed();
 }
@@ -296,6 +321,7 @@ void ble_direct_enable(bool on) {
     }
     b.on = on;
     b.err = 0;
+    fresh();
     if (!on && b.computer) {
         bt_conn_disconnect(b.computer, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
     }
@@ -304,7 +330,14 @@ void ble_direct_enable(bool on) {
 }
 
 void ble_direct_set_profile(int profile) {
-    if (profile < 0 || profile >= BLE_DIRECT_PROFILES || profile == b.prof) {
+    if (profile < 0 || profile >= BLE_DIRECT_PROFILES) {
+        return;
+    }
+    fresh();
+    if (profile == b.prof) { /* chosen again: its window opens again */
+        if (b.on) {
+            k_work_reschedule(&update, K_NO_WAIT);
+        }
         return;
     }
     b.prof = profile;
@@ -330,6 +363,7 @@ void ble_direct_forget(int profile) {
     LOG_INF("forgetting BT %d's computer", profile + 1);
     bt_unpair(profile + 1, NULL); /* drops its link too */
     if (b.on && profile == b.prof) {
+        fresh(); /* open for the next one */
         k_work_reschedule(&update, K_MSEC(300));
     }
 }
@@ -344,7 +378,10 @@ enum ble_direct_state ble_direct_state(void) {
     if (b.err && !b.advertising) {
         return BLE_DIRECT_FAILED;
     }
-    return paired() ? BLE_DIRECT_WAITING : BLE_DIRECT_PAIRING;
+    if (paired()) {
+        return BLE_DIRECT_WAITING;
+    }
+    return k_uptime_get() < b.open_until ? BLE_DIRECT_PAIRING : BLE_DIRECT_CLOSED;
 }
 
 int ble_direct_error(void) {
@@ -401,6 +438,7 @@ static void on_disconnected(struct bt_conn *conn, uint8_t reason) {
     bt_conn_unref(b.computer);
     b.computer = NULL;
     b.encrypted = false;
+    b.fast_until = k_uptime_get() + FAST_MS; /* back soon, most likely */
     usb_direct_recheck();
     after_again = true;
     k_work_reschedule(&after_computer, K_MSEC(300));

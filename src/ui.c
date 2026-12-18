@@ -207,7 +207,7 @@ static volatile bool ready;
 static volatile bool panel;  /* the control center is up (or about to be drawn) */
 static uint8_t shown_mode;   /* enum gesture_mode in the pill */
 static uint8_t level = CONFIG_NEXUS_TOUCHPAD_BL_FULL; /* brightness, percent */
-enum page { PAGE_CC, PAGE_SETTINGS, PAGE_DECK, PAGE_EDIT, PAGE_LINK, PAGE_OUTPUT };
+enum page { PAGE_CC, PAGE_SETTINGS, PAGE_DECK, PAGE_EDIT, PAGE_LINK, PAGE_OUTPUT, PAGE_TYPE };
 static uint8_t page;       /* which page of the panel is up */
 static bool deck;          /* the shortcut pad, not the trackpad, is underneath */
 static uint8_t deck_page;  /* its page last shown */
@@ -760,8 +760,11 @@ static void draw_status(uint16_t bg) {
     char s[8] = "--";
     bool up = false;
 #if NEXUS_DONGLE
-    if (usb_direct_out() != OUT_DONGLE) { /* the touchpad is the computer's own device */
-        strcpy(s, usb_direct_out() == OUT_USB ? "USB" : "BT");
+    if (usb_direct_out() == OUT_USB) { /* the touchpad is the computer's own device */
+        strcpy(s, "USB");
+        up = true;
+    } else if (usb_direct_out() == OUT_BLE) {
+        snprintf(s, sizeof(s), "BT%d", ble_direct_profile() + 1);
         up = true;
     } else {
         strcpy(s, "Dongle");
@@ -1294,7 +1297,8 @@ static void draw_tiles(void) {
     bool lit = true;
 
     if (want == OUT_BLE) {
-        static const char *const states[] = {"", "Ready to pair", "Not connected", "Connected"};
+        static const char *const states[] = {"",          "Ready to pair", "Not connected",
+                                             "Connected", "",              "Not paired"};
         enum ble_direct_state st = ble_direct_state();
 
         snprintf(name, sizeof(name), "Bluetooth %d", ble_direct_profile() + 1);
@@ -1758,9 +1762,10 @@ static struct {
     int8_t btn;
 } pad_f[2] = {{GP_NO_ID, GP_NONE}, {GP_NO_ID, GP_NONE}};
 
-/* On its own the touchpad has no Game Center to open: that button is empty. */
+/* Not through the dongle (on its own, or over USB or Bluetooth straight to
+ * a computer) there is no Game Center to open: that button is empty. */
 static bool pad_off(int b) {
-    return !NEXUS_DONGLE && b == PAD_GAMES;
+    return b == PAD_GAMES && (!NEXUS_DONGLE || usb_direct_out() != OUT_DONGLE);
 }
 
 /* top at row 0 to bot at row h, ordered-dithered. */
@@ -1793,7 +1798,7 @@ static int tri_ink(int u16, int v16, int tip16, int len16, int half16) {
 enum gp_glyph {
     G_NONE, G_LETTER, G_GRID, G_CHEVRON, G_PLAY,
     /* the TV remote's */
-    G_POWER, G_SEARCH, G_MENU, G_HOME, G_MINUS, G_PLUS, G_MUTE,
+    G_POWER, G_SEARCH, G_MENU, G_HOME, G_MINUS, G_PLUS, G_MUTE, G_KEYBOARD,
 };
 
 /* A ring of radius r16 and width w16 round (cx, cy), all in 1/16 px: ink 0-16. */
@@ -1863,6 +1868,18 @@ static int glyph_ink(const struct gp_round *b, int px, int py) {
 
         return MAX(cone, MAX(seg_ink(px, py, c + 32, c - 64, c + 136, c + 40, 32),
                              seg_ink(px, py, c + 32, c + 40, c + 136, c - 64, 32)));
+    }
+    case G_KEYBOARD: { /* its outline, two rows of keys, a space bar */
+        int ink = MAX(MAX(seg_ink(px, py, c - 144, c - 96, c + 144, c - 96, 28),
+                          seg_ink(px, py, c - 144, c + 96, c + 144, c + 96, 28)),
+                      MAX(seg_ink(px, py, c - 144, c - 96, c - 144, c + 96, 28),
+                          seg_ink(px, py, c + 144, c - 96, c + 144, c + 96, 28)));
+
+        for (int i = -1; i <= 1; i++) {
+            ink = MAX(ink, seg_ink(px, py, c + i * 72 - 8, c - 36, c + i * 72 + 8, c - 36, 36));
+            ink = MAX(ink, seg_ink(px, py, c + i * 72 - 8, c + 4, c + i * 72 + 8, c + 4, 36));
+        }
+        return MAX(ink, seg_ink(px, py, c - 64, c + 48, c + 64, c + 48, 28));
     }
     default:
         return 0;
@@ -1992,6 +2009,13 @@ static void draw_pad_status(void) {
     text(34, text_y(&font_s, 46), 220, AL_LEFT, &font_s, s, 0, C_GRAY, C_BLACK);
 }
 
+static void draw_pad_captions(void) {
+    for (int i = 0; i < 3; i++) {
+        text(GP_SYS_X(i) - 40, text_y(&font_s, GP_CAP_CY), 80, AL_CENTER, &font_s,
+             pad_label[PAD_GAMES + i], 0, pad_off(PAD_GAMES + i) ? C_GRAY3 : C_GRAY, C_BLACK);
+    }
+}
+
 static void draw_pad(void) {
     page = PAGE_DECK; /* first: draw_pad_btn draws only on this page */
     const struct box holes[] = {
@@ -2010,10 +2034,7 @@ static void draw_pad(void) {
     for (int b = PAD_RIGHT; b < PAD_COUNT; b++) {
         draw_pad_btn(b);
     }
-    for (int i = 0; i < 3; i++) {
-        text(GP_SYS_X(i) - 40, text_y(&font_s, GP_CAP_CY), 80, AL_CENTER, &font_s,
-             pad_label[PAD_GAMES + i], 0, pad_off(PAD_GAMES + i) ? C_GRAY3 : C_GRAY, C_BLACK);
-    }
+    draw_pad_captions();
     draw_dots();
     deck_status();
 }
@@ -2138,11 +2159,14 @@ struct rm_spot {
 /* Upright and on its side. The D-pad's four and OK share its centre. */
 #define RM_DPAD(x, y) {x, y, GD_R}, {x, y, GD_R}, {x, y, GD_R}, {x, y, GD_R}, {x, y, RM_CORE}
 static const struct rm_spot rm_at[2][RM_COUNT] = {
-    {RM_DPAD(160, 250), {80, 96, 22}, {160, 96, 22}, {240, 96, 22}, {80, 372, 24},
-     {160, 372, 24}, {240, 372, 24}, {100, 426, 20}, {160, 426, 20}, {220, 426, 20}},
-    {RM_DPAD(130, 184), {300, 90, 22}, {370, 90, 22}, {440, 90, 22}, {300, 174, 24},
-     {370, 174, 24}, {440, 174, 24}, {300, 240, 20}, {370, 240, 20}, {440, 240, 20}},
+    {RM_DPAD(160, 250), {52, 96, 22}, {124, 96, 22}, {196, 96, 22}, {80, 372, 24},
+     {160, 372, 24}, {240, 372, 24}, {100, 426, 20}, {160, 426, 20}, {220, 426, 20},
+     {268, 96, 22}},
+    {RM_DPAD(130, 184), {272, 90, 22}, {330, 90, 22}, {388, 90, 22}, {300, 174, 24},
+     {370, 174, 24}, {440, 174, 24}, {300, 240, 20}, {370, 240, 20}, {440, 240, 20},
+     {446, 90, 22}},
 };
+#define RM_CAP_W(o) ((o) ? 58 : 72) /* a caption's width: the top row's spacing */
 #undef RM_DPAD
 
 static uint16_t rm_down; /* buttons held: drawn lit */
@@ -2166,29 +2190,37 @@ static void draw_rm_btn(int b) {
         paint(s->x - GD_R, s->y - GD_R, 2 * GD_R, 2 * GD_R, dpad_px, &d);
     } else {
         static const uint8_t glyphs[] = {G_POWER, G_SEARCH, G_MENU, G_CHEVRON, G_HOME,
-                                         G_PLAY,  G_MINUS,  G_MUTE, G_PLUS};
+                                         G_PLAY,  G_MINUS,  G_MUTE, G_PLUS,    G_KEYBOARD};
 
         draw_round(s->x, s->y, s->r, glyphs[b - RM_POWER], NULL, rm_down & BIT(b));
     }
 }
 
-/* Under the title: where the keys go. */
-static void draw_remote_status(void) {
-    char s[32] = "To the connected device";
+/* Where the remote's keys go, in s; false if nowhere now. */
+static bool remote_where(char *s, size_t n) {
     bool up = true;
 
+    snprintf(s, n, "To the connected device");
 #if NEXUS_DONGLE
     enum nexus_out o = usb_direct_out();
 
     if (o == OUT_BLE) {
-        snprintf(s, sizeof(s), "Bluetooth %d connected", ble_direct_profile() + 1);
+        snprintf(s, n, "Bluetooth %d connected", ble_direct_profile() + 1);
     } else if (o == OUT_USB) {
-        strcpy(s, "USB connected");
+        snprintf(s, n, "USB connected");
     } else {
         up = dongle_link_up();
-        strcpy(s, up ? "Through the NEXUS dongle" : "NEXUS not connected");
+        snprintf(s, n, up ? "Through the NEXUS dongle" : "NEXUS not connected");
     }
 #endif
+    return up;
+}
+
+/* Under the title: where the keys go. */
+static void draw_remote_status(void) {
+    char s[32];
+    bool up = remote_where(s, sizeof(s));
+
     rrect(20, 42, 8, 8, 64, up ? C_GREEN : C_GRAY3, C_BLACK);
     text(34, text_y(&font_s, 46), 220, AL_LEFT, &font_s, s, 0, C_GRAY, C_BLACK);
 }
@@ -2211,13 +2243,18 @@ static void draw_remote(void) {
     for (int b = RM_POWER; b < RM_COUNT; b++) {
         draw_rm_btn(b);
     }
-    static const char *const caps[] = {"Power", "Search", "Menu"};
+    static const struct {
+        uint8_t b;
+        const char *s;
+    } caps[] = {{RM_POWER, "Power"}, {RM_SEARCH, "Search"}, {RM_MENU, "Menu"},
+                {RM_KEYBOARD, "Keyboard"}};
+    int cw = RM_CAP_W(UI_LANDSCAPE);
 
-    for (int i = 0; i < 3; i++) {
-        const struct rm_spot *c = &s[RM_POWER + i];
+    for (int i = 0; i < ARRAY_SIZE(caps); i++) {
+        const struct rm_spot *c = &s[caps[i].b];
 
-        text(c->x - 40, text_y(&font_s, c->y + c->r + 14), 80, AL_CENTER, &font_s, caps[i], 0,
-             C_GRAY, C_BLACK);
+        text(c->x - cw / 2, text_y(&font_s, c->y + c->r + 14), cw, AL_CENTER, &font_s, caps[i].s,
+             0, C_GRAY, C_BLACK);
     }
     draw_dots();
     deck_status();
@@ -2268,6 +2305,9 @@ static void remote_release(void) {
     rm_id = GP_NO_ID;
 }
 
+static void draw_type(void); /* the remote's keyboard, below */
+static void ty_status(void);
+
 /* A finger on the remote's page. True if it is a button's; false leaves it
  * to the page (turning, the pull). */
 static bool remote_touch(uint8_t id, enum ui_touch phase, int16_t x, int16_t y) {
@@ -2279,6 +2319,10 @@ static bool remote_touch(uint8_t id, enum ui_touch phase, int16_t x, int16_t y) 
         }
         if (b == GP_NONE) {
             return false;
+        }
+        if (b == RM_KEYBOARD) { /* not a key: the keyboard's page */
+            draw_type();
+            return true;
         }
         rm_id = id;
         rm_set(b);
@@ -2368,6 +2412,9 @@ static void draw_out_row(int i) {
                 break;
             case BLE_DIRECT_FAILED:
                 snprintf(st, sizeof(st), "Failed (%d)", ble_direct_error());
+                break;
+            case BLE_DIRECT_CLOSED: /* its pairing window shut: a tap opens it */
+                sub = "Tap to pair";
                 break;
             default:
                 sub = "Not connected";
@@ -3128,6 +3175,8 @@ static void status_work_fn(struct k_work *work) {
         deck_status();
         if (deck_page == PAD_PAGE) {
             draw_pad_status(); /* the dongle came or went */
+            draw_pad_btn(PAD_GAMES); /* dims off the dongle */
+            draw_pad_captions();
         } else if (deck_page == REMOTE_PAGE) {
             draw_remote_status();
         }
@@ -3135,6 +3184,8 @@ static void status_work_fn(struct k_work *work) {
     } else if (panel && page == PAGE_OUTPUT) {
         draw_out_rows();
 #endif
+    } else if (panel && page == PAGE_TYPE) {
+        ty_status(); /* it says where the keys go */
     } else if (!panel) {
         draw_pill(shown_mode); /* the low-battery warning comes and goes */
     }
@@ -3714,6 +3765,195 @@ static bool still(void) {
 #include "ui_edit.c" /* the button editor: hold a shortcut button */
 #include "ui_link.c" /* Edit from PC: the Bluetooth editor's window */
 
+/* --- TV remote: its keyboard ------------------------------------------------------- */
+
+/*
+ * The remote's Keyboard button: the button editor's keyboard, each key sent
+ * as it is tapped (a search box on the TV fills as you type), with the
+ * arrows, Backspace and Enter. Above it an echo of what was typed since the
+ * last Enter; the TV's own box is the truth. A key lights while held.
+ * < Remote goes back.
+ */
+static struct {
+    char echo[40];
+    int8_t lit; /* the key lit (an index into ty_keys), or -1 */
+} ty = {.lit = -1};
+
+static const struct {
+    struct box field, where; /* where: the line saying where the keys go */
+    int16_t act_y, kb_y;
+} ty_geo[2] = {
+    {{16, 56, 288, 40}, {20, 106, 280, 20}, 253, 480 - KB_TALL - 12},
+    {{16, 48, 448, 40}, {140, 95, 190, KB_H}, 95, 320 - KB_TALL - 12}, /* by the arrows */
+};
+
+static void draw_ty_where(void) {
+    const struct box *w = &ty_geo[UI_LANDSCAPE].where;
+    char s[32];
+    bool up = remote_where(s, sizeof(s));
+
+    rrect(w->x, w->y + w->h / 2 - 4, 8, 8, 64, up ? C_GREEN : C_GRAY3, C_BLACK);
+    text(w->x + 14, text_y(&font_s, w->y + w->h / 2), w->w - 14, AL_LEFT, &font_s, s, 0, C_GRAY,
+         C_BLACK);
+}
+
+/* ←, →, Enter, then the keyboard's keys. */
+#define TY_ACTS 3
+
+static const int8_t left_art[][4] = {{3, 9, 16, 9}, {3, 9, 9, 3}, {3, 9, 9, 15}};
+static const int8_t right_art[][4] = {{3, 9, 16, 9}, {16, 9, 10, 3}, {16, 9, 10, 15}};
+
+static int ty_keys(struct kb_key *out) {
+    const struct box *f = &ty_geo[UI_LANDSCAPE].field;
+    int y = ty_geo[UI_LANDSCAPE].act_y;
+
+    out[0] = (struct kb_key){{f->x, y, 56, KB_H}, 0, KB_CHAR};
+    out[1] = (struct kb_key){{f->x + 62, y, 56, KB_H}, 0, KB_CHAR};
+    out[2] = (struct kb_key){{f->x + f->w - 120, y, 120, KB_H}, '\n', KB_CHAR};
+    return TY_ACTS + kb_keys(f->x, ty_geo[UI_LANDSCAPE].kb_y, f->w, out + TY_ACTS);
+}
+
+static void draw_ty_key(const struct kb_key *k, int i, bool on) {
+    const struct box *b = &k->b;
+
+    if (i == 0 || i == 1) {
+        sym_cap(b->x, b->y, b->w, b->h, i ? right_art : left_art, 3, 19, on);
+    } else if (i == 2) {
+        cap(b->x, b->y, b->w, b->h, "Enter", !on, false); /* blue; grey while held */
+    } else if (on) {
+        char s[2] = {kb_char(k->c), '\0'};
+
+        cap(b->x, b->y, b->w, b->h, k->kind == KB_SPACE ? "space" : s, true, false);
+    } else {
+        draw_kb_key(k);
+    }
+}
+
+/* What was typed since the last Enter, its end showing. */
+static void draw_ty_field(void) {
+    const struct box *f = &ty_geo[UI_LANDSCAPE].field;
+    char shown[sizeof(ty.echo) + 2];
+
+    rrect(f->x, f->y, f->w, f->h, 10 * 16, C_TILE, C_BLACK);
+    if (!ty.echo[0]) {
+        text(f->x + 14, text_y(&font_s, f->y + f->h / 2), f->w - 28, AL_LEFT, &font_s,
+             "Type here: each key goes as you tap", 0, C_GRAY3, C_TILE);
+        return;
+    }
+    snprintf(shown, sizeof(shown), "%s|", ty.echo);
+    const char *from = shown;
+
+    while (from[1] && text_w(&font_m, from, 0) > f->w - 28) {
+        from++;
+    }
+    text(f->x + 14, text_y(&font_m, f->y + f->h / 2), f->w - 28, AL_LEFT, &font_m, from, 0,
+         C_WHITE, C_TILE);
+}
+
+static void draw_ty_keys(void) {
+    struct kb_key keys[TY_ACTS + KB_KEYS];
+    int n = ty_keys(keys);
+
+    fill(0, ty_geo[UI_LANDSCAPE].kb_y, UI_W, KB_TALL, C_BLACK); /* the layers' rows differ */
+    for (int i = 0; i < n; i++) {
+        draw_ty_key(&keys[i], i, false);
+    }
+}
+
+static void draw_type(void) {
+    remote_release(); /* the finger that opened it holds nothing */
+    page = PAGE_TYPE;
+    ty.lit = -1;
+    fill(0, 0, UI_W, UI_H, C_BLACK);
+    ed_header("Keyboard", "< Remote", NULL);
+    draw_ty_field();
+    draw_ty_where();
+    draw_ty_keys();
+}
+
+static void ty_echo(char c) {
+    size_t n = strlen(ty.echo);
+
+    if (c == '\b') {
+        if (n) {
+            ty.echo[n - 1] = '\0';
+        }
+        return;
+    }
+    if (n + 1 >= sizeof(ty.echo)) { /* full: the oldest goes */
+        memmove(ty.echo, ty.echo + 1, n);
+        n--;
+    }
+    ty.echo[n] = c;
+    ty.echo[n + 1] = '\0';
+}
+
+/* Where the keys go changed. */
+static void ty_status(void) {
+    draw_ty_where();
+}
+
+/* Any finger: a key down sends it and lights; up puts it back. */
+static void type_touch(enum ui_touch phase, int16_t x, int16_t y) {
+    struct kb_key keys[TY_ACTS + KB_KEYS];
+    int n = ty_keys(keys);
+
+    if (phase == UI_UP && ty.lit >= 0) {
+        draw_ty_key(&keys[ty.lit], ty.lit, false);
+        ty.lit = -1;
+    }
+    if (phase != UI_DOWN) {
+        return;
+    }
+    if (y < 44 && x < 110) { /* < Remote */
+        ty.echo[0] = '\0';
+        ed.kb_layer = 0;
+        ed.shift = false;
+        draw_deck();
+        return;
+    }
+    for (int i = 0; i < n; i++) {
+        const struct kb_key *k = &keys[i];
+
+        if (!inside(x, y, k->b.x - 2, k->b.y - 2, k->b.w + 4, k->b.h + 4)) {
+            continue;
+        }
+        if (i < TY_ACTS) {
+            remote_tap(i == 0 ? RM_LEFT : i == 1 ? RM_RIGHT : RM_OK);
+            if (i == 2) { /* sent: the echo starts again */
+                ty.echo[0] = '\0';
+                draw_ty_field();
+            }
+        } else if (k->kind == KB_SHIFT || k->kind == KB_LAYER) {
+            if (k->kind == KB_LAYER) {
+                ed.kb_layer = !ed.kb_layer;
+                ed.shift = false;
+            } else if (ed.kb_layer == 0) {
+                ed.shift = !ed.shift;
+            }
+            draw_ty_keys();
+            return;
+        } else {
+            char c = k->kind == KB_BKSP ? '\b' : kb_char(k->c);
+
+            remote_type(c);
+            ty_echo(c);
+            draw_ty_field();
+            if (ed.shift && c != '\b') { /* one capital, as a phone's */
+                ed.shift = false;
+                draw_ty_keys();
+                return;
+            }
+        }
+        if (ty.lit >= 0) {
+            draw_ty_key(&keys[ty.lit], ty.lit, false);
+        }
+        ty.lit = i;
+        draw_ty_key(k, i, true);
+        return;
+    }
+}
+
 /* Sideways on the shortcut pad: the next page (dir 1) or the one before;
  * right from the first, back to the trackpad. */
 static void deck_turn(int dir) {
@@ -3875,6 +4115,10 @@ static void panel_touch(uint8_t id, enum ui_touch phase, int16_t x, int16_t y) {
     if (page == PAGE_DECK && deck_page == REMOTE_PAGE && remote_touch(id, phase, x, y)) {
         return;
     }
+    if (page == PAGE_TYPE) { /* every finger types */
+        type_touch(phase, x, y);
+        return;
+    }
     if (page == PAGE_DECK && deck_page == DIAL_PAGE && dial_touch(id, phase, x, y)) {
         return;
     }
@@ -3982,6 +4226,8 @@ static void ui_work_fn(struct k_work *work) {
         } else if (page == PAGE_OUTPUT) {
             draw_output();
 #endif
+        } else if (page == PAGE_TYPE) {
+            draw_type();
         } else {
             draw_panel();
         }
