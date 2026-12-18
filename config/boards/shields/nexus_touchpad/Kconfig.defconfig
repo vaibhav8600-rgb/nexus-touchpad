@@ -20,4 +20,9 @@ config ZMK_POINTING_SMOOTH_SCROLLING
 config BT_PERIPHERAL_PREF_MAX_INT
     default 6 if !ZMK_SPLIT || ZMK_SPLIT_ROLE_CENTRAL
 
+# USB direct (src/usb_direct.c, the dongle build without its dongle): the
+# computer asks for a report every 1 ms, as ZMK asks for its own USB.
+config USB_HID_POLL_INTERVAL_MS
+    default 1
+
 endif

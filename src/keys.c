@@ -8,7 +8,8 @@
  * the dongle presses as that key (src/ip_keys.c). The jog dial's keys too.
  *
  * The game pad's buttons (gamepad.h) are held, not tapped: pad_key() sends
- * the press and the release as the finger lands and lifts.
+ * the press and the release as the finger lands and lifts. The TV remote's
+ * (remote.h) too, as keys: through the dongle on the last lane.
  */
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
@@ -19,6 +20,7 @@
 #include "deck.h"
 #include "dial.h"
 #include "gamepad.h"
+#include "remote.h"
 #include "ui.h"
 
 #if NEXUS_DONGLE
@@ -118,6 +120,23 @@ static uint32_t char_key(char c) {
         return EQUAL;
     case '&':
         return LS(N7);
+    /* the remote's keyboard has these too */
+    case ';':
+        return SEMI;
+    case '(':
+        return LS(N9);
+    case ')':
+        return LS(N0);
+    case '@':
+        return LS(N2);
+    case '"':
+        return LS(SQT);
+    case ',':
+        return COMMA;
+    case '!':
+        return LS(N1);
+    case '\'':
+        return SQT;
     default:
         return 0;
     }
@@ -172,6 +191,23 @@ static void pad_send(enum pad_btn b, bool down) {
 }
 #endif
 
+#define RM_KEY(name, key) key,
+static const uint32_t remote_keys[] = {REMOTE_BUTTONS(RM_KEY)};
+#undef RM_KEY
+
+/* One remote button at a time (one finger): the dongle gets it on the last
+ * lane, which a shortcut only reaches with seven modifiers. */
+static void remote_send(enum rm_btn b, bool down) {
+#if NEXUS_DONGLE
+    input_report(touch, INPUT_EV_KEY, NEXUS_LANE_CODE + NEXUS_LANES - 1,
+                 down ? STRIP_MODS(remote_keys[b]) : 0, true, K_FOREVER);
+#else
+    raise_zmk_keycode_state_changed_from_encoded(remote_keys[b], down, k_uptime_get());
+#endif
+}
+
+#define RM_BASE 32 /* the remote's buttons on the queue, after the game pad's */
+
 /*
  * The game pad's presses and releases, in order, sent from the system work
  * queue: the trackpad's movement goes from there too, so the two never report
@@ -185,7 +221,11 @@ static void pad_work_fn(struct k_work *work) {
     uint8_t m;
 
     while (!k_msgq_get(&pad_q, &m, K_NO_WAIT)) {
-        pad_send(m & 0x7F, m & 0x80);
+        if ((m & 0x7F) >= RM_BASE) {
+            remote_send((m & 0x7F) - RM_BASE, m & 0x80);
+        } else {
+            pad_send(m & 0x7F, m & 0x80);
+        }
     }
 }
 
@@ -201,6 +241,34 @@ void pad_key(enum pad_btn b, bool down) {
         LOG_WRN("game pad busy: %s dropped", down ? "press" : "release");
     }
     k_work_submit(&pad_work);
+}
+
+void remote_key(enum rm_btn b, bool down) {
+    uint8_t m = (RM_BASE + b) | (down ? 0x80 : 0);
+
+    if (b >= RM_COUNT) {
+        return;
+    }
+    if (k_msgq_put(&pad_q, &m, K_NO_WAIT)) {
+        LOG_WRN("remote busy: %s dropped", down ? "press" : "release");
+    }
+    k_work_submit(&pad_work);
+}
+
+void remote_type(char c) {
+    struct shortcut s = {.key = c == '\b' ? BSPC : char_key(c)};
+
+    if (s.key) {
+        deck_send(&s);
+    }
+}
+
+void remote_tap(enum rm_btn b) {
+    struct shortcut s = {.key = b < RM_COUNT ? remote_keys[b] : 0};
+
+    if (s.key) {
+        deck_send(&s);
+    }
 }
 
 void dial_key(enum dial_key k) {
