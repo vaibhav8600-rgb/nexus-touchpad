@@ -59,6 +59,7 @@
 
 #include "ui.h" /* first: NEXUS_DONGLE and NEXUS_HOST_BLE pick the headers below */
 #include "editor_ble.h"
+#include "usb_direct.h"
 
 #if IS_ENABLED(CONFIG_ZMK_BATTERY_REPORTING)
 #include <zmk/battery.h>
@@ -757,8 +758,13 @@ static void draw_status(uint16_t bg) {
     char s[8] = "--";
     bool up = false;
 #if NEXUS_DONGLE
-    strcpy(s, "Dongle");
-    up = dongle_link_up();
+    if (usb_direct_active()) { /* no dongle: the touchpad is the computer's USB device */
+        strcpy(s, "USB");
+        up = true;
+    } else {
+        strcpy(s, "Dongle");
+        up = dongle_link_up();
+    }
 #else
     struct zmk_endpoint_instance ep = zmk_endpoint_get_selected();
 
@@ -1277,8 +1283,10 @@ static void draw_tiles(void) {
 
     tile(out);
 #if NEXUS_DONGLE
-    badge(out->x + CC_IN, out->y + 12, 36, C_BLUE, &font_s, "N");
-    labels(out, 64, "NEXUS", "Output");
+    bool usb = usb_direct_active();
+
+    badge(out->x + CC_IN, out->y + 12, 36, C_BLUE, &font_s, usb ? "USB" : "N");
+    labels(out, 64, usb ? "USB" : "NEXUS", "Output");
 #else
     bool usb = zmk_endpoint_get_preferred_transport() == ZMK_TRANSPORT_USB;
 
@@ -1888,6 +1896,10 @@ static void draw_pad_status(void) {
 #if NEXUS_DONGLE
     up = dongle_link_up();
     s = up ? "NEXUS connected" : "NEXUS not connected";
+    if (usb_direct_active()) { /* no dongle: the keys go to the computer */
+        up = true;
+        s = "USB: arrows, X, Z, Enter, Esc";
+    }
 #endif
     rrect(20, 42, 8, 8, 64, up ? C_GREEN : C_GRAY3, C_BLACK);
     text(34, text_y(&font_s, 46), 220, AL_LEFT, &font_s, s, 0, C_GRAY, C_BLACK);
@@ -2733,6 +2745,10 @@ static struct k_work_q ui_q;
 static int ui_event(const zmk_event_t *eh) {
     k_work_submit_to_queue(&ui_q, &status_work);
     return ZMK_EV_EVENT_BUBBLE;
+}
+
+void ui_status_changed(void) {
+    k_work_submit_to_queue(&ui_q, &status_work);
 }
 
 ZMK_LISTENER(nexus_touchpad_ui, ui_event);

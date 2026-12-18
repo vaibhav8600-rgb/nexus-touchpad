@@ -202,6 +202,17 @@ config NEXUS_TOUCHPAD_EDITOR_BLE
       CONFIG_BT_MAX_CONN=2 (nexus_touchpad_dongle.conf). Standalone, ZMK's
       own Bluetooth code owns pairing: there the editor is USB only.
 
+config NEXUS_TOUCHPAD_USB_DIRECT
+    bool "Without the dongle: a USB mouse and keyboard"
+    default y
+    depends on NEXUS_TOUCHPAD_EDITOR && NEXUS_TOUCHPAD_DONGLE
+    select USB_DEVICE_HID
+    help
+      As the NEXUS dongle's peripheral: plugged into a computer by USB with
+      no dongle connected, the touchpad is a USB mouse and keyboard of its
+      own (src/usb_direct.c): pointer, scroll, zoom, shortcuts, the jog
+      dial and the game pad's keys. The dongle always comes first.
+
 # On the NEXUS dongle (dongle.dtsi): presses the keys the touchpad sends.
 config NEXUS_INPUT_PROCESSOR_KEYS
     def_bool DT_HAS_NEXUS_INPUT_PROCESSOR_KEYS_ENABLED

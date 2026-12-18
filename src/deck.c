@@ -48,6 +48,7 @@
 
 #include "deck.h"
 #include "ui.h"
+#include "usb_direct.h"
 
 LOG_MODULE_REGISTER(deck, LOG_LEVEL_INF);
 
@@ -550,9 +551,14 @@ static int editor_init(void) {
         return 0;
     }
 #if !IS_ENABLED(CONFIG_ZMK_USB)
-    /* As a dongle peripheral nothing else starts USB: this port is all of
-     * it. Already started (a logging build): fine. */
+    /* As a dongle peripheral nothing else starts USB: this port (and USB
+     * direct's mouse and keyboard) is all of it. Already started (a logging
+     * build): fine, but USB direct never hears USB's state there. */
+#ifdef CONFIG_NEXUS_TOUCHPAD_USB_DIRECT
+    usb_enable(usb_direct_status);
+#else
     usb_enable(NULL);
+#endif
 #endif
     uart_irq_callback_set(port, rx);
     uart_irq_rx_enable(port);

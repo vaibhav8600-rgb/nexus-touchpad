@@ -1,0 +1,453 @@
+/*
+ * USB direct: one firmware, with or without the dongle. As the dongle's
+ * peripheral the touchpad can't talk to a computer itself (ZMK builds no
+ * HID for a split peripheral), so this is a small USB mouse and keyboard of
+ * its own, beside the editor's serial port.
+ *
+ * It listens to the same input events the dongle gets (movement, wheels,
+ * buttons, the pinch's Ctrl, the shortcut pad's key lanes, the game pad)
+ * and only sends them while it is in charge: plugged into a computer by USB
+ * and no dongle connected. The dongle always comes first: plugged in to
+ * charge beside it, this sends nothing. When the dongle comes back while
+ * this is in charge, everything held here is let go first.
+ */
+#include <errno.h>
+#include <string.h>
+
+#include <zephyr/device.h>
+#include <zephyr/init.h>
+#include <zephyr/input/input.h>
+#include <zephyr/kernel.h>
+#include <zephyr/logging/log.h>
+#include <zephyr/sys/util.h>
+#include <zephyr/usb/class/usb_hid.h>
+#include <zephyr/usb/usb_device.h>
+
+#include <dt-bindings/zmk/keys.h>
+#include <zmk/event_manager.h>
+#include <zmk/events/split_peripheral_status_changed.h>
+#include <zmk/split/bluetooth/peripheral.h>
+
+#include "deck.h"
+#include "editor_ble.h"
+#include "gamepad.h"
+#include "ui.h"
+#include "usb_direct.h"
+
+LOG_MODULE_REGISTER(usb_direct, LOG_LEVEL_INF);
+
+enum { ID_KEYS = 1, ID_MEDIA = 2, ID_MOUSE = 3 };
+
+/* Keyboard, media keys and mouse, as ZMK's own (app/include/zmk/hid.h), so
+ * every computer treats it as it treats the dongle. The mouse's wheels go
+ * in 1/16 notch when the computer sets the resolution multiplier (Windows,
+ * Linux): smooth scrolling. Items Zephyr has no macro for are raw bytes. */
+static const uint8_t report_desc[] = {
+    HID_USAGE_PAGE(HID_USAGE_GEN_DESKTOP),
+    HID_USAGE(HID_USAGE_GEN_DESKTOP_KEYBOARD),
+    HID_COLLECTION(HID_COLLECTION_APPLICATION),
+    HID_REPORT_ID(ID_KEYS),
+    HID_USAGE_PAGE(HID_USAGE_GEN_KEYBOARD),
+    HID_USAGE_MIN8(0xE0), /* the 8 modifiers, a bit each */
+    HID_USAGE_MAX8(0xE7),
+    HID_LOGICAL_MIN8(0),
+    HID_LOGICAL_MAX8(1),
+    HID_REPORT_SIZE(1),
+    HID_REPORT_COUNT(8),
+    HID_INPUT(0x02),
+    HID_REPORT_SIZE(8), /* reserved */
+    HID_REPORT_COUNT(1),
+    HID_INPUT(0x01),
+    HID_USAGE_MIN8(0), /* six keys */
+    HID_USAGE_MAX8(0xFF),
+    HID_LOGICAL_MAX16(0xFF, 0x00),
+    HID_REPORT_COUNT(6),
+    HID_INPUT(0x00),
+    HID_END_COLLECTION,
+
+    HID_USAGE_PAGE(0x0C), /* consumer: play, volume, ... */
+    HID_USAGE(0x01),
+    HID_COLLECTION(HID_COLLECTION_APPLICATION),
+    HID_REPORT_ID(ID_MEDIA),
+    HID_LOGICAL_MIN8(0),
+    HID_LOGICAL_MAX16(0xFF, 0x0F),
+    HID_USAGE_MIN8(0),
+    HID_USAGE_MAX16(0xFF, 0x0F),
+    HID_REPORT_SIZE(16),
+    HID_REPORT_COUNT(1),
+    HID_INPUT(0x00),
+    HID_END_COLLECTION,
+
+    HID_USAGE_PAGE(HID_USAGE_GEN_DESKTOP),
+    HID_USAGE(HID_USAGE_GEN_DESKTOP_MOUSE),
+    HID_COLLECTION(HID_COLLECTION_APPLICATION),
+    HID_REPORT_ID(ID_MOUSE),
+    HID_USAGE(HID_USAGE_GEN_DESKTOP_POINTER),
+    HID_COLLECTION(HID_COLLECTION_PHYSICAL),
+    HID_USAGE_PAGE(HID_USAGE_GEN_BUTTON),
+    HID_USAGE_MIN8(1),
+    HID_USAGE_MAX8(5),
+    HID_LOGICAL_MIN8(0),
+    HID_LOGICAL_MAX8(1),
+    HID_REPORT_SIZE(1),
+    HID_REPORT_COUNT(5),
+    HID_INPUT(0x02),
+    HID_REPORT_SIZE(3),
+    HID_REPORT_COUNT(1),
+    HID_INPUT(0x01),
+    HID_USAGE_PAGE(HID_USAGE_GEN_DESKTOP),
+    HID_USAGE(HID_USAGE_GEN_DESKTOP_X),
+    HID_USAGE(HID_USAGE_GEN_DESKTOP_Y),
+    HID_LOGICAL_MIN16(0x00, 0x80),
+    HID_LOGICAL_MAX16(0xFF, 0x7F),
+    HID_REPORT_SIZE(16),
+    HID_REPORT_COUNT(2),
+    HID_INPUT(0x06),
+    HID_COLLECTION(HID_COLLECTION_LOGICAL),
+    HID_USAGE(0x48), /* resolution multiplier, for the wheel */
+    HID_LOGICAL_MIN8(0),
+    HID_LOGICAL_MAX8(15),
+    0x35, 0x01, /* physical min 1 */
+    0x45, 0x10, /* physical max 16 */
+    HID_REPORT_SIZE(4),
+    HID_REPORT_COUNT(1),
+    0xA4, /* push */
+    HID_FEATURE(0x02),
+    HID_USAGE(HID_USAGE_GEN_DESKTOP_WHEEL),
+    HID_LOGICAL_MIN16(0x00, 0x80),
+    HID_LOGICAL_MAX16(0xFF, 0x7F),
+    0x35, 0x00, /* physical min 0 */
+    0x45, 0x00, /* physical max 0 */
+    HID_REPORT_SIZE(16),
+    HID_REPORT_COUNT(1),
+    HID_INPUT(0x06),
+    HID_END_COLLECTION,
+    HID_COLLECTION(HID_COLLECTION_LOGICAL),
+    HID_USAGE(0x48), /* resolution multiplier, for AC Pan */
+    0xB4,            /* pop */
+    HID_FEATURE(0x02),
+    HID_USAGE_PAGE(0x0C),
+    0x0A, 0x38, 0x02, /* usage AC Pan (0x238): sideways scroll */
+    HID_LOGICAL_MIN16(0x00, 0x80),
+    HID_LOGICAL_MAX16(0xFF, 0x7F),
+    0x35, 0x00,
+    0x45, 0x00,
+    HID_REPORT_SIZE(16),
+    HID_REPORT_COUNT(1),
+    HID_INPUT(0x06),
+    HID_END_COLLECTION,
+    HID_END_COLLECTION,
+    HID_END_COLLECTION,
+};
+
+struct keys_report {
+    uint8_t id, mods, reserved, keys[6];
+} __packed;
+
+struct media_report {
+    uint8_t id;
+    uint16_t usage;
+} __packed;
+
+struct mouse_report {
+    uint8_t id, buttons;
+    int16_t x, y, wheel, pan;
+} __packed;
+
+/* What the shortcut pad's game pad presses on its own: arrows, X, Z, ... */
+#define PAD_KEY(name, label, act, key) key,
+static const uint32_t pad_keys[] = {PAD_BUTTONS(PAD_KEY)};
+#undef PAD_KEY
+
+#define UNITS CONFIG_NEXUS_TRACKPAD_WHEEL_UNITS /* the trackpad's wheel steps a notch */
+
+static const struct device *hid;
+static K_SEM_DEFINE(in_ready, 1, 1);
+static K_MUTEX_DEFINE(lock);
+
+static struct {
+    bool configured, suspended; /* USB's state */
+    bool active;                /* in charge: configured, no dongle */
+    uint32_t lane[NEXUS_LANES]; /* the shortcut pad's keys: a HID usage each, or 0 */
+    bool pad[PAD_COUNT];        /* game pad buttons held */
+    bool ctrl;                  /* the pinch's Ctrl (INPUT_BTN_5) */
+    uint8_t buttons;            /* left, right, middle */
+    int32_t x, y;               /* movement not sent yet */
+    int32_t wheel, pan;         /* scroll not sent yet, in UNITS x the host's multiplier */
+    uint8_t res;                /* the host's multipliers - 1: wheel low nibble, pan high */
+    struct keys_report keys;    /* as last sent */
+    uint16_t media;
+    uint8_t sent_buttons;
+} st = {.keys = {.id = ID_KEYS}};
+
+static bool dongle_up(void) {
+#if IS_ENABLED(CONFIG_NEXUS_TOUCHPAD_EDITOR_BLE)
+    return editor_ble_dongle_up(); /* ZMK's own flag is wrong after the editor's link */
+#else
+    return zmk_split_bt_peripheral_is_connected();
+#endif
+}
+
+bool usb_direct_active(void) {
+    return st.active;
+}
+
+/* --- reports --------------------------------------------------------------- */
+
+static int send(const void *report, size_t len) {
+    if (!st.configured || st.suspended) {
+        return -ENODEV;
+    }
+    k_sem_take(&in_ready, K_MSEC(30)); /* the last one went (ZMK waits as long) */
+    int err = hid_int_ep_write(hid, report, len, NULL);
+
+    if (err) {
+        k_sem_give(&in_ready);
+    }
+    return err;
+}
+
+static void add_key(struct keys_report *r, uint32_t usage) {
+    uint16_t id = usage & 0xFFFF;
+
+    if ((usage >> 16) != 0x07 || !id) {
+        return;
+    }
+    if (id >= 0xE0 && id <= 0xE7) {
+        r->mods |= BIT(id - 0xE0);
+        return;
+    }
+    for (size_t i = 0; i < ARRAY_SIZE(r->keys); i++) {
+        if (r->keys[i] == id) {
+            return;
+        }
+        if (!r->keys[i]) {
+            r->keys[i] = id;
+            return;
+        }
+    }
+}
+
+/* Send what changed since the last time. Movement that doesn't go waits
+ * for the next try (it is only taken off once sent). */
+static void flush(void) {
+    struct keys_report k = {.id = ID_KEYS, .mods = st.ctrl ? BIT(0) : 0};
+    uint16_t media = 0;
+
+    for (int i = 0; i < NEXUS_LANES; i++) {
+        add_key(&k, st.lane[i]);
+        if ((st.lane[i] >> 16) == 0x0C && !media) {
+            media = st.lane[i] & 0xFFFF;
+        }
+    }
+    for (int b = 0; b < PAD_COUNT; b++) {
+        if (st.pad[b]) {
+            add_key(&k, pad_keys[b] & 0xFFFFFF); /* the usage, not ZMK's mod bits */
+        }
+    }
+    if (memcmp(&k, &st.keys, sizeof(k)) && !send(&k, sizeof(k))) {
+        st.keys = k;
+    }
+    if (media != st.media) {
+        struct media_report m = {ID_MEDIA, media};
+
+        if (!send(&m, sizeof(m))) {
+            st.media = media;
+        }
+    }
+
+    struct mouse_report r = {
+        .id = ID_MOUSE,
+        .buttons = st.buttons,
+        .x = CLAMP(st.x, -INT16_MAX, INT16_MAX),
+        .y = CLAMP(st.y, -INT16_MAX, INT16_MAX),
+        .wheel = CLAMP(st.wheel / UNITS, -INT16_MAX, INT16_MAX),
+        .pan = CLAMP(st.pan / UNITS, -INT16_MAX, INT16_MAX),
+    };
+
+    if ((r.x || r.y || r.wheel || r.pan || r.buttons != st.sent_buttons) &&
+        !send(&r, sizeof(r))) {
+        st.x -= r.x;
+        st.y -= r.y;
+        st.wheel -= r.wheel * UNITS;
+        st.pan -= r.pan * UNITS;
+        st.sent_buttons = r.buttons;
+    }
+}
+
+/* Nothing held on this computer any more: before the dongle takes over. */
+static void let_go(void) {
+    memset(st.lane, 0, sizeof(st.lane));
+    memset(st.pad, 0, sizeof(st.pad));
+    st.ctrl = false;
+    st.buttons = 0;
+    st.x = st.y = st.wheel = st.pan = 0;
+    flush();
+}
+
+/* --- input --------------------------------------------------------------------- */
+
+/* The host's multiplier for the wheel (pan: true), 1 to 16. */
+static int mult(bool pan) {
+    return ((st.res >> (pan ? 4 : 0)) & 0x0F) + 1;
+}
+
+static void take(const struct input_event *e) {
+    if (e->type == INPUT_EV_REL) {
+        switch (e->code) {
+        case INPUT_REL_X:
+            st.x += e->value;
+            break;
+        case INPUT_REL_Y:
+            st.y += e->value;
+            break;
+        case INPUT_REL_WHEEL: /* 1/UNITS notch in, 1/multiplier notch out */
+            st.wheel += e->value * mult(false);
+            break;
+        case INPUT_REL_HWHEEL:
+            st.pan += e->value * mult(true);
+            break;
+        }
+        return;
+    }
+    if (e->type != INPUT_EV_KEY) {
+        return;
+    }
+    if (e->code >= NEXUS_LANE_CODE && e->code < NEXUS_LANE_CODE + NEXUS_LANES) {
+        st.lane[e->code - NEXUS_LANE_CODE] = e->value;
+    } else if (e->code >= PAD_CODE_BASE && e->code < PAD_CODE_BASE + PAD_COUNT) {
+        st.pad[e->code - PAD_CODE_BASE] = e->value;
+    } else if (e->code == INPUT_BTN_5) {
+        st.ctrl = e->value;
+    } else if (e->code >= INPUT_BTN_0 && e->code <= INPUT_BTN_2) {
+        WRITE_BIT(st.buttons, e->code - INPUT_BTN_0, e->value);
+    }
+}
+
+static void on_input(struct input_event *e, void *user_data) {
+    ARG_UNUSED(user_data);
+    k_mutex_lock(&lock, K_FOREVER);
+    take(e); /* kept while the dongle has it too: a key let go later lets go here */
+    if (!st.active) {
+        st.x = st.y = st.wheel = st.pan = 0;
+    } else if (e->sync) {
+        flush();
+    }
+    k_mutex_unlock(&lock);
+}
+
+INPUT_CALLBACK_DEFINE(DEVICE_DT_GET(DT_NODELABEL(touch)), on_input, NULL);
+
+/* --- who is in charge -------------------------------------------------------- */
+
+static void recheck_fn(struct k_work *w) {
+    ARG_UNUSED(w);
+    k_mutex_lock(&lock, K_FOREVER);
+    bool now = st.configured && !dongle_up();
+    bool changed = now != st.active;
+
+    if (changed && st.active) {
+        let_go();
+    }
+    st.active = now;
+    k_mutex_unlock(&lock);
+    if (changed) {
+        LOG_INF("%s", now ? "USB: talking to the computer" : "USB: stepped aside");
+        ui_status_changed();
+    }
+}
+
+/* Later, not at once: the dongle's link state settles in a moment (ZMK's
+ * event can come before editor_ble.c has seen the link). */
+static K_WORK_DELAYABLE_DEFINE(recheck, recheck_fn);
+
+void usb_direct_status(enum usb_dc_status_code status, const uint8_t *param) {
+    ARG_UNUSED(param);
+    switch (status) {
+    case USB_DC_CONFIGURED:
+        st.configured = true;
+        st.suspended = false;
+        break;
+    case USB_DC_RESUME:
+        st.suspended = false;
+        break;
+    case USB_DC_SUSPEND: /* the computer sleeps: nothing goes, nothing hangs */
+        st.suspended = true;
+        break;
+    case USB_DC_DISCONNECTED:
+    case USB_DC_RESET:
+    case USB_DC_ERROR:
+        st.configured = false;
+        break;
+    default:
+        return;
+    }
+    k_work_reschedule(&recheck, K_MSEC(50));
+}
+
+static int dongle_changed(const zmk_event_t *eh) {
+    ARG_UNUSED(eh);
+    k_work_reschedule(&recheck, K_MSEC(50));
+    return ZMK_EV_EVENT_BUBBLE;
+}
+
+ZMK_LISTENER(usb_direct, dongle_changed);
+ZMK_SUBSCRIPTION(usb_direct, zmk_split_peripheral_status_changed);
+
+/* --- USB HID --------------------------------------------------------------------- */
+
+static void in_ready_cb(const struct device *dev) {
+    ARG_UNUSED(dev);
+    k_sem_give(&in_ready);
+}
+
+#define FEATURE 0x0300 /* wValue: report type in the high byte, ID in the low */
+
+static int get_report(const struct device *dev, struct usb_setup_packet *setup, int32_t *len,
+                      uint8_t **data) {
+    static uint8_t res[2];
+
+    ARG_UNUSED(dev);
+    if (setup->wValue != (FEATURE | ID_MOUSE)) {
+        return -ENOTSUP;
+    }
+    res[0] = ID_MOUSE;
+    res[1] = st.res;
+    *data = res;
+    *len = sizeof(res);
+    return 0;
+}
+
+static int set_report(const struct device *dev, struct usb_setup_packet *setup, int32_t *len,
+                      uint8_t **data) {
+    ARG_UNUSED(dev);
+    if (setup->wValue != (FEATURE | ID_MOUSE) || *len != 2) {
+        return -ENOTSUP;
+    }
+    k_mutex_lock(&lock, K_FOREVER);
+    st.res = (*data)[1];
+    st.wheel = st.pan = 0; /* counted at the old multiplier */
+    k_mutex_unlock(&lock);
+    LOG_INF("USB: scroll in 1/%d notch", mult(false));
+    return 0;
+}
+
+static const struct hid_ops ops = {
+    .int_in_ready = in_ready_cb,
+    .get_report = get_report,
+    .set_report = set_report,
+};
+
+/* Before deck.c starts USB (APPLICATION 90): the interface must be there. */
+static int usb_direct_init(void) {
+    hid = device_get_binding("HID_0");
+    if (!hid) {
+        LOG_ERR("no HID_0");
+        return 0;
+    }
+    usb_hid_register_device(hid, report_desc, sizeof(report_desc), &ops);
+    usb_hid_init(hid);
+    return 0;
+}
+
+SYS_INIT(usb_direct_init, APPLICATION, 80);
