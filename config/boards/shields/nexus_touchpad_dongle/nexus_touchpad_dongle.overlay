@@ -17,7 +17,14 @@
             compatible = "zmk,input-split";
             reg = <0>;
             device = <&touch>;
+            /* Nothing to the dongle while USB direct is in charge. */
+            input-processors = <&usb_gate>;
         };
+    };
+
+    usb_gate: usb_gate {
+        compatible = "nexus,input-processor-usb-gate";
+        #input-processor-cells = <0>;
     };
 };
 

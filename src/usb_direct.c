@@ -7,9 +7,12 @@
  * It listens to the same input events the dongle gets (movement, wheels,
  * buttons, the pinch's Ctrl, the shortcut pad's key lanes, the game pad)
  * and only sends them while it is in charge: plugged into a computer by USB
- * and no dongle connected. The dongle always comes first: plugged in to
- * charge beside it, this sends nothing. When the dongle comes back while
- * this is in charge, everything held here is let go first.
+ * and either chosen (the Output tile) or no dongle connected. Chosen, the
+ * dongle's link stays up (the halves never notice) but gets nothing:
+ * ip_usb_gate.c stops the touchpad's events on their way to it. Not chosen,
+ * the dongle comes first: plugged in to charge beside it, this sends
+ * nothing. Whenever this stops being in charge, everything held here is
+ * let go first.
  */
 #include <errno.h>
 #include <string.h>
@@ -167,7 +170,8 @@ static K_MUTEX_DEFINE(lock);
 
 static struct {
     bool configured, suspended; /* USB's state */
-    bool active;                /* in charge: configured, no dongle */
+    bool prefer;                /* chosen on the Output tile */
+    bool active;                /* in charge: configured, and chosen or no dongle */
     uint32_t lane[NEXUS_LANES]; /* the shortcut pad's keys: a HID usage each, or 0 */
     bool pad[PAD_COUNT];        /* game pad buttons held */
     bool ctrl;                  /* the pinch's Ctrl (INPUT_BTN_5) */
@@ -190,6 +194,14 @@ static bool dongle_up(void) {
 
 bool usb_direct_active(void) {
     return st.active;
+}
+
+bool usb_direct_preferred(void) {
+    return st.prefer;
+}
+
+bool usb_direct_plugged(void) {
+    return st.configured;
 }
 
 /* --- reports --------------------------------------------------------------- */
@@ -343,7 +355,7 @@ INPUT_CALLBACK_DEFINE(DEVICE_DT_GET(DT_NODELABEL(touch)), on_input, NULL);
 static void recheck_fn(struct k_work *w) {
     ARG_UNUSED(w);
     k_mutex_lock(&lock, K_FOREVER);
-    bool now = st.configured && !dongle_up();
+    bool now = st.configured && (st.prefer || !dongle_up());
     bool changed = now != st.active;
 
     if (changed && st.active) {
@@ -360,6 +372,11 @@ static void recheck_fn(struct k_work *w) {
 /* Later, not at once: the dongle's link state settles in a moment (ZMK's
  * event can come before editor_ble.c has seen the link). */
 static K_WORK_DELAYABLE_DEFINE(recheck, recheck_fn);
+
+void usb_direct_prefer(bool usb) {
+    st.prefer = usb;
+    recheck_fn(NULL); /* at once: the tile shows the result */
+}
 
 void usb_direct_status(enum usb_dc_status_code status, const uint8_t *param) {
     ARG_UNUSED(param);

@@ -1283,10 +1283,16 @@ static void draw_tiles(void) {
 
     tile(out);
 #if NEXUS_DONGLE
-    bool usb = usb_direct_active();
+    /* Tap: Dongle or USB (usb_direct.c). Chosen USB goes to the dongle while
+     * unplugged; chosen Dongle goes to USB while there is no dongle. */
+    bool usb = usb_direct_active(), want = usb_direct_preferred();
 
-    badge(out->x + CC_IN, out->y + 12, 36, C_BLUE, &font_s, usb ? "USB" : "N");
-    labels(out, 64, usb ? "USB" : "NEXUS", "Output");
+    badge(out->x + CC_IN, out->y + 12, 36, usb || !want ? C_BLUE : C_FILL, &font_s,
+          want || usb ? "USB" : "N");
+    labels(out, 64, want || usb ? "USB" : "NEXUS",
+           want && !usb  ? "Not plugged in"
+           : !want && usb ? "No dongle"
+                          : "Output");
 #else
     bool usb = zmk_endpoint_get_preferred_transport() == ZMK_TRANSPORT_USB;
 
@@ -2888,6 +2894,9 @@ static int ui_settings_set(const char *name, size_t len, settings_read_cb read_c
     } else if (settings_name_steq(name, "smooth", NULL) && len == sizeof(v) &&
                read_cb(cb_arg, &v, sizeof(v)) == sizeof(v)) {
         nexus_smooth_motion = v != 0;
+    } else if (settings_name_steq(name, "output", NULL) && len == sizeof(v) &&
+               read_cb(cb_arg, &v, sizeof(v)) == sizeof(v)) {
+        usb_direct_prefer(v != 0); /* the Output tile's Dongle or USB */
     } else if (settings_name_steq(name, "orient", NULL) && len == sizeof(v) &&
                read_cb(cb_arg, &v, sizeof(v)) == sizeof(v) && v < ORIENT_COUNT) {
         nexus_orient = v; /* the touch turns at once; the screen on the UI queue */
@@ -3144,7 +3153,17 @@ static void tap(enum target t) {
         break;
     case T_OUTPUT:
 #if !NEXUS_DONGLE
-        zmk_endpoint_toggle_preferred_transport(); /* the dongle is the only output */
+        zmk_endpoint_toggle_preferred_transport();
+#elif IS_ENABLED(CONFIG_NEXUS_TOUCHPAD_USB_DIRECT)
+    {
+        bool usb = !usb_direct_preferred();
+
+        usb_direct_prefer(usb);
+#if IS_ENABLED(CONFIG_SETTINGS)
+        settings_save_one("nexus_ui/output", &usb, sizeof(usb));
+#endif
+        ui_status_changed(); /* the tiles and the top row */
+    }
 #endif
         break;
     case T_SCREEN:

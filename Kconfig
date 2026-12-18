@@ -216,3 +216,8 @@ config NEXUS_TOUCHPAD_USB_DIRECT
 # On the NEXUS dongle (dongle.dtsi): presses the keys the touchpad sends.
 config NEXUS_INPUT_PROCESSOR_KEYS
     def_bool DT_HAS_NEXUS_INPUT_PROCESSOR_KEYS_ENABLED
+
+# On the touchpad (nexus_touchpad_dongle.overlay): nothing to the dongle
+# while USB direct is in charge.
+config NEXUS_INPUT_PROCESSOR_USB_GATE
+    def_bool DT_HAS_NEXUS_INPUT_PROCESSOR_USB_GATE_ENABLED
