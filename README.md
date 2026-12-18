@@ -491,10 +491,12 @@ changes the default build; skip this section if you don't have a dongle.
 **The touchpad** runs a different firmware: `nexus_touchpad_dongle` from the
 same CI run, instead of `nexus_touchpad` (`build.yaml`: shields
 `nexus_touchpad nexus_touchpad_dongle`). ZMK fixes a board's role when it is
-built, so switching is a reflash, either way. In that firmware:
+built, so switching between the two firmwares is a reflash. The dongle
+firmware still works without its dongle over a USB cable (below), so it
+is the one to keep. In that firmware:
 
 - The control center's first tile is **Dongle** (connected, not connected,
-  or ready to pair) and Output says **NEXUS**, as the dongle is the only
+  or ready to pair) and Output says **NEXUS** while the dongle is the
   link. Hold the Dongle tile 1 s to forget the dongle and pair again (another
   dongle, or after a reset on either side). The top row shows `Dongle`.
 - The shortcut pad's and jog dial's keys go to the dongle on "lanes": each
@@ -507,6 +509,14 @@ built, so switching is a reflash, either way. In that firmware:
   (`CONFIG_NEXUS_TRACKPAD_WHEEL_UNITS`, 16 here) and the dongle tells the
   host so.
 - Battery, screen, sleep and every gesture work as on its own.
+- **No dongle? Plug in a USB cable.** With no dongle connected, the
+  touchpad is a USB mouse and keyboard of the computer it is plugged into
+  (`src/usb_direct.c`, `CONFIG_NEXUS_TOUCHPAD_USB_DIRECT`): pointer,
+  smooth scroll, zoom, clicks, shortcuts, the jog dial, and the game pad
+  as arrows, X, Z, Enter and Esc. No pairing and no driver. The top row
+  and Output say **USB** while it is. The dongle always comes first: on a
+  cable beside a connected dongle (charging) nothing goes over USB, and
+  when the dongle comes back, USB lets go of anything held and steps aside.
 
 **The dongle** needs one shield and one setting:
 
