@@ -9,8 +9,11 @@ battery, and it drops onto two T-rails on the thumb side of either half
 
 ZMK main. On its own it connects straight to the computer, over Bluetooth
 or USB; or it joins the NEXUS dongle as a third peripheral beside the
-halves ("With the NEXUS dongle (optional)" below). One firmware each:
-switch by flashing the other and holding the Bluetooth or Dongle tile 1 s.
+halves ("With the NEXUS dongle (optional)" below). The dongle firmware
+also works without the dongle: a USB cable, or five Bluetooth profiles of
+its own (a computer, a TV), chosen on its Output screen, so it is the one
+to keep. Switching between the two firmwares is a reflash, then holding
+the Bluetooth or Dongle tile 1 s.
 
 <table><tr>
 <td><img src="docs/photos/game_pad_hand.jpg" alt="The game pad page in use on the right half" width="260"></td>
@@ -45,9 +48,11 @@ needed: `python tools/render_hero.py hardware/case/nexus_touchpad_case_v11_4.stl
 | 4c | Shortcut pad: four pages of 12 keys, top left pull | done on the glass |
 | 4d | Game pad page, palm guard on the bottom edge | done on the glass |
 | 4e | Jog dial page: scroll, tabs, volume, zoom | done on the glass |
-| 4f | Editable shortcuts: an editor on the glass, or the web editor over USB | **this build** |
+| 4f | Editable shortcuts: an editor on the glass, or Anastasia UI over USB or Bluetooth | done on the glass |
+| 4g | TV remote page (Android TV keys) and its keyboard | done on the glass |
 | 5 | Bluetooth, battery level, screen and deep sleep | done on the glass |
 | 6 | NEXUS dongle third peripheral (`zmk,input-split`), optional | done on the glass |
+| 7 | The dongle firmware without the dongle: USB, five Bluetooth profiles, the Output screen | done on the glass |
 
 Standalone is the default; the dongle is opt-in on both sides (below).
 
@@ -299,7 +304,7 @@ dims.
 | Bluetooth | profile 1-5, Connected / Not connected / Ready to pair | next profile; hold 1 s: forget this profile's device, so another can pair |
 | Battery | percent, a bar, plugged in or on battery | - |
 | Brightness | slider, drag up or down | - |
-| Output | USB or Bluetooth | switch between them |
+| Output | USB or Bluetooth (the dongle firmware: where the input goes) | switch between them (the dongle firmware: the Output screen, below) |
 | Screen off | | backlight and panel off now; a touch wakes it |
 | Shortcuts | | the shortcut pad (from it, `Trackpad`: back) |
 | Settings | | the Settings page |
@@ -437,6 +442,8 @@ re-run `tools/gen_deck_dtsi.py` for the dongle's side.
 
 ### TV remote
 
+![The TV remote, its keyboard, and the Output screen](docs/screens/tv_remote_keyboard_output.png)
+
 The page after the game pad: an Android TV remote in the same glass.
 Power, Search, Menu and Keyboard at the top; the D-pad with **OK** in its
 core; Back, Home and Play/Pause; then volume down, mute and up. A button is held as
@@ -514,8 +521,8 @@ changes the default build; skip this section if you don't have a dongle.
 same CI run, instead of `nexus_touchpad` (`build.yaml`: shields
 `nexus_touchpad nexus_touchpad_dongle`). ZMK fixes a board's role when it is
 built, so switching between the two firmwares is a reflash. The dongle
-firmware still works without its dongle over a USB cable (below), so it
-is the one to keep. In that firmware:
+firmware still works without its dongle, over a USB cable or its own
+Bluetooth profiles (below), so it is the one to keep. In that firmware:
 
 - The control center's first tile is **Dongle** (connected, not connected,
   or ready to pair) and Output says **NEXUS** while the dongle is the
@@ -556,9 +563,9 @@ is the one to keep. In that firmware:
   restart), and the dongle has the touchpad;
   with the dongle gone too, the computer comes first. The Bluetooth
   editor's window (Edit from PC) goes first while it is open.
-- **Tap the Output tile** for the **Output** screen: Dongle, USB and BT 1
-  to BT 5, each with its state, a check on the one chosen (kept across
-  restarts). Dongle: the dongle comes first; on a cable beside a connected
+- **Tap the Output tile** for the **Output** screen
+  (`docs/screens/output.png`): Dongle, USB and BT 1 to BT 5, each with its
+  state, a check on the one chosen (kept across restarts). Dongle: the dongle comes first; on a cable beside a connected
   dongle (charging) nothing goes over USB, and USB only takes over while
   there is no dongle ("USB / No dongle"). USB: whenever the touchpad is
   plugged into a computer it is that computer's, even with the dongle on.
@@ -678,11 +685,16 @@ src/deck.c, src/deck_text.c          kept pages, the web editor's USB port
 src/keys.c                           sends them (keys, or Win+R and a name)
 src/ip_keys.c                        the dongle's side: presses the lanes
 src/gamepad.h                        the game pad's buttons, held (keys.c sends them)
+src/remote.h                         the TV remote's keys (keys.c sends them)
+src/usb_direct.c                     dongle firmware: where input goes; its USB HID
+src/ble_direct.c                     dongle firmware: five Bluetooth profiles (HID)
+src/ip_usb_gate.c                    stops the touchpad's events to the dongle
 src/dial.h                           the jog dial's keys and angle maths
 src/icons.h, src/icons_aa.h          its icons, from tools/gen_icons.py
 config/.../nexus_touchpad_dongle     the NEXUS dongle peripheral build (optional)
 dts/nexus_touchpad/dongle.dtsi       the dongle's side, from tools/gen_deck_dtsi.py
 tools/render_screens.py              docs/screens/*.png, a copy of ui.c's drawing
+                                     (tv_*, output: captured from ui.c itself)
 tools/render_hero.py                 docs/hero/*/*.png, product shots from the case STL
 tools/battery_log.ps1                battery drain over Bluetooth, to a CSV
 tools/uf2_check.py                   CI: every .uf2 ends below 0xAC000
