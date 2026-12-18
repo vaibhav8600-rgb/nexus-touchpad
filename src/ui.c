@@ -2385,7 +2385,9 @@ static void draw_out_row(int i) {
         badge_s = "N";
         chosen = want == OUT_DONGLE;
         lit = now == OUT_DONGLE && dongle_link_up();
-        sub = dongle_link_up() ? "Connected" : dongle_unpaired() ? "Ready to pair" : "Not connected";
+        sub = dongle_link_up()    ? "Connected"
+              : dongle_unpaired() ? "Ready to pair"
+                                  : "Not connected";
     } else if (i == 1) {
         strcpy(name, "USB");
         badge_s = "USB";
