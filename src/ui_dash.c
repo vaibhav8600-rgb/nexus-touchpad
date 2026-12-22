@@ -43,6 +43,7 @@ static const struct box da_box[2][DA_CARDS] = {
 #define DA_N 40   /* readings a graph shows, */
 #define DA_EACH_MS 3000 /* one of these apart */
 #define DA_GRAPH 20     /* its height */
+#define DA_TINT 80      /* of 256: how much of the cover's colour the song's card has */
 
 #define C_YELLOW RGB(255, 204, 0)
 #define C_CLOUD RGB(228, 232, 244)
@@ -718,11 +719,16 @@ static void dash_small(const struct box *b, enum dash_icon icon, int cap) {
     int cy = b->y + b->h / 2;
     bool dev = cap == D_DEV_CAP;
     int w = b->w - 36 - (dev ? 18 : 10 + text_w(&font_xs, dash.s[D_LINK_TO], 0));
+    const char *name = dash.s[cap + 1];
 
+    /* Windows' own names differ only after this, where no room is left. */
+    if (dev && !strncmp(name, "DESKTOP-", 8) && text_w(&font_xs, name, 0) > w) {
+        name += 8;
+    }
     d_card(b, &c);
     d_icon(icon, b->x + 19, cy, rgb_between(DT->a, d_white, 60), DT->a);
     d_text(b->x + 36, cy - 8, AL_LEFT, &font_xs, dash.s[cap], DT->grey);
-    d_fit(b->x + 36, cy + 7, w, &font_s, &font_xs, dash.s[cap + 1], C_WHITE);
+    d_fit(b->x + 36, cy + 7, w, &font_s, &font_xs, name, C_WHITE);
     if (dev) {
         d_shape(b->x + b->w - 15, cy + 4, 7, 7, 56, dash.here ? C_GREEN : C_FILL, 16);
     } else {
@@ -773,26 +779,30 @@ static struct box dash_key(int i) {
                         DA[DA_PLAY].y + DS->keys - r, 2 * r, 2 * r};
 }
 
+/* In the cover's own colour, as the music screen is; the theme's without. */
 static void dash_play(void) {
     static const uint8_t icon[] = {DI_PREV, DI_PLAY, DI_NEXT};
     const struct box *b = &DA[DA_PLAY], row = dash_line_row(), line = dash_line();
-    const struct dash_card c = {.h = b->h};
+    const struct rgb acc = mu.h.cover ? mu.acc : DT->a;
+    const struct dash_card c = {.h = b->h, .tint = mu.hue, .lit = mu.h.cover ? DA_TINT : 0};
+    uint16_t pale = mu.h.cover ? c565(rgb_between(acc, d_white, 160)) : DT->grey;
     int x = b->x + DS->cov + 19, w = b->x + b->w - 10 - x, ly = line.y + 2;
 
     d_card(b, &c);
     paint_rows(b->x + 9, b->y + DS->cov_y, DS->cov, DS->cov, dash_cover_row, NULL);
-    d_text(x, b->y + DS->cap, AL_LEFT, &font_xs, "Now playing", DT->grey);
+    d_text(x, b->y + DS->cap, AL_LEFT, &font_xs,
+           mu.h.playing ? "Now playing" : mu.h.title[0] ? "Paused" : "Music", pale);
     d_fit(x, b->y + DS->title, w, UI_LANDSCAPE ? &font_s : &font_m, &font_s, dash.s[D_TITLE],
           C_WHITE);
-    d_fit(x, b->y + DS->artist, w, &font_s, &font_xs, dash.s[D_ARTIST], c565(DT->a));
-    d_fit(x, b->y + DS->album, w, &font_xs, &font_xs, dash.s[D_ALBUM], DT->grey);
+    d_fit(x, b->y + DS->artist, w, &font_s, &font_xs, dash.s[D_ARTIST], c565(acc));
+    d_fit(x, b->y + DS->album, w, &font_xs, &font_xs, dash.s[D_ALBUM], pale);
 
     d_shape(line.x, line.y, line.w, 4, 32, C_WHITE, 3);
     if (dash.s[D_FILL][0] != '-') {
-        d_shape(line.x, line.y, MAX(dash.fill, 4), 4, 32, c565(DT->a), 16);
+        d_shape(line.x, line.y, MAX(dash.fill, 4), 4, 32, c565(acc), 16);
         d_shape(line.x + CLAMP(dash.fill - 4, 0, line.w - 8), line.y - 2, 8, 8, 64, C_WHITE, 16);
-        d_text(row.x, ly, AL_LEFT, &font_xs, dash.s[D_GONE], DT->grey);
-        d_text(row.x + row.w, ly, AL_RIGHT, &font_xs, dash.s[D_LEN], DT->grey);
+        d_text(row.x, ly, AL_LEFT, &font_xs, dash.s[D_GONE], pale);
+        d_text(row.x + row.w, ly, AL_RIGHT, &font_xs, dash.s[D_LEN], pale);
     }
 
     for (int i = 0; i < 3; i++) {
@@ -800,8 +810,9 @@ static void dash_play(void) {
         int d = k.w - 2;
 
         if (i == 1) {
-            d_shape(k.x + 1, k.y + 1, d, d, d * 8, c565(DT->a), 16);
-            d_shape(k.x + 3, k.y + 3, d - 4, d - 4, (d - 4) * 8, c565(DT->top), 16);
+            d_shape(k.x + 1, k.y + 1, d, d, d * 8, c565(acc), 16);
+            d_shape(k.x + 3, k.y + 3, d - 4, d - 4, (d - 4) * 8,
+                    c565(rgb_between(DT->top, mu.hue, c.lit)), 16);
         }
         if (dash.held == DH_BACK + i) {
             d_shape(k.x, k.y, k.w, k.h, k.w * 8, C_WHITE, 5);
@@ -841,7 +852,8 @@ static void dash_foot(void) {
         d_text(x, cy + 7, AL_LEFT, UI_LANDSCAPE ? &font_s : &font_xs, dash.s[D_CELL + i], C_WHITE);
         if (UI_LANDSCAPE && i == 1 && !dash.more && dash.disk <= 100) {
             d_shape(x + 32, cy + 5, 32, 4, 32, C_WHITE, 3);
-            d_shape(x + 32, cy + 5, MAX(32 * dash.disk / 100, 4), 4, 32, c565(DT->a), 16);
+            d_shape(x + 32, cy + 5, MAX(32 * dash.disk / 100, 4), 4, 32,
+                    dash.disk < 90 ? c565(DT->a) : C_YELLOW, 16); /* nearly full */
         }
         if (i) {
             d_shape(q.x, b->y + 9, 1, b->h - 18, 0, C_WHITE, 2);

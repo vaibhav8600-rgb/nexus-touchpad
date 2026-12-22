@@ -515,9 +515,7 @@ static void mu_load(void) {
         h.accent = MU_ACCENT;
         h.hue = MU_HUE;
     }
-    if (h.playing) {
-        h.pos = MIN(h.pos + since, h.len);
-    }
+    h.pos = MIN(h.pos + (h.playing ? since : 0), h.len);
     strcpy(mu.title, h.title[0] ? h.title : "Nothing playing");
     strcpy(mu.artist, h.title[0] ? h.artist : h.link ? "Play something on the computer" : "");
     fit(mu.title, &font_t, MU->text_w - 4);
