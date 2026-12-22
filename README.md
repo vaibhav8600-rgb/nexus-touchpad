@@ -516,7 +516,7 @@ shortcut page or the music screen.
 | Connected to | the PC's name; a green dot while its companion is heard | the PC | |
 | Connection | where the input goes, or what is wrong with that link; where the dongle sends the keys | itself and the dongle | |
 | Shortcuts | | | the shortcut pages, the music screen, the game pad, Settings |
-| Playing | the song, its cover and how far it is | the PC | the music screen; back, play, next |
+| Now playing | the song, its cover and how far it is, over its keys | the PC | the music screen; back, play, next |
 | The strip | how long the PC has been on, its disk, its network's traffic; the touchpad's own temperature | the PC, itself | the other strip: the touchpad's battery (`+`: plugged in), time on, free memory, and how long the last whole page took to draw |
 
 What nobody has said is a dash, never a guess: Windows has no temperature to

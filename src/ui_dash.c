@@ -31,8 +31,8 @@ enum {
 };
 
 static const struct box da_box[2][DA_CARDS] = {
-    {{10, 38, 300, 84}, {10, 128, 147, 56}, {163, 128, 147, 56}, {10, 372, 147, 34},
-     {163, 372, 147, 34}, {10, 290, 300, 76}, {10, 190, 300, 94}, {10, 412, 300, 34}},
+    {{10, 38, 300, 84}, {10, 127, 147, 56}, {163, 127, 147, 56}, {10, 373, 147, 34},
+     {163, 373, 147, 34}, {10, 292, 300, 76}, {10, 188, 300, 99}, {10, 412, 300, 34}},
     {{12, 38, 252, 92}, {12, 136, 123, 60}, {141, 136, 123, 60}, {12, 202, 123, 40},
      {141, 202, 123, 40}, {270, 38, 198, 86}, {270, 130, 198, 112}, {12, 248, 456, 46}},
 };
@@ -209,11 +209,30 @@ static void dash_curve(int k, const struct box *b) {
     }
 }
 
-static struct box dash_line(void) {
-    const struct box *b = &DA[DA_PLAY];
-    int x = b->x + (UI_LANDSCAPE ? 86 : 90);
+/* The music card: how it lies upright and on its side. The keys are under
+ * the song's line, and that runs between its two times. */
+static const struct dash_song {
+    uint8_t cov, cov_y;                /* the cover, 9 px in */
+    uint8_t cap, title, artist, album; /* the lines' middles, down the card */
+    uint8_t line, keys, key_r, apart;  /* the same; a key's radius, and to the next */
+} dash_songs[2] = {{80, 9, 11, 25, 39, 51, 66, 83, 13, 54},
+                   {56, 8, 14, 29, 44, 58, 76, 94, 14, 50}};
 
-    return (struct box){x, b->y + (UI_LANDSCAPE ? 85 : 75), b->x + b->w - 10 - x, 4};
+#define DS (&dash_songs[UI_LANDSCAPE])
+
+/* The row the line and its times are in: beside the cover, or under it. */
+static struct box dash_line_row(void) {
+    const struct box *b = &DA[DA_PLAY];
+    int in = UI_LANDSCAPE ? 10 : DS->cov + 19;
+
+    return (struct box){b->x + in, b->y + DS->line - 8, b->w - in - 10, 17};
+}
+
+static struct box dash_line(void) {
+    const struct box row = dash_line_row();
+    int t = mu.len[0] ? text_w(&font_xs, mu.len, 0) + 7 : 0;
+
+    return (struct box){row.x + t, row.y + 6, row.w - 2 * t, 4};
 }
 
 /* The strip: about the computer, or the touchpad itself. */
@@ -226,15 +245,15 @@ static void dash_cells(const struct host_info *h) {
         if (h->disk <= 100) {
             dash_set(D_CELL + 1, "%d%%", h->disk);
         } else {
-            dash_set(D_CELL + 1, "-");
+            dash_set(D_CELL + 1, "--");
         }
         if (t > -100) {
             dash_set(D_CELL + 2, "%d C", t);
         } else {
-            dash_set(D_CELL + 2, "-");
+            dash_set(D_CELL + 2, "--");
         }
         if (h->net == HOST_NET_NONE) {
-            dash_set(D_CELL + 3, "-");
+            dash_set(D_CELL + 3, "--");
         } else if (h->net < 10240) {
             dash_set(D_CELL + 3, h->net < 1000 ? "%d.%d KB/s" : "%d KB/s", h->net / 10,
                      h->net % 10);
@@ -245,17 +264,17 @@ static void dash_cells(const struct host_info *h) {
 #if IS_ENABLED(CONFIG_ZMK_BATTERY_REPORTING)
         dash_set(D_CELL + 1, "%d%%%s", zmk_battery_state_of_charge(), plugged() ? " +" : "");
 #else
-        dash_set(D_CELL + 1, "-");
+        dash_set(D_CELL + 1, "--");
 #endif
         if (heap >= 0) {
             dash_set(D_CELL + 2, "%d.%d KB", heap / 1024, heap % 1024 * 10 / 1024);
         } else {
-            dash_set(D_CELL + 2, "-");
+            dash_set(D_CELL + 2, "--");
         }
         if (page_ms) {
             dash_set(D_CELL + 3, "%d ms", page_ms);
         } else {
-            dash_set(D_CELL + 3, "-");
+            dash_set(D_CELL + 3, "--");
         }
     }
     if (up >= 1440) {
@@ -263,7 +282,7 @@ static void dash_cells(const struct host_info *h) {
     } else if (up || dash.more) {
         dash_set(D_CELL, "%dh %dm", up / 60, up % 60);
     } else {
-        dash_set(D_CELL, "-");
+        dash_set(D_CELL, "--");
     }
 }
 
@@ -325,9 +344,9 @@ static void dash_load(void) {
         dash_set(D_MEM, "--");
     }
     if (h.mem_free >= 100) {
-        dash_set(D_MEM_SAYS, "%d GB free", h.mem_free / 10);
+        dash_set(D_MEM_SAYS, "%dGB free", h.mem_free / 10);
     } else if (h.mem_free) {
-        dash_set(D_MEM_SAYS, "%d.%d GB free", h.mem_free / 10, h.mem_free % 10);
+        dash_set(D_MEM_SAYS, "%d.%dGB free", h.mem_free / 10, h.mem_free % 10);
     } else {
         dash_set(D_MEM_SAYS, h.mem <= 100 ? "In use" : "No data");
     }
@@ -338,7 +357,7 @@ static void dash_load(void) {
     dash.here = h.link;
     dash.out = name[0] == 'U' ? DI_USB : name[0] == 'B' ? DI_BLUETOOTH : DI_DONGLE;
     dash_set(D_DEV_CAP, h.link ? "Connected to" : "PC not heard");
-    dash_set(D_DEV, "%s", h.link && h.name[0] ? h.name : h.link ? "Computer" : "-");
+    dash_set(D_DEV, "%s", h.link && h.name[0] ? h.name : h.link ? "Computer" : "--");
     dash_set(D_LINK_CAP, "%s", up ? "Connection" : sub);
     dash_set(D_LINK, "%s", name);
     if (h.link && h.out >= 2) {
@@ -743,49 +762,50 @@ static void dash_tiles(void) {
     }
 }
 
-/* The middle of a media key: 0 back, 1 play, 2 next. */
-static int dash_key_x(int i) {
-    const struct box *b = &DA[DA_PLAY];
+/* A media key: 0 back, 1 play, 2 next. */
+static struct box dash_key(int i) {
+    const struct box row = dash_line_row();
+    int r = DS->key_r + 1;
 
-    return b->x + b->w - 18 - (2 - i) * (UI_LANDSCAPE ? 33 : 42);
+    return (struct box){row.x + row.w / 2 + (i - 1) * DS->apart - r,
+                        DA[DA_PLAY].y + DS->keys - r, 2 * r, 2 * r};
 }
 
 static void dash_play(void) {
     static const uint8_t icon[] = {DI_PREV, DI_PLAY, DI_NEXT};
-    const struct box *b = &DA[DA_PLAY], line = dash_line();
+    const struct box *b = &DA[DA_PLAY], row = dash_line_row(), line = dash_line();
     const struct dash_card c = {.h = b->h};
-    int n = UI_LANDSCAPE ? 70 : 74, cx = b->x + 9, cy = b->y + (UI_LANDSCAPE ? 34 : 10);
-    int top = UI_LANDSCAPE ? 41 : 38, x = line.x, ky = b->y + 17;
+    int x = b->x + DS->cov + 19, w = b->x + b->w - 10 - x, ly = line.y + 2;
 
     d_card(b, &c);
-    if (UI_LANDSCAPE) {
-        d_icon(DI_NOTE_S, b->x + 15, ky, rgb_between(DT->b, d_white, 60), DT->b);
-        d_text(b->x + 27, ky, AL_LEFT, &font_s, "Playing", C_WHITE);
-    } else {
-        d_text(x, ky, AL_LEFT, &font_xs, "Now playing", DT->grey);
-    }
-    paint_rows(cx, cy, n, n, dash_cover_row, NULL);
-    d_fit(x, b->y + top, line.w, UI_LANDSCAPE ? &font_s : &font_m, &font_s, dash.s[D_TITLE],
+    paint_rows(b->x + 9, b->y + DS->cov_y, DS->cov, DS->cov, dash_cover_row, NULL);
+    d_text(x, b->y + DS->cap, AL_LEFT, &font_xs, "Now playing", DT->grey);
+    d_fit(x, b->y + DS->title, w, UI_LANDSCAPE ? &font_s : &font_m, &font_s, dash.s[D_TITLE],
           C_WHITE);
-    d_fit(x, b->y + top + 15, line.w, &font_s, &font_xs, dash.s[D_ARTIST], c565(DT->a));
-    d_fit(x, b->y + top + (UI_LANDSCAPE ? 30 : 27), line.w, &font_xs, &font_xs, dash.s[D_ALBUM],
-          DT->grey);
+    d_fit(x, b->y + DS->artist, w, &font_s, &font_xs, dash.s[D_ARTIST], c565(DT->a));
+    d_fit(x, b->y + DS->album, w, &font_xs, &font_xs, dash.s[D_ALBUM], DT->grey);
 
-    d_shape(dash_key_x(1) - 15, ky - 15, 30, 30, 15 * 16, c565(DT->a), 16);
-    d_shape(dash_key_x(1) - 13, ky - 13, 26, 26, 13 * 16, c565(DT->top), 16);
-    for (int i = 0; i < 3; i++) {
-        if (dash.held == DH_BACK + i) {
-            d_shape(dash_key_x(i) - 15, ky - 15, 30, 30, 15 * 16, C_WHITE, 5);
-        }
-        d_icon(i == 1 && mu.h.playing ? DI_PAUSE : icon[i], dash_key_x(i) + (i == 1), ky, d_white,
-               d_white);
-    }
+    d_shape(line.x, line.y, line.w, 4, 32, C_WHITE, 3);
     if (dash.s[D_FILL][0] != '-') {
-        d_shape(x, line.y, line.w, 4, 32, C_WHITE, 3);
-        d_shape(x, line.y, MAX(dash.fill, 4), 4, 32, c565(DT->a), 16);
-        d_shape(x + CLAMP(dash.fill - 4, 0, line.w - 8), line.y - 2, 8, 8, 64, C_WHITE, 16);
-        d_text(x, line.y + 12, AL_LEFT, &font_xs, dash.s[D_GONE], DT->grey);
-        d_text(x + line.w, line.y + 12, AL_RIGHT, &font_xs, dash.s[D_LEN], DT->grey);
+        d_shape(line.x, line.y, MAX(dash.fill, 4), 4, 32, c565(DT->a), 16);
+        d_shape(line.x + CLAMP(dash.fill - 4, 0, line.w - 8), line.y - 2, 8, 8, 64, C_WHITE, 16);
+        d_text(row.x, ly, AL_LEFT, &font_xs, dash.s[D_GONE], DT->grey);
+        d_text(row.x + row.w, ly, AL_RIGHT, &font_xs, dash.s[D_LEN], DT->grey);
+    }
+
+    for (int i = 0; i < 3; i++) {
+        const struct box k = dash_key(i);
+        int d = k.w - 2;
+
+        if (i == 1) {
+            d_shape(k.x + 1, k.y + 1, d, d, d * 8, c565(DT->a), 16);
+            d_shape(k.x + 3, k.y + 3, d - 4, d - 4, (d - 4) * 8, c565(DT->top), 16);
+        }
+        if (dash.held == DH_BACK + i) {
+            d_shape(k.x, k.y, k.w, k.h, k.w * 8, C_WHITE, 5);
+        }
+        d_icon(i == 1 && mu.h.playing ? DI_PAUSE : icon[i], k.x + k.w / 2 + (i == 1),
+               k.y + k.h / 2, d_white, d_white);
     }
 }
 
@@ -808,7 +828,7 @@ static void dash_foot(void) {
     d_card(b, &c);
     for (int i = 0; i < 4; i++) {
         const struct box q = dash_cell(i);
-        int x = q.x + (UI_LANDSCAPE ? 32 : 23);
+        int x = q.x + (UI_LANDSCAPE ? 32 : 21);
 
         if (off_box(q.x, q.y, q.w, q.h)) {
             continue;
@@ -888,9 +908,9 @@ static void dash_page(void) {
 
 static struct box dash_area(int a) {
     if (a == DA_LINE) {
-        const struct box l = dash_line();
+        const struct box l = dash_line_row();
 
-        return (struct box){l.x - 1, l.y - 3, l.w + 3, 22};
+        return (struct box){l.x - 1, l.y, l.w + 3, l.h};
     }
     return a < DA_CARDS ? DA[a] : dash_cell(a - DA_CELL);
 }
@@ -968,10 +988,11 @@ static int dash_hit(int x, int y) {
                              : DH_APPS + CLAMP((x - k->x) * 4 / k->w, 0, 3);
     }
     if (in_box(x, y, p)) {
-        int half = (dash_key_x(1) - dash_key_x(0)) / 2;
+        const struct box l = dash_line_row();
 
-        return y < p->y + 36 && x >= dash_key_x(0) - half
-                   ? DH_BACK + CLAMP((x - dash_key_x(0) + half) / (2 * half), 0, 2)
+        /* All of the row under the line is keys: a near miss turns no page. */
+        return y >= l.y + 13 && x >= l.x - 4
+                   ? DH_BACK + CLAMP((x - l.x - l.w / 2 + DS->apart * 3 / 2) / DS->apart, 0, 2)
                    : DH_SONG;
     }
     return in_box(x, y, &DA[DA_HERO]) ? DH_THEME : in_box(x, y, &DA[DA_FOOT]) ? DH_FOOT : DH_NONE;
@@ -988,7 +1009,7 @@ static void dash_hold(int t) {
         if (h >= DH_APPS && h <= DH_SET) {
             dash_again(dash_tile(h - DH_APPS));
         } else if (h >= DH_BACK && h <= DH_NEXT) {
-            dash_again((struct box){dash_key_x(h - DH_BACK) - 15, DA[DA_PLAY].y + 2, 30, 30});
+            dash_again(dash_key(h - DH_BACK));
         } else if (h == DH_ALL) {
             dash_again((struct box){DA[DA_KEYS].x + DA[DA_KEYS].w - 70, DA[DA_KEYS].y + 4, 68, 20});
         } else if (h == DH_FOOT) {

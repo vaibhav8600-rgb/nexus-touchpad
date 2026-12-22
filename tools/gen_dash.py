@@ -290,7 +290,7 @@ def next_(p):
 ICONS = [(chip, 26), (ram, 26), (laptop, 24), (usb, 22), (bluetooth, 22), (dongle, 22),
          (clock, 18), (disk, 18), (thermometer, 18), (network, 18), (ramfree, 18), (stopwatch, 18),
          (apps, 24), (note, 26), (controller, 28), (gen_icons.gear, 26), (gen_icons.bolt, 16),
-         (note, 16), (pin, 12), (play, 16), (pause, 16), (prev, 18), (next_, 18)]
+         (pin, 12), (play, 16), (pause, 16), (prev, 18), (next_, 18)]
 
 
 def icon(fn, n):
@@ -331,9 +331,9 @@ def main():
         for y in range(n):
             row = [(px[x, y] * 15 + 127) // 255 for x in range(n)] + [0]
             bits += bytes(row[x] << 4 | row[x + 1] for x in range(0, n, 2))
-    out += ["enum dash_icon {"] + [f"    {n}," for n in names] + ["};", "",
-            "/* 4-bit alpha, two pixels a byte, high nibble first. */",
-            "static const struct {", "    uint8_t size;", "    uint16_t off;", "} dash_icons[] = {"]
+    out += ["enum dash_icon {"] + [f"    {n}," for n in names]
+    out += ["};", "", "/* 4-bit alpha, two pixels a byte, high nibble first. */"]
+    out += ["static const struct {", "    uint8_t size;", "    uint16_t off;", "} dash_icons[] = {"]
     out += [f"    [{n}] = {{{s}, {o}}}," for n, (s, o) in zip(names, table)]
     out += ["};", "", "static const uint8_t dash_icon_bits[] = {"] + rows(bits) + ["};", ""]
     (ROOT / "src" / "dash_aa.h").write_text("\n".join(out), newline="\n")

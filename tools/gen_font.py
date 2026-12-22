@@ -26,6 +26,8 @@ FONTS = [
 
 def glyph(font, ascent, c):
     adv = round(font.getlength(c))
+    if c == " ":
+        adv = max(adv, 3)  # at 11 px, 2: words ran together on the glass
     left, top, right, bottom = font.getbbox(c, anchor="ls")
     if right <= left or bottom <= top:
         return adv, 0, 0, 0, 0, b""
