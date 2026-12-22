@@ -48,6 +48,7 @@
 
 #include "ble_direct.h"
 #include "editor_ble.h"
+#include "host_info.h"
 #include "ui.h"
 #include "usb_direct.h"
 
@@ -151,6 +152,28 @@ BT_GATT_SERVICE_DEFINE(
                        (void *)&ref_res),
     BT_GATT_CHARACTERISTIC(BT_UUID_HIDS_CTRL_POINT, BT_GATT_CHRC_WRITE_WITHOUT_RESP,
                            BT_GATT_PERM_WRITE, NULL, write_ctrl, NULL));
+
+/* The companion's lines (host_info_direct), as the dongle takes them: a write
+ * holds any part of one. Its own UUIDs, so that no companion takes it for the
+ * dongle. Named to come after every other service: a paired computer keeps the
+ * handles it knows. */
+static struct bt_uuid_128 host_svc_uuid = BT_UUID_INIT_128(
+    BT_UUID_128_ENCODE(0x438c3e23, 0xd558, 0x48e9, 0xb52f, 0x12f300a5c396));
+static struct bt_uuid_128 host_rx_uuid = BT_UUID_INIT_128(
+    BT_UUID_128_ENCODE(0xcefe3bba, 0x4361, 0x425e, 0x932e, 0x6637fb5069f7));
+
+static ssize_t host_write(struct bt_conn *conn, const struct bt_gatt_attr *attr, const void *buf,
+                          uint16_t len, uint16_t offset, uint8_t flags) {
+    if (conn != b.computer) {
+        return BT_GATT_ERR(BT_ATT_ERR_WRITE_NOT_PERMITTED);
+    }
+    host_info_direct(OUT_BLE, buf, len);
+    return len;
+}
+
+BT_GATT_SERVICE_DEFINE(zz_nexus_host_svc, BT_GATT_PRIMARY_SERVICE(&host_svc_uuid),
+                       BT_GATT_CHARACTERISTIC(&host_rx_uuid.uuid, BT_GATT_CHRC_WRITE_WITHOUT_RESP,
+                                              BT_GATT_PERM_WRITE_ENCRYPT, NULL, host_write, NULL));
 
 /* Input report i's value: after the service, two of info and the map, four
  * attributes each (declaration, value, CCC, reference). */

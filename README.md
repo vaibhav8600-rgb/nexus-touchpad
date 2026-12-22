@@ -497,8 +497,9 @@ were drawn for it.)
 - The line under the title shows the place in the song and can't be dragged:
   a keyboard has no key for that.
 
-The song, its cover and the volume need the NEXUS companion on a Windows PC
-and the dongle ([below](#with-the-nexus-dongle-optional)). Without them the
+The song, its cover and the volume need the NEXUS companion on a Windows PC,
+the one the touchpad's input goes to: through the dongle, by USB or by
+Bluetooth ([below](#with-the-nexus-dongle-optional)). Without it the
 keys and the volume still work, over USB and Bluetooth too, as any keyboard's
 media keys do; the volume bar then rests in the middle and springs back.
 
@@ -526,7 +527,7 @@ second the parts that read differently are drawn again, and nothing else.
 
 Both landscapes are made by `tools/gen_dash.py`, not photographs.
 
-The PC's part needs the NEXUS companion and the dongle
+The PC's part needs the NEXUS companion on the PC the input goes to
 ([below](#with-the-nexus-dongle-optional)). For the weather, put
 `{ "city": "London" }` in `%LOCALAPPDATA%\NEXUS\gemini.json` on the PC (add
 the line if the file is there) and start the companion again. The PC asks
@@ -692,8 +693,8 @@ steady hand): each report goes two thirds at once, a third with the next,
 
 **The song, and pages that follow the app.** With the NEXUS companion running
 on a Windows PC (`tools/nexus-host/install.cmd` in the
-[Nexus](https://github.com/vaibhav8600-rgb/Nexus) repo) and the dongle as the
-output:
+[Nexus](https://github.com/vaibhav8600-rgb/Nexus) repo), whether the input
+goes there through the dongle, by USB or by Bluetooth:
 
 ![The song at the top of the Media page, a long one cut short, and the time with no song](docs/screens/now_playing.png)
 
@@ -713,6 +714,11 @@ output:
 - The [music screen](#music) shows the song's cover, its place and the PC's
   volume. The cover is made small on the PC and goes to the dongle and the
   touchpad, nowhere else.
+- Without the dongle the companion finds the touchpad itself
+  (`src/host_lines.h`): by USB in HID reports, so the shortcut editor keeps the
+  serial port; by Bluetooth in a service of its own. Only the computer the input
+  goes to is listened to. A TV or a phone has no companion: there the
+  touchpad shows the time and what it knows itself.
 
 The dongle, the touchpad and the companion all need this version.
 
@@ -791,7 +797,8 @@ src/remote.h                         the TV remote's keys (keys.c sends them)
 src/usb_direct.c                     dongle firmware: where input goes; its USB HID
 src/ble_direct.c                     dongle firmware: five Bluetooth profiles (HID)
 src/ip_usb_gate.c                    stops the touchpad's events to the dongle
-src/host_info.h, src/host_info.c     from the dongle: the song, the time, the weather, the app's page (tested)
+src/host_info.h, src/host_info.c     from the PC: the song, the time, the weather, the app's page (tested)
+src/host_lines.h                     the companion's lines, without the dongle (tested)
 src/ui_music.c, src/music.h          the music screen (in ui.c), its keys (keys.c sends them)
 src/ui_dash.c                        the dashboard (in ui.c)
 src/dash_aa.h                        its landscapes and icons, from tools/gen_dash.py

@@ -41,6 +41,9 @@
  * and on come to behaviors of their own, tp_c1 to tp_c4, 256 each. What gets
  * lost is asked for again.
  *
+ * With the input going straight to a computer, by USB or Bluetooth, that
+ * computer's companion is listened to instead, in lines: host_lines.h.
+ *
  * No Zephyr here: tests/host_info_test.c runs it on a computer.
  */
 #pragma once
@@ -119,6 +122,41 @@ static inline uint32_t host_clock(const struct host_info *h, uint32_t now, uint3
 
     *day = h->day ? h->day + s / 86400 : 0;
     return s % 86400;
+}
+
+/* The song's place and the time brought on to uptime now, which at is then. */
+static inline void host_settle(struct host_info *h, uint32_t now) {
+    uint32_t s = (now - h->at) / 1000, left = h->len > h->pos ? h->len - h->pos : 0;
+
+    if (h->playing) {
+        h->pos += s < left ? s : left;
+    }
+    h->clock = host_clock(h, now, &h->day);
+    h->at = now;
+}
+
+/* Nobody is talking any more: all but the time goes. */
+static inline void host_forget(struct host_info *h) {
+    struct host_info gone = HOST_NOTHING;
+
+    gone.clock = h->clock;
+    gone.day = h->day;
+    gone.at = h->at;
+    *h = gone;
+}
+
+/* The time and the weather alone, from another. */
+static inline void host_ambient(struct host_info *h, const struct host_info *from) {
+    if (from->clock != HOST_CLOCK_NONE) {
+        h->clock = from->clock;
+        h->day = from->day;
+        h->at = from->at;
+    }
+    h->temp = from->temp;
+    h->high = from->high;
+    h->low = from->low;
+    h->sky = from->sky;
+    memcpy(h->place, from->place, sizeof(h->place));
 }
 
 struct host_date {
@@ -287,6 +325,11 @@ static inline bool host_info_take(struct host_info *in, uint32_t position, uint3
 struct host_info host_info_get(void);
 /* The dongle is gone, and what it said with it: all but the time. */
 void host_info_forget(void);
+/* The input goes elsewhere now (usb_direct.c): so does who is listened to. */
+void host_info_switch(void);
+/* Text from the companion of the computer at `from` (an enum nexus_out),
+ * wherever it is cut: host_lines.h. Dropped unless the input goes there. */
+void host_info_direct(int from, const char *text, size_t len);
 /* The song's cover, or NULL until one of its pictures is whole. */
 const struct host_cover *host_info_cover(void);
 /* The touchpad has just asked for this: so until the computer says. */
@@ -297,6 +340,12 @@ static inline struct host_info host_info_get(void) {
     return (struct host_info)HOST_NOTHING;
 }
 static inline void host_info_forget(void) {}
+static inline void host_info_switch(void) {}
+static inline void host_info_direct(int from, const char *text, size_t len) {
+    (void)from;
+    (void)text;
+    (void)len;
+}
 static inline const struct host_cover *host_info_cover(void) {
     return NULL;
 }

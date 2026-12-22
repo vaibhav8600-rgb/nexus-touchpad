@@ -292,7 +292,7 @@ static void dash_load(void) {
     static const char *const skies[] = {"No weather yet", "Clear", "Partly cloudy", "Cloudy",
                                         "Fog",            "Rain",  "Snow",          "Storm"};
     /* The time and the weather stay true wherever the keys go; the load is
-     * the dongle's computer's. */
+     * the computer's they go to. */
     const struct host_info all = host_info_get();
     uint32_t day, now = host_clock(&all, k_uptime_get_32(), &day);
     char name[16], sub[16];

@@ -1958,11 +1958,11 @@ static void fit(char *s, const struct aa_font *f, int w) {
     }
 }
 
-/* The dongle's computer, or nothing while the touchpad isn't its. */
+/* The computer the input goes to, or nothing while it doesn't talk. */
 static struct host_info host_now(void) {
     struct host_info h = host_info_get();
 
-    if (!h.link || !dongle_link_up() || usb_direct_out() != OUT_DONGLE) {
+    if (!h.link || (usb_direct_out() == OUT_DONGLE && !dongle_link_up())) {
         h = (struct host_info)HOST_NOTHING;
     }
     return h;

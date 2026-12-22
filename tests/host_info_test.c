@@ -4,6 +4,7 @@
 #include <stdlib.h>
 
 #include "host_info.h"
+#include "host_lines.h"
 
 #define CHECK(c)                                                                               \
     do {                                                                                       \
@@ -31,6 +32,106 @@ static void send(struct host_info *in, uint32_t at, const char *s) {
             return;
         }
     }
+}
+
+/* A computer's own lines (host_lines.h), given byte by byte. */
+static struct host_info pc = HOST_NOTHING;
+static struct host_cover pic;
+
+static enum host_heard say(const char *text, uint32_t now) {
+    static struct host_line l;
+    enum host_heard heard = HEARD_NOTHING;
+
+    for (; *text; text++) {
+        if (host_line_byte(&l, *text)) {
+            heard = l.s[0] != 'J' ? host_line(&pc, &pic, l.s, now)
+                    : host_line_cover(&pic, l.s + 2) ? HEARD_NEWS
+                                                     : HEARD;
+        }
+    }
+    return heard;
+}
+
+/* Part n of a cover, each byte of it n: as the companion writes it. */
+static const char *part(int n) {
+    static const char b64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    static char s[80];
+    uint8_t sum = 0;
+    int at = sprintf(s, "J %02X", n);
+
+    for (int i = 0; i < 16; i++) {
+        uint32_t v = n << 16 | n << 8 | n;
+
+        for (int k = 3; k >= 0; k--) {
+            s[at++] = b64[v >> (6 * k) & 63];
+        }
+    }
+    for (int i = 2; i < at; i++) {
+        sum += (uint8_t)s[i];
+    }
+    sprintf(s + at, "%02X\n", sum);
+    return s;
+}
+
+static void lines(void) {
+    uint32_t day;
+
+    /* A round, cut anywhere, after half a line of something else. */
+    CHECK(say("rubbish\n", 0) == HEARD_NOTHING && !pc.link);
+    CHECK(say("T 58805\r\nD 20709\nC 3", 1000) == HEARD_NEWS);
+    CHECK(say("7\n", 1000) == HEARD && pc.link && pc.cpu == 37 && pc.day == 20709);
+    say("G 66\nM 52\nU 744 48 2\nO 84 232 55\nN So What\nA Miles Davis\n", 1000);
+    CHECK(say("Q Kind of Blue\nH A-COMPUTER-OF-SOME-NAME\nP 1\nW 4\n", 1000) == HEARD_NEWS);
+    CHECK(pc.mem_free == 66 && pc.mem == 52 && pc.up == 744 && pc.disk == 48 && pc.net == 2);
+    CHECK(!strcmp(pc.title, "So What") && !strcmp(pc.artist, "Miles Davis"));
+    CHECK(!strcmp(pc.album, "Kind of Blue") && strlen(pc.name) == HOST_PLACE - 1);
+    CHECK(pc.playing && pc.page == 4 && pc.pos == 84 && pc.len == 232 && pc.volume == 55);
+    CHECK(say("W 4\n", 1000) == HEARD);
+
+    /* The place in the song and the time stay together on the way. */
+    CHECK(say("P 0\n", 11000) == HEARD_NEWS && pc.pos == 94 && !pc.playing);
+    CHECK(host_clock(&pc, 11000, &day) == 58815 && day == 20709);
+    CHECK(say("T 58820\n", 12000) == HEARD && pc.pos == 94 && pc.at == 12000);
+
+    /* Not whole, not numbers, too long: nothing, and the next one counts. */
+    say("O 5 232\nO 1 2 3 4\nT 99999\nW 12\nY 31 33\nI 12AB A37F\nI 12ab A37F 69D6\n", 12000);
+    CHECK(pc.pos == 94 && pc.page == 4 && pc.temp == HOST_TEMP_NONE && !pc.cover);
+    for (int i = 0; i < 300; i++) {
+        CHECK(say("N", 12000) == HEARD_NOTHING);
+    }
+    CHECK(say("\n", 12000) == HEARD_NOTHING && !strcmp(pc.title, "So What"));
+    CHECK(say("Y -5 9 -12 10 A town of some size\n", 12000) == HEARD_NEWS);
+    CHECK(pc.temp == -5 && pc.high == 9 && pc.low == -12 && pc.sky == (SKY_NIGHT | SKY_PARTLY));
+    CHECK(!strcmp(pc.place, "A town of some "));
+    CHECK(say("Y\n", 12000) == HEARD_NEWS && pc.temp == HOST_TEMP_NONE && !pc.place[0]);
+
+    /* A cover: nobody's parts are not kept, a wrong sum is no part. */
+    CHECK(say(part(0), 12000) == HEARD && host_cover_missing(&pic) == 0);
+    CHECK(say("I 12AB A37F 69D6\n", 12000) == HEARD_NEWS && pc.cover == 0x12AB && pic.id == 0x12AB);
+    char *bad = (char *)part(7);
+
+    bad[9] ^= 1;
+    CHECK(say(bad, 12000) == HEARD && host_cover_missing(&pic) == 0);
+    for (int n = 0; n < 214; n++) {
+        CHECK(say(part(n), 12000) == (n == 42 || n == 213 ? HEARD_NEWS : HEARD));
+    }
+    CHECK(say(part(214), 12000) == HEARD && say(part(255), 12000) == HEARD);
+    CHECK(host_cover_px(&pic) == COVER_PX);
+    for (int n = 0; n < COVER_BLOCKS * 8; n++) {
+        CHECK(pic.bc1[n / 8][n % 8] == n / 48);
+    }
+    CHECK(say("I 12AB A37F 69D6\n", 12000) == HEARD && host_cover_px(&pic) == COVER_PX);
+    CHECK(say("I 0000 0000 0000\n", 12000) == HEARD_NEWS && !host_cover_px(&pic) && !pic.id);
+
+    /* Goodbye: all but the time. */
+    CHECK(say("X\n", 12000) == HEARD_NEWS && !pc.link && !pc.title[0] && pc.cpu == HOST_LOAD_NONE);
+    CHECK(host_clock(&pc, 13000, &day) == 58821 && day == 20709);
+
+    struct host_info from = HOST_NOTHING;
+
+    from.temp = 21;
+    host_ambient(&pc, &from);
+    CHECK(pc.temp == 21 && host_clock(&pc, 13000, &day) == 58821);
 }
 
 int main(void) {
@@ -146,6 +247,8 @@ int main(void) {
     CHECK(!memcmp(row[48], want, sizeof(want)) && !memcmp(row[47], want[0], 3));
     host_cover_row(&c, COVER_PX, 5, row);
     CHECK(!memcmp(row[49], want[0], 3));
+
+    lines();
 
     puts("host_info: all passed");
     return 0;
