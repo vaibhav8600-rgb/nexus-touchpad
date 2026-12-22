@@ -35,19 +35,28 @@
 #include "deck.h"
 #include "editor_ble.h"
 #include "gamepad.h"
+#include "host_info.h"
 #include "ui.h"
 #include "ble_direct.h"
 #include "usb_direct.h"
 
 LOG_MODULE_REGISTER(usb_direct, LOG_LEVEL_INF);
 
-enum { ID_KEYS = 1, ID_MEDIA = 2, ID_MOUSE = 3 };
+enum { ID_KEYS = 1, ID_MEDIA = 2, ID_MOUSE = 3, ID_HOST = 4 };
+
+/* The companion's lines come in reports of this much text, NULs to the end
+ * (host_info_direct), over the control endpoint: with the ID one packet. */
+#define HOST_REPORT 63
+#define HOST_DESC_LEN 28
 
 /* Keyboard, media keys and mouse, as ZMK's own (app/include/zmk/hid.h), so
  * every computer treats it as it treats the dongle. The mouse's wheels go
  * in 1/16 notch when the computer sets the resolution multiplier (Windows,
  * Linux): smooth scrolling. Items Zephyr has no macro for are raw bytes.
- * Bluetooth's report map too (ble_direct.c). */
+ * Bluetooth's report map too (ble_direct.c), without the last collection: that
+ * is for the companion's lines, a device of its own that any program may open
+ * (the editor keeps the serial port), and there they have a service. Its
+ * feature report is 1 while the input goes to USB: when to talk. */
 const uint8_t usb_direct_report_desc[] = {
     HID_USAGE_PAGE(HID_USAGE_GEN_DESKTOP),
     HID_USAGE(HID_USAGE_GEN_DESKTOP_KEYBOARD),
@@ -144,9 +153,24 @@ const uint8_t usb_direct_report_desc[] = {
     HID_END_COLLECTION,
     HID_END_COLLECTION,
     HID_END_COLLECTION,
+    /* HOST_DESC_LEN from here */
+    0x06, 0x4E, 0xFF, /* usage page: vendor's, 0xFF4E */
+    HID_USAGE(0x01),
+    HID_COLLECTION(HID_COLLECTION_APPLICATION),
+    HID_REPORT_ID(ID_HOST),
+    HID_USAGE(0x02),
+    HID_LOGICAL_MIN8(0),
+    HID_LOGICAL_MAX8(0x7F),
+    HID_REPORT_SIZE(8),
+    HID_REPORT_COUNT(HOST_REPORT),
+    HID_OUTPUT(0x02),
+    HID_USAGE(0x03),
+    HID_REPORT_COUNT(1),
+    HID_FEATURE(0x02),
+    HID_END_COLLECTION,
 };
 
-const size_t usb_direct_report_desc_len = sizeof(usb_direct_report_desc);
+const size_t usb_direct_report_desc_len = sizeof(usb_direct_report_desc) - HOST_DESC_LEN;
 
 struct keys_report {
     uint8_t id, mods, reserved, keys[6];
@@ -415,6 +439,7 @@ static void recheck_fn(struct k_work *w) {
     k_mutex_unlock(&lock);
     if (now != was) {
         LOG_INF("output: %s", names[now]);
+        host_info_switch();
         ui_status_changed();
     }
 }
@@ -503,18 +528,22 @@ static void in_ready_cb(const struct device *dev) {
     k_sem_give(&in_ready);
 }
 
-#define FEATURE 0x0300 /* wValue: report type in the high byte, ID in the low */
+#define OUTPUT 0x0200 /* wValue: report type in the high byte, ID in the low */
+#define FEATURE 0x0300
 
 static int get_report(const struct device *dev, struct usb_setup_packet *setup, int32_t *len,
                       uint8_t **data) {
     static uint8_t res[2];
 
     ARG_UNUSED(dev);
-    if (setup->wValue != (FEATURE | ID_MOUSE)) {
+    if (setup->wValue == (FEATURE | ID_MOUSE)) {
+        res[1] = st.res[OUT_USB];
+    } else if (setup->wValue == (FEATURE | ID_HOST)) {
+        res[1] = st.out == OUT_USB;
+    } else {
         return -ENOTSUP;
     }
-    res[0] = ID_MOUSE;
-    res[1] = st.res[OUT_USB];
+    res[0] = setup->wValue & 0xFF;
     *data = res;
     *len = sizeof(res);
     return 0;
@@ -523,6 +552,10 @@ static int get_report(const struct device *dev, struct usb_setup_packet *setup, 
 static int set_report(const struct device *dev, struct usb_setup_packet *setup, int32_t *len,
                       uint8_t **data) {
     ARG_UNUSED(dev);
+    if (setup->wValue == (OUTPUT | ID_HOST) && *len > 1 && *len <= 1 + HOST_REPORT) {
+        host_info_direct(OUT_USB, (const char *)*data + 1, *len - 1);
+        return 0;
+    }
     if (setup->wValue != (FEATURE | ID_MOUSE) || *len != 2) {
         return -ENOTSUP;
     }

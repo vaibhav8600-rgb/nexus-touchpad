@@ -20,6 +20,7 @@
 #include "deck.h"
 #include "dial.h"
 #include "gamepad.h"
+#include "music.h"
 #include "remote.h"
 #include "ui.h"
 
@@ -67,23 +68,41 @@ static void lanes(uint32_t key, bool down) {
     }
 }
 
-static void tap(uint32_t key) {
+static void tap_for(uint32_t key, int ms) {
     lanes(key, true);
-    k_msleep(HOLD_MS);
+    k_msleep(ms);
     lanes(key, false);
-    k_msleep(HOLD_MS);
+    k_msleep(ms);
 }
 
 #else
 
-static void tap(uint32_t key) {
+static void tap_for(uint32_t key, int ms) {
     raise_zmk_keycode_state_changed_from_encoded(key, true, k_uptime_get());
-    k_msleep(HOLD_MS);
+    k_msleep(ms);
     raise_zmk_keycode_state_changed_from_encoded(key, false, k_uptime_get());
-    k_msleep(HOLD_MS);
+    k_msleep(ms);
 }
 
 #endif
+
+static void tap(uint32_t key) {
+    tap_for(key, HOLD_MS);
+}
+
+/* The music screen's slider: presses still to go, up or (negative) down. A
+ * shortcut with no key and no name is its turn on the queue. */
+#define VOLUME_MS 12 /* a press for each 2%: quick, and still a report each way */
+static atomic_t volume_owed;
+
+static void send_volume(void) {
+    int n;
+
+    while ((n = atomic_get(&volume_owed)) != 0) {
+        tap_for(n > 0 ? C_VOL_UP : C_VOL_DN, VOLUME_MS);
+        atomic_add(&volume_owed, n > 0 ? -1 : 1);
+    }
+}
 
 /* The key that types c on a US layout, or 0: every character of
  * DECK_RUN_CHARS (deck.h). */
@@ -143,6 +162,10 @@ static uint32_t char_key(char c) {
 }
 
 static void send(const struct shortcut *s) {
+    if (!s->run[0] && !s->key) {
+        send_volume();
+        return;
+    }
     if (!s->run[0]) {
         tap(s->key);
         return;
@@ -274,6 +297,22 @@ void remote_tap(enum rm_btn b) {
 void dial_key(enum dial_key k) {
     if (k < ARRAY_SIZE(dial_sc)) {
         deck_send(&dial_sc[k]);
+    }
+}
+
+void music_key(enum music_key k) {
+    static const uint32_t keys[MUSIC_KEYS] = {C_PREVIOUS, C_PLAY_PAUSE, C_NEXT};
+
+    if (k < MUSIC_KEYS) {
+        deck_send(&(struct shortcut){.label = "Music", .key = keys[k]});
+    }
+}
+
+void music_volume(int presses) {
+    static const struct shortcut turn = {.label = "Volume"};
+
+    if (presses && !atomic_add(&volume_owed, presses) && k_msgq_put(&key_q, &turn, K_NO_WAIT)) {
+        atomic_set(&volume_owed, 0); /* no turn to be had: forget it, or none ever comes */
     }
 }
 

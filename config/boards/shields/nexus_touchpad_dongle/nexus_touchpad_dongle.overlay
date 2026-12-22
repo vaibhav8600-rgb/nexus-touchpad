@@ -26,6 +26,32 @@
         compatible = "nexus,input-processor-usb-gate";
         #input-processor-cells = <0>;
     };
+
+    /* The dongle tells the song and the app's page through this (its name is
+     * how the NEXUS module finds it, 8 characters at most). The other four
+     * take the large cover's blocks, 256 each (src/host_info.h). */
+    behaviors {
+        tp_host: tp_host {
+            compatible = "nexus,behavior-host-info";
+            #binding-cells = <2>;
+        };
+        tp_c1: tp_c1 {
+            compatible = "nexus,behavior-host-info";
+            #binding-cells = <2>;
+        };
+        tp_c2: tp_c2 {
+            compatible = "nexus,behavior-host-info";
+            #binding-cells = <2>;
+        };
+        tp_c3: tp_c3 {
+            compatible = "nexus,behavior-host-info";
+            #binding-cells = <2>;
+        };
+        tp_c4: tp_c4 {
+            compatible = "nexus,behavior-host-info";
+            #binding-cells = <2>;
+        };
+    };
 };
 
 /* The dongle turns events into HID; nothing on this side does. */

@@ -1,0 +1,16 @@
+/*
+ * To try: the dongle build's screen at full speed again, after
+ * nexus_touchpad_dongle in the list of shields. A page goes out in ~0.08 s
+ * instead of ~0.15 s. nexus_touchpad_dongle.overlay says why it is not so by
+ * default: these edges once broke the radio link. The link has been made
+ * sturdier since, and whether it now holds only the hardware can say.
+ */
+&lcd {
+    mipi-max-frequency = <32000000>;
+};
+
+&lcd_spi_default {
+    group1 {
+        nordic,drive-mode = <NRF_DRIVE_H0H1>;
+    };
+};

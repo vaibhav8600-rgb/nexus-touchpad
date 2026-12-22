@@ -87,7 +87,10 @@ config NEXUS_TRACKPAD_ZOOM_PX
 
 config NEXUS_TRACKPAD_NATURAL_SCROLL
     bool "Natural scrolling: content follows the fingers"
-    default y
+    default n
+    help
+      Off: as a mouse wheel, fingers (or the strip) down scroll down. Only
+      where the Settings page's switch starts.
 
 config NEXUS_TRACKPAD_TAP_TO_CLICK
     bool "Tap to left click"
@@ -141,6 +144,8 @@ config NEXUS_TOUCHPAD_UI
     # The user's icons live in a flash area of their own (deck.c).
     select FLASH
     select FLASH_MAP
+    # The dashboard's free memory.
+    imply SYS_HEAP_RUNTIME_STATS
 
 if NEXUS_TOUCHPAD_UI
 
@@ -230,6 +235,11 @@ config NEXUS_TOUCHPAD_BLE_DIRECT
 # On the NEXUS dongle (dongle.dtsi): presses the keys the touchpad sends.
 config NEXUS_INPUT_PROCESSOR_KEYS
     def_bool DT_HAS_NEXUS_INPUT_PROCESSOR_KEYS_ENABLED
+
+# On the touchpad (nexus_touchpad_dongle.overlay): the song and the app's
+# page, from the dongle's computer.
+config NEXUS_BEHAVIOR_HOST_INFO
+    def_bool DT_HAS_NEXUS_BEHAVIOR_HOST_INFO_ENABLED
 
 # On the touchpad (nexus_touchpad_dongle.overlay): nothing to the dongle
 # while USB direct is in charge.

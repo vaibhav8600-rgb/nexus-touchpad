@@ -40,6 +40,8 @@ void ui_deck_changed(void);
 void ui_link_changed(void);
 /* Who the touchpad talks to changed (usb_direct.c): the status redraws. */
 void ui_status_changed(void);
+/* The song or the app on the dongle's computer changed (host_info.c). */
+void ui_host_changed(void);
 #else
 static inline bool ui_activity(void) { return false; }
 static inline void ui_mode(enum gesture_mode mode) { (void)mode; }
@@ -50,6 +52,7 @@ static inline void ui_deck_show(void) {}
 static inline void ui_deck_changed(void) {}
 static inline void ui_link_changed(void) {}
 static inline void ui_status_changed(void) {}
+static inline void ui_host_changed(void) {}
 static inline void ui_panel_touch(uint8_t id, enum ui_touch phase, int16_t x, int16_t y) {
     (void)id;
     (void)phase;

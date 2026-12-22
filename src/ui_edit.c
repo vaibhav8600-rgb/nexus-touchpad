@@ -185,7 +185,7 @@ static void draw_tile(int x, int y, int size, const struct shortcut *s, bool pre
     k.size = size;
     k.icon_y = size * 14 / 88;
     key_look_place(&k);
-    paint(x, y, size, size, key_px, &k);
+    paint_rows(x, y, size, size, key_row, &k);
 }
 
 /* A key on a keyboard or picker: a rounded face, its name centred. */
@@ -713,18 +713,10 @@ static void draw_run_screen(void) {
 /* --- in and out ----------------------------------------------------------------- */
 
 static void draw_edit(void) {
-    uint32_t t = k_uptime_get_32();
-
-    if (ed.screen == ED_COMBO) {
-        draw_combo_screen();
-    } else if (ed.screen == ED_RUN) {
-        draw_run_screen();
-    } else {
-        draw_edit_screen();
-    }
     page = PAGE_EDIT;
-    flush();
-    LOG_INF("editor drawn in %u ms", k_uptime_get_32() - t);
+    compose(0, UI_H, ed.screen == ED_COMBO ? draw_combo_screen
+                     : ed.screen == ED_RUN ? draw_run_screen
+                                           : draw_edit_screen);
 }
 
 /* Hold on a button: edit it. */

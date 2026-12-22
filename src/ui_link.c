@@ -38,6 +38,11 @@ static void draw_link(void) {
     struct box b = LK_BTN;
     char code[8] = "";
 
+    page = PAGE_LINK;
+    if (!comp_h) {
+        compose(0, UI_H, draw_link);
+        return;
+    }
     fill(0, 0, UI_W, UI_H, C_BLACK);
     ed_header("Edit from PC", "< Back", NULL);
     for (int i = 0; i < ARRAY_SIZE(how); i++) {
@@ -89,8 +94,6 @@ static void draw_link(void) {
          C_TILE);
     text(0, text_y(&font_s, L->lk_note_cy), UI_W, AL_CENTER, &font_s,
          "Open for 2 minutes. Your computer never pairs.", 0, C_GRAY3, C_BLACK);
-    page = PAGE_LINK;
-    flush();
 }
 
 /* From Settings: open the window (if it isn't) and show it. */

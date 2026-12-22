@@ -420,6 +420,11 @@ def dots(n, on, cx, y, col_on=C_WHITE, col_off=C_GRAY3):
         rrect(x0 + i * 14, y - 4, 8, 8, 64, col_on if i == on else col_off, C_BLACK)
 
 
+# the trackpad before the shortcut pages; the dial, the game pad, the TV
+# remote, the music screen and the dashboard after them
+EXTRA_PAGES = 6
+
+
 def deck_pages():
     """[(name, [(label, icon index, colour)])], as shortcuts.c lists them."""
     deck_h = (ROOT / "src" / "deck.h").read_text()
@@ -438,12 +443,28 @@ def deck_pages():
 ICON_BITS = [gen_icons.render(f).load() for f in gen_icons.ICONS]
 
 
+def music_btn():
+    """The way to the music screen: a white note on a pink disc."""
+    d, y0 = (24, 14) if W > H else (30, 16)
+    isz = d * 2 // 3
+    at = (d - isz) // 2
+    note = gen_icons.render(gen_icons.music).resize((isz, isz), Image.BILINEAR).load()
+
+    def fn(px, py):
+        c = mix(RGB(255, 55, 95), RGB(255, 100, 130), py * 16 // d)
+        if at <= px < at + isz and at <= py < at + isz:
+            c = mix(C_WHITE, c, note[px - at, py - at] * 16 // 255)
+        return mix(c, C_BLACK, disc(px, py, d * 8, d * 8, d * 8))
+    paint(W - 16 - d, y0, d, d, fn)
+
+
 def deck(n):
     pages = deck_pages()
     name, keys = pages[n]
     fill(0, 0, W, H, C_BLACK)
     text(20, text_y("font_m", 22), 200, "L", "font_m", name, 0, C_WHITE, C_BLACK)
     rrect(W - 16 - 36, 8, 36, 4, 32, C_GRAY, C_BLACK)
+    music_btn()
     DK_KEY, cols = LAY["dk_key"], LAY["dk_cols"]
     for i, (label, icon, colour) in enumerate(keys):
         x = LAY["dk_x"] + i % cols * (DK_KEY + LAY["dk_gx"])
@@ -461,8 +482,7 @@ def deck(n):
             c = mix(C_WHITE, colour, a + (a >> 3))
             return mix(c, C_BLACK, rr_cover(px, py, DK_KEY, DK_KEY, DK_R16))
         paint(x, y, DK_KEY, DK_KEY, fn)
-    # the trackpad, the shortcut pages, the dial, the game pad
-    dots(len(pages) + 3, n + 1, LAY["dots_cx"], LAY["dots_y"])
+    dots(len(pages) + EXTRA_PAGES, n + 1, LAY["dots_cx"], LAY["dots_y"])
 
 
 SP_IN, SROW_H, SWROW_H, CHROW_H, LABEL_W = 16, 48, 36, 54, 140
@@ -523,7 +543,7 @@ def settings():
         label(g1, g1[1] + r * SROW_H, 14, t)
         hslider(r, v)
     rrect(g2[0], g2[1], g2[2], g2[3], 192, C_TILE, C_BLACK)
-    for r, (t, on) in enumerate((("Natural scrolling", True), ("Tap to click", True),
+    for r, (t, on) in enumerate((("Natural scrolling", False), ("Tap to click", True),
                                  ("Left-handed", LEFT), ("Palm guard", True),
                                  ("Smooth motion", False))):
         if r:
@@ -690,8 +710,8 @@ def gamepad(down=None, dongle=True, connected=True):
     dpad(down)
     round_btn(LAY["gb_x"], LAY["gb_y"], GB_R, letter_ink("B", GB_R), down == "B")
     round_btn(LAY["ga_x"], LAY["ga_y"], GA_R, letter_ink("A", GA_R), down == "A")
-    n = len(deck_pages()) + 3
-    dots(n, n - 1, LAY["dots_cx"], LAY["dots_y"])
+    n = len(deck_pages()) + EXTRA_PAGES
+    dots(n, n - 3, LAY["dots_cx"], LAY["dots_y"])
 
 
 # --- jog dial, as ui.c draws it (the page before the game pad) ---
@@ -919,11 +939,11 @@ def dial_page(mode=0, knob=60, turn=1):
         else:
             hud_text(mode, 16 + i * sw, 418, sw, "C", "font_s", m[0], 2, col)
             hud_rect(mode, 16 + i * sw + 16, 432, sw - 32, 2, 0, bar)
-    n = len(deck_pages()) + 3
+    n = len(deck_pages()) + EXTRA_PAGES
     x0 = LAY["dl_dots_cx"] - (n - 1) * 7 - 4
     for i in range(n):
         hud_rect(mode, x0 + i * 14, LAY["dl_dots_y"] - 4, 8, 8, 64,
-                 HUD_WHITE if i == n - 2 else (50, 80, 100))
+                 HUD_WHITE if i == n - 4 else (50, 80, 100))
 
 
 # --- the button editor, as ui_edit.c draws it (hold a shortcut button) ---

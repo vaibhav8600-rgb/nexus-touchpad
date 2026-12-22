@@ -50,6 +50,9 @@ needed: `python tools/render_hero.py hardware/case/nexus_touchpad_case_v11_4.stl
 | 4e | Jog dial page: scroll, tabs, volume, zoom | done on the glass |
 | 4f | Editable shortcuts: an editor on the glass, or Anastasia UI over USB or Bluetooth | done on the glass |
 | 4g | TV remote page (Android TV keys) and its keyboard | done on the glass |
+| 4h | The song playing, and pages that follow the app in front (through the NEXUS dongle) | new, not yet on the glass |
+| 4i | Music screen: the song's cover, its place, the volume (through the NEXUS dongle) | new, not yet on the glass |
+| 4j | The time on the trackpad, the dashboard, faster pages | new, not yet on the glass |
 | 5 | Bluetooth, battery level, screen and deep sleep | done on the glass |
 | 6 | NEXUS dongle third peripheral (`zmk,input-split`), optional | done on the glass |
 | 7 | The dongle firmware without the dongle: USB, five Bluetooth profiles, the Output screen | done on the glass |
@@ -120,7 +123,7 @@ check SDA (`020`) and SCL (`017`) aren't swapped. Chip answering but no
 | Tap two times | Double click |
 | Hold still ≥ 0.55 s, lift | Right click |
 | Tap, then within 0.25 s touch again nearby and drag | Drag: one press, held until you lift |
-| Drag two fingers | Scroll: content follows the fingers (natural, like the phone app) |
+| Drag two fingers | Scroll, as a mouse wheel: down goes down. Settings > Natural scrolling turns it round, so the content follows the fingers |
 | Flick two fingers | Scroll keeps gliding and slows down; a touch stops it |
 | Spread / pinch two fingers | Zoom in / out (Ctrl + wheel) |
 | Tap two fingers | Right click |
@@ -277,6 +280,10 @@ and the jog dial sits on the right with its modes down the left
   the control center. A short bar in the top right corner marks where to
   pull it down from, and a dark glass pill at the top says `Scroll`, `Zoom`
   or `Drag` only while that's happening.
+- **The time and date** sit under the top left bar, on the music screen too,
+  once a computer has said what they are (through the NEXUS dongle, below).
+  The touchpad counts on from there by itself, whatever its output, until it
+  restarts. Each minute redraws only that corner.
 - **Low battery**: at 10% or less on battery, the pill turns red and says
   `Battery 9%` whenever it isn't showing a gesture.
 - **Touch area**: all the gestures above, with the VAIBHAV TECH mark faint in
@@ -302,7 +309,7 @@ dims.
 | Tile | Shows | Tap |
 |---|---|---|
 | Bluetooth | profile 1-5, Connected / Not connected / Ready to pair | next profile; hold 1 s: forget this profile's device, so another can pair |
-| Battery | percent, a bar, plugged in or on battery | - |
+| Battery | percent, a bar, plugged in or on battery | the [dashboard](#dashboard) |
 | Brightness | slider, drag up or down | - |
 | Output | USB or Bluetooth (the dongle firmware: where the input goes) | switch between them (the dongle firmware: the Output screen, below) |
 | Screen off | | backlight and panel off now; a touch wakes it |
@@ -322,6 +329,10 @@ trackpad is the first). A key darkens while pressed and fires when the
 finger lifts, so sliding off cancels it. The corner still pulls the control
 center down, and the pad stays up when the screen dims. The low-battery
 warning shows at the top, as on the trackpad.
+
+The pink note at the top right of every page opens the [music
+screen](#music). Beside it is the song playing, which opens the music screen
+too, or with no song the time, which opens the [dashboard](#dashboard).
 
 | Page | Keys |
 |---|---|
@@ -416,7 +427,7 @@ test.
 
 ![The game pad: resting, holding Left, holding A](docs/screens/game_pad.png)
 
-The shortcut pad's last page: swipe left past the jog dial. Drawn the way
+The page after the jog dial: swipe left past it. Drawn the way
 Apple draws on-screen game controls: monochrome glass lit from above, a
 round D-pad whose held quarter lights up, A and B that flash white while
 held, and Games, Back and Start as small round icons. The line under the
@@ -464,6 +475,65 @@ Volume and Mute. Pair the TV on a Bluetooth profile of its own (below):
 through the dongle, Power, Search, Back and Home (media codes above 0xFF)
 only work if the dongle is built with ZMK's full consumer range.
 
+### Music
+
+![The music screen in two songs' colours, upright and on its side](docs/screens/music.png)
+
+The page after the TV remote; or tap the pink note, or the song's name, on any
+shortcut page. The cover of what is playing on the PC with a record behind it,
+title, artist and album, how far it is, back, play and next, and the PC's volume. The
+whole screen takes its colours from the cover. (The two covers in the picture
+were drawn for it.)
+
+- The colours come at once, the cover after some two seconds, and a sharper
+  one, four times the pixels, takes its place some seven later: it travels in
+  small pieces over the keyboard's own radio link, and stands aside while the
+  pointer is moving.
+- The volume follows the finger from where it was, 2% a step, as Windows
+  steps; touching the bar alone never jumps it.
+- The time, top left, opens the [dashboard](#dashboard).
+- Down the side: the trackpad, this page, the shortcut page you came from,
+  and Settings.
+- The line under the title shows the place in the song and can't be dragged:
+  a keyboard has no key for that.
+
+The song, its cover and the volume need the NEXUS companion on a Windows PC,
+the one the touchpad's input goes to: through the dongle, by USB or by
+Bluetooth ([below](#with-the-nexus-dongle-optional)). Without it the
+keys and the volume still work, over USB and Bluetooth too, as any keyboard's
+media keys do; the volume bar then rests in the middle and springs back.
+
+### Dashboard
+
+![The dashboard in its two themes, upright and on its side](docs/screens/dashboard.png)
+
+The last page; or tap the battery in the control center, or the time on a
+shortcut page or the music screen.
+
+| Card | Shows | From | A tap |
+|---|---|---|---|
+| Time and weather | the time and date; now, the sky, the place, the day's high and low in °C | the PC, the time once: the touchpad counts on; the weather for the city you set | the other theme, violet or teal: kept |
+| CPU, RAM | how busy the PC is, how much memory is used and free, and both over the last two minutes | the PC, every three seconds | |
+| Connected to | the PC's name; a green dot while its companion is heard | the PC | |
+| Connection | where the input goes, or what is wrong with that link; where the dongle sends the keys | itself and the dongle | |
+| Shortcuts | | | the shortcut pages, the music screen, the game pad, Settings |
+| Now playing | the song, its cover and how far it is, over its keys, in the cover's colour | the PC | the music screen; back, play, next |
+| The strip | how long the PC has been on, its disk, its network's traffic; the touchpad's own temperature | the PC, itself | the other strip: the touchpad's battery (`+`: plugged in), time on, free memory, and how long the last whole page took to draw |
+
+What nobody has said is a dash, never a guess: Windows has no temperature to
+give without administrator rights, so the one there is the touchpad's chip's.
+A graph's scale fits what it shows; the number over it says how much. Once a
+second the parts that read differently are drawn again, and nothing else.
+
+Both landscapes are made by `tools/gen_dash.py`, not photographs.
+
+The PC's part needs the NEXUS companion on the PC the input goes to
+([below](#with-the-nexus-dongle-optional)). For the weather, put
+`{ "city": "London" }` in `%LOCALAPPDATA%\NEXUS\gemini.json` on the PC (add
+the line if the file is there) and start the companion again. The PC asks
+[Open-Meteo](https://open-meteo.com) for that city every half hour; without a
+city it never asks.
+
 ### Settings
 
 From the control center's Settings button; `< Back` returns, swipe up
@@ -474,7 +544,7 @@ survives restarts and deep sleep.
 |---|---|
 | Pointer speed | 50-400 counts per 100 px (default `CONFIG_NEXUS_TRACKPAD_SPEED`, 200) |
 | Scroll speed | 40-8 px of finger per notch, right is faster (default `CONFIG_NEXUS_TRACKPAD_SCROLL_PX`, 20) |
-| Natural scrolling | on / off |
+| Natural scrolling | on / off (off: two fingers and the strip scroll as a mouse wheel) |
 | Tap to click | on / off (the strip's middle click too) |
 | Left-handed | the scroll strip on the right edge |
 | Palm guard | ignore touches that land on the bottom edge (above) |
@@ -490,18 +560,25 @@ slider stops at 15%, so it can't black the screen out; even then the control
 center still answers to touch, so pulling it down and sliding up works in
 the dark.
 
-The text is Aileron Regular (public domain), rendered at 13, 17 and 34 px
-into `src/font_aa.h` by `tools/gen_font.py` (needs Pillow); no graphics
+The text is Aileron Regular (public domain), rendered at 11, 13, 17, 20, 26, 34
+and 46 px into `src/font_aa.h` by `tools/gen_font.py` (needs Pillow); no graphics
 library.
 
-**Speed.** The screen is on SPI at 32 MHz (spi3, the nRF52840's fast SPI),
-so a full screen takes ~0.08 s to send, and the drawing keeps up: the
-wallpaper is worked out exactly only on an 8 px grid at boot and blended
-between grid points after, rows of bare wallpaper take one blend per pixel,
-each band of rows is worked out while the one before is being sent, and the
-module is built with -O2. The probe log prints how long each screen took
-(`home drawn in N ms`). All drawing runs on its own low-priority thread: a
-redraw (closing the control center, say) never delays a touch report.
+**Speed.** A whole page is put together a band of rows at a time in memory,
+every shape on it, and each band is sent once: 153,600 pixels a page and never
+one twice, so nothing flashes black first. The next band is worked out while
+the one before is being sent. Turning between shortcut pages redraws the keys
+and the words, not the black round them, and small changes redraw only
+themselves. Sending a page takes ~0.08 s at 32 MHz (spi3, the nRF52840's fast
+SPI), ~0.15 s in the dongle build, which runs the screen at 16 MHz to stay
+quiet beside its radio; working it out can take longer. The dashboard's
+`Last page` and the probe log say how long the last one really took. All
+drawing runs on its own low-priority thread: a redraw never delays a touch
+report.
+
+CI also builds `nexus_touchpad_dongle_fast`: the dongle build with the screen
+at 32 MHz, to try. If the pointer stutters or the link drops with it, go back
+to `nexus_touchpad_dongle`.
 
 A lone finger belongs to the zone it lands in, so sliding off the strip into
 the area keeps scrolling. Two fingers are always a two-finger gesture, even
@@ -614,6 +691,37 @@ Settings' Smooth motion evens out the chip's lumpy steps (2, 3, 7 px at a
 steady hand): each report goes two thirds at once, a third with the next,
 ~4.5 ms later on average; it is off unless you turn it on.
 
+**The song, and pages that follow the app.** With the NEXUS companion running
+on a Windows PC (`tools/nexus-host/install.cmd` in the
+[Nexus](https://github.com/vaibhav8600-rgb/Nexus) repo), whether the input
+goes there through the dongle, by USB or by Bluetooth:
+
+![The song at the top of the Media page, a long one cut short, and the time with no song](docs/screens/now_playing.png)
+
+- The shortcut pages show the song and artist playing on the PC, top right;
+  grey while paused.
+- The shortcut pad, when open, turns to the page for the app you switch to:
+  VS Code to Developer, Spotify to Media, a browser to Everyday. It turns
+  once per switch, so you can swipe elsewhere; it never opens the pad, never
+  leaves the jog dial, the game pad or the TV remote, and waits for your
+  finger to lift. The taskbar, Start and File Explorer leave the page as
+  it is.
+- Which app has which page is `%LOCALAPPDATA%\NEXUS\pages.json` on the PC;
+  `"follow": false` in it turns this off. Only the page's number leaves the
+  PC, never the app's name.
+- The [dashboard](#dashboard) shows the time, the PC's load, name, disk and
+  network, the song and the weather.
+- The [music screen](#music) shows the song's cover, its place and the PC's
+  volume. The cover is made small on the PC and goes to the dongle and the
+  touchpad, nowhere else.
+- Without the dongle the companion finds the touchpad itself
+  (`src/host_lines.h`): by USB in HID reports, so the shortcut editor keeps the
+  serial port; by Bluetooth in a service of its own. Only the computer the input
+  goes to is listened to. A TV or a phone has no companion: there the
+  touchpad shows the time and what it knows itself.
+
+The dongle, the touchpad and the companion all need this version.
+
 **Pairing**: ZMK numbers peripherals in the order they first pair, and the
 NEXUS dashboard shows numbers 0 and 1 as the halves. With the halves already
 paired, power the touchpad on near the dongle and it becomes number 2 by
@@ -689,12 +797,19 @@ src/remote.h                         the TV remote's keys (keys.c sends them)
 src/usb_direct.c                     dongle firmware: where input goes; its USB HID
 src/ble_direct.c                     dongle firmware: five Bluetooth profiles (HID)
 src/ip_usb_gate.c                    stops the touchpad's events to the dongle
+src/host_info.h, src/host_info.c     from the PC: the song, the time, the weather, the app's page (tested)
+src/host_lines.h                     the companion's lines, without the dongle (tested)
+src/ui_music.c, src/music.h          the music screen (in ui.c), its keys (keys.c sends them)
+src/ui_dash.c                        the dashboard (in ui.c)
+src/dash_aa.h                        its landscapes and icons, from tools/gen_dash.py
 src/dial.h                           the jog dial's keys and angle maths
 src/icons.h, src/icons_aa.h          its icons, from tools/gen_icons.py
 config/.../nexus_touchpad_dongle     the NEXUS dongle peripheral build (optional)
+config/.../nexus_touchpad_fast       the same with the screen at 32 MHz, to try
 dts/nexus_touchpad/dongle.dtsi       the dongle's side, from tools/gen_deck_dtsi.py
 tools/render_screens.py              docs/screens/*.png, a copy of ui.c's drawing
-                                     (tv_*, output: captured from ui.c itself)
+                                     (tv_*, output, now_playing, music, dashboard:
+                                     from ui.c itself)
 tools/render_hero.py                 docs/hero/*/*.png, product shots from the case STL
 tools/battery_log.ps1                battery drain over Bluetooth, to a CSV
 tools/uf2_check.py                   CI: every .uf2 ends below 0xAC000
