@@ -420,6 +420,11 @@ def dots(n, on, cx, y, col_on=C_WHITE, col_off=C_GRAY3):
         rrect(x0 + i * 14, y - 4, 8, 8, 64, col_on if i == on else col_off, C_BLACK)
 
 
+# the trackpad before the shortcut pages; the dial, the game pad, the TV
+# remote and the music screen after them
+EXTRA_PAGES = 5
+
+
 def deck_pages():
     """[(name, [(label, icon index, colour)])], as shortcuts.c lists them."""
     deck_h = (ROOT / "src" / "deck.h").read_text()
@@ -461,8 +466,7 @@ def deck(n):
             c = mix(C_WHITE, colour, a + (a >> 3))
             return mix(c, C_BLACK, rr_cover(px, py, DK_KEY, DK_KEY, DK_R16))
         paint(x, y, DK_KEY, DK_KEY, fn)
-    # the trackpad, the shortcut pages, the dial, the game pad
-    dots(len(pages) + 3, n + 1, LAY["dots_cx"], LAY["dots_y"])
+    dots(len(pages) + EXTRA_PAGES, n + 1, LAY["dots_cx"], LAY["dots_y"])
 
 
 SP_IN, SROW_H, SWROW_H, CHROW_H, LABEL_W = 16, 48, 36, 54, 140
@@ -690,8 +694,8 @@ def gamepad(down=None, dongle=True, connected=True):
     dpad(down)
     round_btn(LAY["gb_x"], LAY["gb_y"], GB_R, letter_ink("B", GB_R), down == "B")
     round_btn(LAY["ga_x"], LAY["ga_y"], GA_R, letter_ink("A", GA_R), down == "A")
-    n = len(deck_pages()) + 3
-    dots(n, n - 1, LAY["dots_cx"], LAY["dots_y"])
+    n = len(deck_pages()) + EXTRA_PAGES
+    dots(n, n - 3, LAY["dots_cx"], LAY["dots_y"])
 
 
 # --- jog dial, as ui.c draws it (the page before the game pad) ---
@@ -919,11 +923,11 @@ def dial_page(mode=0, knob=60, turn=1):
         else:
             hud_text(mode, 16 + i * sw, 418, sw, "C", "font_s", m[0], 2, col)
             hud_rect(mode, 16 + i * sw + 16, 432, sw - 32, 2, 0, bar)
-    n = len(deck_pages()) + 3
+    n = len(deck_pages()) + EXTRA_PAGES
     x0 = LAY["dl_dots_cx"] - (n - 1) * 7 - 4
     for i in range(n):
         hud_rect(mode, x0 + i * 14, LAY["dl_dots_y"] - 4, 8, 8, 64,
-                 HUD_WHITE if i == n - 2 else (50, 80, 100))
+                 HUD_WHITE if i == n - 4 else (50, 80, 100))
 
 
 # --- the button editor, as ui_edit.c draws it (hold a shortcut button) ---

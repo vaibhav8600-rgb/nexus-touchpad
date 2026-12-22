@@ -88,6 +88,7 @@
 #include "deck.h"
 #include "dial.h"
 #include "gamepad.h"
+#include "music.h"
 #include "remote.h"
 #include "font_aa.h"
 #include "icons_aa.h"
@@ -905,8 +906,12 @@ static void wall_exact(int x, int y, struct rgb *c) {
 static uint8_t wall_grid[(UI_PORTRAIT_W / CELL + 1) * (UI_PORTRAIT_H / CELL + 1)][3];
 #define WG(gx, gy) wall_grid[(gy) * GRID_W + (gx)]
 
+static int32_t wall_hue; /* whose colours wall_grid has: the music screen's, or home's */
+#define WALL_HOME (-1)
+
 /* Again whenever the screen turns: the glows go by its shape. */
 static void wall_init(void) {
+    wall_hue = WALL_HOME;
     for (int i = 0; i < ARRAY_SIZE(falloff); i++) {
         falloff[i] = 255 - isqrt(i * 254);
     }
@@ -920,6 +925,41 @@ static void wall_init(void) {
             WG(gx, gy)[1] = CLAMP(c.g, 0, 255);
             WG(gx, gy)[2] = CLAMP(c.b, 0, 255);
         }
+    }
+}
+
+/* The music screen's wallpaper: its song's colour (RGB565) falling to near
+ * black, and a glow of it behind the cover. */
+static void wall_music(uint16_t hue) {
+    int r = (hue >> 11) * 255 / 31, g = (hue >> 5 & 63) * 255 / 63, b = (hue & 31) * 255 / 31;
+    int gx0 = UI_LANDSCAPE ? 170 : 275, gy0 = UI_LANDSCAPE ? 90 : 65;
+
+    wall_hue = hue;
+    for (int gy = 0; gy < GRID_H; gy++) {
+        for (int gx = 0; gx < GRID_W; gx++) {
+            int x = gx * CELL - gx0, y = gy * CELL, dy = y - gy0;
+            int t = MAX(256 - y * 512 / UI_H, 0), u = MAX(256 - y * 256 / UI_H, 0);
+            int d = MAX(256 - (x * x + dy * dy) / 200, 0); /* gone 226 px out */
+            struct rgb c = {5 + 3 * u / 256, 6 + 2 * u / 256, 18 + 8 * u / 256};
+
+            over(&c, r, g, b, 18 * u / 256 + 40 * t / 256);
+            over(&c, r, g, b, 120 * d / 256 * d / 256);
+            WG(gx, gy)[0] = CLAMP(c.r, 0, 255);
+            WG(gx, gy)[1] = CLAMP(c.g, 0, 255);
+            WG(gx, gy)[2] = CLAMP(c.b, 0, 255);
+        }
+    }
+}
+
+/* The grid is one page's at a time: before painting with it. */
+static void wall_for(int32_t hue) {
+    if (hue == wall_hue) {
+        return;
+    }
+    if (hue == WALL_HOME) {
+        wall_init();
+    } else {
+        wall_music(hue);
     }
 }
 
@@ -1079,6 +1119,7 @@ static void home_box(int x0, int y0, int w, int h) {
     if (w <= 0 || h <= 0) {
         return;
     }
+    wall_for(WALL_HOME);
     home.wm_cur = home.tech_cur = (struct ink_cur){0};
     int rows = MIN(h, BUF_SIZE / (w * 2));
 
@@ -1681,10 +1722,10 @@ static int slot_at(int x, int y) {
 }
 
 /* One dot per page: the trackpad, the shortcut pages, the dial, the game
- * pad and the TV remote, the one showing white. */
+ * pad, the TV remote and the music screen, the one showing white. */
 static void draw_dots(void) {
     /* Picking: one dot per catalog page. */
-    int n = pick_slot >= 0 ? deck_page_count : deck_page_count + 4;
+    int n = pick_slot >= 0 ? deck_page_count : deck_page_count + 5;
     int on = pick_slot >= 0 ? deck_page : deck_page + 1, x0 = L->dots_cx - (n - 1) * 7 - 4;
 
     for (int i = 0; i < n; i++) {
@@ -1710,7 +1751,7 @@ static struct host_info host_now(void) {
     struct host_info h = host_info_get();
 
     if (!h.link || !dongle_link_up() || usb_direct_out() != OUT_DONGLE) {
-        h = (struct host_info){.link = false};
+        h = HOST_NOTHING;
     }
     return h;
 }
@@ -1752,7 +1793,16 @@ static void draw_now_playing(bool show) {
 /* The top of a page of the pad: the low-battery warning, where the
  * trackpad's pill shows it (the pad may be up all day), or on a shortcut
  * page the song. */
+#define MUSIC_PAGE (deck_page_count + 3) /* last: after the TV remote (ui_music.c) */
+static void draw_music(void);
+static void mu_update(void);
+static void music_release(void);
+
 static void deck_status(void) {
+    if (page == PAGE_DECK && deck_page == MUSIC_PAGE) {
+        mu_update(); /* its battery is red when low: no warning on top */
+        return;
+    }
     char s[sizeof(home.pill_buf)];
     bool warn = pill_now(MODE_IDLE, s, sizeof(s));
 
@@ -1774,7 +1824,7 @@ static void deck_status(void) {
     }
 }
 
-/* --- game pad: the shortcut pad's last page ---------------------------------- */
+/* --- game pad: after the jog dial ---------------------------------------------- */
 
 /*
  * In Apple's style for on-screen controls (iOS's virtual game controller):
@@ -1789,7 +1839,7 @@ static void deck_status(void) {
  * its own. A finger landing anywhere else turns the page or pulls the control
  * center, as on the shortcut pages.
  */
-#define PAD_PAGE (deck_page_count + 1) /* last: after the shortcut pages and the dial */
+#define PAD_PAGE (deck_page_count + 1) /* after the shortcut pages and the dial */
 #define GP_SYS_Y (L->gp_sys_y) /* Games, Back, Start */
 #define GP_SYS_R 22
 #define GP_SYS_X(i) (L->gp_sys_x0 + (i) * 80)
@@ -1868,6 +1918,7 @@ enum gp_glyph {
     G_NONE, G_LETTER, G_GRID, G_CHEVRON, G_PLAY,
     /* the TV remote's */
     G_POWER, G_SEARCH, G_MENU, G_HOME, G_MINUS, G_PLUS, G_MUTE, G_KEYBOARD,
+    G_SPEAKER, /* the music screen's volume */
 };
 
 /* A ring of radius r16 and width w16 round (cx, cy), all in 1/16 px: ink 0-16. */
@@ -1931,10 +1982,18 @@ static int glyph_ink(const struct gp_round *b, int px, int py) {
     case G_PLUS:
         return MAX(seg_ink(px, py, c - 104, c, c + 104, c, 40),
                    seg_ink(px, py, c, c - 104, c, c + 104, 40));
+    case G_SPEAKER: /* the same, sounding */
     case G_MUTE: { /* a speaker, crossed out */
         int x = px * 16 + 8 - c, y = abs(py * 16 + 8 - c);
         int cone = x >= -136 && x <= -8 && y <= (x < -72 ? 48 : 48 + (x + 72) * 72 / 64) ? 16 : 0;
 
+        if (b->glyph == G_SPEAKER) {
+            int wave = x + 16 > y ? MAX(ring_ink(px, py, c - 16, c, 80, 28),
+                                        ring_ink(px, py, c - 16, c, 144, 28))
+                                  : 0;
+
+            return MAX(cone, wave);
+        }
         return MAX(cone, MAX(seg_ink(px, py, c + 32, c - 64, c + 136, c + 40, 32),
                              seg_ink(px, py, c + 32, c + 40, c + 136, c - 64, 32)));
     }
@@ -2208,7 +2267,7 @@ static bool pad_touch(uint8_t id, enum ui_touch phase, int16_t x, int16_t y) {
     return true;
 }
 
-/* --- TV remote: the shortcut pad's last page ------------------------------------ */
+/* --- TV remote: after the game pad ---------------------------------------------- */
 
 /*
  * Android TV's remote (remote.h): Power, Search and Menu at the top, the
@@ -2218,7 +2277,7 @@ static bool pad_touch(uint8_t id, enum ui_touch phase, int16_t x, int16_t y) {
  * D-pad direction to the next. Elsewhere a finger turns the page or pulls
  * the control center.
  */
-#define REMOTE_PAGE (deck_page_count + 2) /* last: after the game pad */
+#define REMOTE_PAGE (deck_page_count + 2) /* after the game pad */
 #define RM_CORE 36
 
 struct rm_spot {
@@ -2995,7 +3054,7 @@ static void draw_dial(void) {
     const struct rgb ice = dial_modes[dial_mode].ice;
     char mode[16];
     int sw = (UI_W - 32) / DM_COUNT;
-    int n = deck_page_count + 3, x0 = L->dl_dots_cx - (n - 1) * 7 - 4;
+    int n = deck_page_count + 5, x0 = L->dl_dots_cx - (n - 1) * 7 - 4;
 
     page = PAGE_DECK;
     lit_drawn = ((dial_knob16 >> 4) & (DIAL_TURN - 1)) * NSEG / DIAL_TURN;
@@ -3201,6 +3260,10 @@ static void draw_deck(void) {
         draw_remote();
         return;
     }
+    if (deck_page == MUSIC_PAGE) {
+        draw_music();
+        return;
+    }
     struct box holes[DECK_KEYS];
     int n = MIN(shown()->n, DECK_KEYS);
 
@@ -3271,7 +3334,8 @@ static void status_work_fn(struct k_work *work) {
 
 static K_WORK_DEFINE(status_work, status_work_fn);
 
-K_THREAD_STACK_DEFINE(ui_stack, 2048);
+/* The deepest is the music screen, painted from ui_work_fn: some 2.2 KB. */
+K_THREAD_STACK_DEFINE(ui_stack, 3072);
 static struct k_work_q ui_q;
 
 static int ui_event(const zmk_event_t *eh) {
@@ -3330,6 +3394,7 @@ static void panel_close(void) {
     pad_release_all();
     remote_release();
     dial_release();
+    music_release();
     if (deck) {
         draw_deck();
         return;
@@ -3859,6 +3924,7 @@ static bool still(void) {
 
 #include "ui_edit.c" /* the button editor: hold a shortcut button */
 #include "ui_link.c" /* Edit from PC: the Bluetooth editor's window */
+#include "ui_music.c" /* the music screen: the shortcut pad's last page */
 
 /* --- TV remote: its keyboard ------------------------------------------------------- */
 
@@ -4050,7 +4116,7 @@ static void type_touch(enum ui_touch phase, int16_t x, int16_t y) {
 }
 
 /* The app in front on the computer has a page: turn to it, once, when the
- * app changes. Never off the dial, the game pad or the remote, nor under a
+ * app changes. Never off the dial, the game pad, the remote or the music, nor under a
  * finger, nor while a button is being changed. True if the page changed. */
 static int8_t follow_to = -1;
 
@@ -4084,10 +4150,11 @@ static void deck_turn(int dir) {
     pad_release_all(); /* nothing stays held off the game pad */
     remote_release();
     dial_release();
+    music_release();
     if (next < 0) {
         deck = false;
         panel_close();
-    } else if (next <= REMOTE_PAGE) {
+    } else if (next <= MUSIC_PAGE) {
         deck_page = next;
         draw_deck();
     }
@@ -4208,6 +4275,12 @@ static void deck_touch(enum ui_touch phase, int16_t x, int16_t y) {
         } else if (pt.target == T_KEY && pt.key < deck_pages[deck_page].n) {
             draw_key(pt.key, false);
             deck_send(&deck_pages[deck_page].keys[pt.key]);
+        } else if ((pt.target == T_PULL || pt.target == T_PAGE) && still() && pick_slot < 0 &&
+                   deck_page < deck_page_count && pt.y0 < DK_Y && host_now().title[0] &&
+                   pt.x0 > 20 + text_w(&font_m, deck_pages[deck_page].name, 0)) {
+            mu_from = deck_page; /* the song's name: its screen */
+            deck_page = MUSIC_PAGE;
+            draw_deck();
         }
         break;
     }
@@ -4219,6 +4292,7 @@ static void panel_touch(uint8_t id, enum ui_touch phase, int16_t x, int16_t y) {
         pad_release_all();
         remote_release();
         dial_release();
+        music_release();
         return;
     }
     /* The game pad takes every finger on its buttons; everything else
@@ -4227,6 +4301,9 @@ static void panel_touch(uint8_t id, enum ui_touch phase, int16_t x, int16_t y) {
         return;
     }
     if (page == PAGE_DECK && deck_page == REMOTE_PAGE && remote_touch(id, phase, x, y)) {
+        return;
+    }
+    if (page == PAGE_DECK && deck_page == MUSIC_PAGE && music_touch(id, phase, x, y)) {
         return;
     }
     if (page == PAGE_TYPE) { /* every finger types */
@@ -4386,7 +4463,8 @@ static void ui_work_fn(struct k_work *work) {
             app_page = h.page;
             follow_to = h.page <= deck_page_count ? h.page - 1 : -1;
         }
-        if (panel && page == PAGE_DECK && deck_page < deck_page_count) {
+        if (panel && page == PAGE_DECK &&
+            (deck_page < deck_page_count || deck_page == MUSIC_PAGE)) {
             deck_status();
         }
     }

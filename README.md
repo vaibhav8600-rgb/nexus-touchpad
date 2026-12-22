@@ -51,6 +51,7 @@ needed: `python tools/render_hero.py hardware/case/nexus_touchpad_case_v11_4.stl
 | 4f | Editable shortcuts: an editor on the glass, or Anastasia UI over USB or Bluetooth | done on the glass |
 | 4g | TV remote page (Android TV keys) and its keyboard | done on the glass |
 | 4h | The song playing, and pages that follow the app in front (through the NEXUS dongle) | new, not yet on the glass |
+| 4i | Music screen: the song's cover, its place, the volume (through the NEXUS dongle) | new, not yet on the glass |
 | 5 | Bluetooth, battery level, screen and deep sleep | done on the glass |
 | 6 | NEXUS dongle third peripheral (`zmk,input-split`), optional | done on the glass |
 | 7 | The dongle firmware without the dongle: USB, five Bluetooth profiles, the Output screen | done on the glass |
@@ -417,7 +418,7 @@ test.
 
 ![The game pad: resting, holding Left, holding A](docs/screens/game_pad.png)
 
-The shortcut pad's last page: swipe left past the jog dial. Drawn the way
+The page after the jog dial: swipe left past it. Drawn the way
 Apple draws on-screen game controls: monochrome glass lit from above, a
 round D-pad whose held quarter lights up, A and B that flash white while
 held, and Games, Back and Start as small round icons. The line under the
@@ -464,6 +465,31 @@ Menu, and the media keys Power, AC Search, AC Back, AC Home, Play/Pause,
 Volume and Mute. Pair the TV on a Bluetooth profile of its own (below):
 through the dongle, Power, Search, Back and Home (media codes above 0xFF)
 only work if the dongle is built with ZMK's full consumer range.
+
+### Music
+
+![The music screen in two songs' colours, upright and on its side](docs/screens/music.png)
+
+The last page, after the TV remote; or tap the song's name on any shortcut
+page. The cover of what is playing on the PC with a record behind it, title
+and artist, how far it is, back, play and next, and the PC's volume. The
+whole screen takes its colours from the cover. (The two covers in the picture
+were drawn for it.)
+
+- The colours come at once and the cover a few seconds later: it travels in
+  small pieces over the keyboard's own radio link, and stands aside while the
+  pointer is moving.
+- The volume follows the finger from where it was, 2% a step, as Windows
+  steps; touching the bar alone never jumps it.
+- Down the side: the trackpad, this page, the shortcut page you came from,
+  and Settings.
+- The line under the title shows the place in the song and can't be dragged:
+  a keyboard has no key for that.
+
+The song, its cover and the volume need the NEXUS companion on a Windows PC
+and the dongle ([below](#with-the-nexus-dongle-optional)). Without them the
+keys and the volume still work, over USB and Bluetooth too, as any keyboard's
+media keys do; the volume bar then rests in the middle and springs back.
 
 ### Settings
 
@@ -633,6 +659,9 @@ output:
 - Which app has which page is `%LOCALAPPDATA%\NEXUS\pages.json` on the PC;
   `"follow": false` in it turns this off. Only the page's number leaves the
   PC, never the app's name.
+- The [music screen](#music) shows the song's cover, its place and the PC's
+  volume. The cover is made small on the PC and goes to the dongle and the
+  touchpad, nowhere else.
 
 The dongle, the touchpad and the companion all need this version.
 
@@ -711,13 +740,14 @@ src/remote.h                         the TV remote's keys (keys.c sends them)
 src/usb_direct.c                     dongle firmware: where input goes; its USB HID
 src/ble_direct.c                     dongle firmware: five Bluetooth profiles (HID)
 src/ip_usb_gate.c                    stops the touchpad's events to the dongle
-src/host_info.h, src/host_info.c     from the dongle: the song, the app's page (tested)
+src/host_info.h, src/host_info.c     from the dongle: the song, its cover, the app's page (tested)
+src/ui_music.c, src/music.h          the music screen (in ui.c), its keys (keys.c sends them)
 src/dial.h                           the jog dial's keys and angle maths
 src/icons.h, src/icons_aa.h          its icons, from tools/gen_icons.py
 config/.../nexus_touchpad_dongle     the NEXUS dongle peripheral build (optional)
 dts/nexus_touchpad/dongle.dtsi       the dongle's side, from tools/gen_deck_dtsi.py
 tools/render_screens.py              docs/screens/*.png, a copy of ui.c's drawing
-                                     (tv_*, output: captured from ui.c itself)
+                                     (tv_*, output, now_playing, music: from ui.c itself)
 tools/render_hero.py                 docs/hero/*/*.png, product shots from the case STL
 tools/battery_log.ps1                battery drain over Bluetooth, to a CSV
 tools/uf2_check.py                   CI: every .uf2 ends below 0xAC000

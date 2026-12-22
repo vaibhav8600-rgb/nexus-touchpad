@@ -56,6 +56,39 @@ int main(void) {
     CHECK(!strcmp(in.title, "Hi") && !in.artist[0]);
     CHECK(!host_info_take(&in, 0x04, 0x41414141, 0x41414141) && !in.title[HOST_TEXT - 1]);
 
+    /* The song's place, the time and the volume; its cover's number. */
+    CHECK(!host_info_take(&in, 0x21, 84 | 232u << 16, 58805 | 55u << 24));
+    CHECK(in.pos == 84 && in.len == 232 && in.clock == 58805 && in.volume == 55);
+    CHECK(!host_info_take(&in, 0x21, ~0u, ~0u) && in.clock == HOST_CLOCK_NONE);
+    CHECK(in.len == 65535 && in.volume == HOST_VOLUME_NONE);
+    CHECK(!host_info_take(&in, 0x22, 0x12AB | 0xA37Fu << 16, 0x69D6 | 1 << 16));
+    CHECK(in.cover == 0x12AB && in.accent == 0xA37F && in.hue == 0x69D6 && in.ready);
+
+    /* The cover, every block but one, then that one: whole once. */
+    static struct host_cover c;
+
+    CHECK(!host_cover_take(&c, 0, 1, 2) && host_cover_missing(&c) == 0); /* nobody's */
+    c.id = 1;
+    for (uint32_t n = 0; n < COVER_BLOCKS; n++) {
+        CHECK(n == 77 || !host_cover_take(&c, n, n, ~n));
+    }
+    CHECK(!host_cover_take(&c, 256, 0, 0) && !host_cover_take(&c, ~0u, 0, 0));
+    CHECK(host_cover_missing(&c) == 77);
+    CHECK(host_cover_take(&c, 77, 0xF800 | 0x001Fu << 16, 0xE4 | 0x1Bu << 8));
+    CHECK(host_cover_missing(&c) == COVER_BLOCKS && !host_cover_take(&c, 77, 0, 0));
+
+    /* Block 77 is red to blue, left to right in its first row and right to
+     * left in its second: row 77 / 16 * 4, columns 77 % 16 * 4 on. */
+    uint8_t row[COVER_PX][3];
+    static const uint8_t want[4][3] = {{255, 0, 0}, {0, 0, 255}, {170, 0, 85}, {85, 0, 170}};
+
+    host_cover_row(&c, 16, row);
+    CHECK(!memcmp(row[52], want, sizeof(want)));
+    host_cover_row(&c, 17, row);
+    for (int i = 0; i < 4; i++) {
+        CHECK(!memcmp(row[52 + i], want[3 - i], 3));
+    }
+
     puts("host_info: all passed");
     return 0;
 }
