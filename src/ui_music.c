@@ -1,5 +1,5 @@
 /*
- * The music screen: the shortcut pad's last page. Included by ui.c, as
+ * The music screen: a page of the shortcut pad's. Included by ui.c, as
  * ui_edit.c is, for its painting and touch helpers.
  *
  * The song's cover with a record behind it, title and artist, how far it is,
@@ -17,7 +17,7 @@ struct mu_layout {
     struct box side, bar, vol; /* the menu; the song's line; the volume's capsule */
     int16_t cov_x, cov_y, cov; /* the cover, square */
     int16_t rec_x, rec_y, rec_r; /* the record */
-    int16_t cx, title_cy, artist_cy, text_w;
+    int16_t cx, title_cy, artist_cy, album_cy, text_w;
     int16_t play_y, gap; /* play's centre is (cx, play_y), its neighbours gap away */
     int16_t dots_cy, glow_x, glow_y;
 };
@@ -25,10 +25,10 @@ struct mu_layout {
 #define COV_MAX 164 /* the larger of the two covers */
 
 static const struct mu_layout mu_lay[2] = {
-    {{12, 112, 44, 208}, {82, 276, 218, 4}, {76, 394, 230, 44}, 100, 44, 164, 253, 128, 66, 191,
-     232, 255, 236, 344, 78, 460, 275, 65},
-    {{12, 56, 44, 208}, {256, 124, 200, 4}, {240, 242, 224, 44}, 72, 72, 148, 178, 146, 60, 352,
-     72, 96, 230, 190, 72, 308, 170, 90},
+    {{12, 112, 44, 208}, {82, 288, 218, 4}, {76, 396, 230, 44}, 100, 44, 164, 253, 128, 66, 191,
+     229, 250, 268, 236, 350, 78, 460, 275, 65},
+    {{12, 62, 44, 208}, {256, 130, 200, 4}, {240, 244, 224, 44}, 72, 72, 148, 178, 146, 60, 352,
+     66, 88, 106, 230, 195, 72, 308, 170, 90},
 };
 
 #define MU (&mu_lay[UI_LANDSCAPE])
@@ -37,7 +37,7 @@ static const struct mu_layout mu_lay[2] = {
 #define MU_ACCENT 0xB37F /* until a cover says: violet */
 #define MU_HUE 0x69D7
 
-enum { MU_OFF, MU_BACK, MU_PLAY, MU_NEXT, MU_VOL, MU_HOME, MU_HERE, MU_KEYS, MU_SET };
+enum { MU_OFF, MU_BACK, MU_PLAY, MU_NEXT, MU_VOL, MU_DASH, MU_HOME, MU_HERE, MU_KEYS, MU_SET };
 
 struct mu_text {
     const struct aa_font *f;
@@ -51,8 +51,8 @@ static struct {
     struct host_info h; /* as drawn */
     const struct host_cover *cover;
     struct rgb acc, hue;
-    char title[HOST_TEXT + 3], artist[HOST_TEXT + 3];
-    char gone[12], len[12], clock[12], pct[8];
+    char title[HOST_TEXT + 3], artist[HOST_TEXT + 3], album[HOST_TEXT + 3];
+    char gone[12], len[12], clock[10], date[12], pct[8];
     int fill, vol, bat; /* the line's px, the volume, the battery's percent */
     bool plugged;
     uint8_t held;  /* MU_*: under the finger */
@@ -313,7 +313,7 @@ static void mu_volume(int x, int y, void *p, struct rgb *c) {
 #define MU_DOT 13
 
 static void mu_dots(int x, int y, void *p, struct rgb *c) {
-    int n = MUSIC_PAGE + 2, x0 = UI_W / 2 - n * MU_DOT / 2, i = (x - x0) / MU_DOT;
+    int n = ALL_PAGES, x0 = UI_W / 2 - n * MU_DOT / 2, i = (x - x0) / MU_DOT;
     int a = disc(x - x0 - i * MU_DOT, y - (MU->dots_cy - 4), MU_DOT * 8, 4 * 16, 56) * 16;
 
     if (i == MUSIC_PAGE + 1) {
@@ -406,8 +406,10 @@ static void mu_box(int x0, int y0, int w, int h) {
         mu_txt(&font_s, mu.artist, m->cx, m->artist_cy, AL_CENTER, 185),
         mu_txt(&font_s, mu.gone, b->x, ty, AL_LEFT, 170),
         mu_txt(&font_s, mu.len, b->x + b->w, ty, AL_RIGHT, 170),
-        mu_txt(&font_s, mu.clock, 18, ST_CY, AL_LEFT, 235),
+        mu_txt(&font_t, mu.clock, CLK_X, 26, AL_LEFT, 255),
         mu_txt(&font_s, mu.pct, PCT_X + PCT_W, ST_CY, AL_RIGHT, 235),
+        mu_txt(&font_s, mu.date, CLK_X, 44, AL_LEFT, 190),
+        mu_txt(&font_s, mu.album, m->cx, m->album_cy, AL_CENTER, 135),
     };
     const struct mu_part part[] = {
         /* the cover's glow, all round it; the cover's rows between its
@@ -429,9 +431,11 @@ static void mu_box(int x0, int y0, int w, int h) {
         {{m->cx - 43, m->play_y - 43, 86, 86}, mu_play, NULL},
         {{m->cx + m->gap - 23, m->play_y - 23, 46, 46}, mu_skip, &mu},
         {*v, mu_volume, NULL},
-        {{UI_W / 2 - (MUSIC_PAGE + 2) * MU_DOT / 2, m->dots_cy - 4, (MUSIC_PAGE + 2) * MU_DOT, 8},
+        {{UI_W / 2 - ALL_PAGES * MU_DOT / 2, m->dots_cy - 4, ALL_PAGES * MU_DOT, 8},
          mu_dots, NULL},
-        {{t[4].x - 2, t[4].y, 90, font_s.height}, mu_words, &t[4]},
+        {{t[4].x - 2, t[4].y, CLK_W, font_t.height}, mu_words, &t[4]},
+        {{t[6].x - 2, t[6].y, CLK_W, font_s.height}, mu_words, &t[6]},
+        {{t[7].x - 2, t[7].y, m->text_w, font_s.height}, mu_words, &t[7]},
         {{t[5].x - 2, t[5].y, PCT_W + 8, font_s.height}, mu_words, &t[5]},
         {{BATT_X, ST_CY - 6, 25, 12}, mu_battery, NULL},
         {{GRAB_X, GRAB_Y, 36, 4}, mu_grab, NULL},
@@ -510,19 +514,16 @@ static void mu_load(void) {
     strcpy(mu.title, h.title[0] ? h.title : "Nothing playing");
     strcpy(mu.artist, h.title[0] ? h.artist : h.link ? "Play something on the computer" : "");
     fit(mu.title, &font_t, MU->text_w - 4);
+    strcpy(mu.album, h.title[0] ? h.album : "");
     fit(mu.artist, &font_s, MU->text_w - 4);
+    fit(mu.album, &font_s, MU->text_w - 4);
     mu.fill = h.len ? h.pos * MU->bar.w / h.len : 0;
-    mu.gone[0] = mu.len[0] = mu.clock[0] = '\0';
+    mu.gone[0] = mu.len[0] = '\0';
     if (h.len) {
         mu_time(mu.gone, sizeof(mu.gone), h.pos);
         mu_time(mu.len, sizeof(mu.len), h.len);
     }
-    if (h.clock < 86400) {
-        int now = (h.clock + since) % 86400 / 60;
-
-        snprintf(mu.clock, sizeof(mu.clock), "%d:%02d %s", (now / 60 + 11) % 12 + 1, now % 60,
-                 now >= 720 ? "PM" : "AM");
-    }
+    clock_says(mu.clock, mu.date);
     if (mu.held != MU_VOL && k_uptime_get() >= mu.mine) {
         mu.vol = h.volume <= 100 ? h.volume : 50; /* not known: springs back to the middle */
     }
@@ -550,13 +551,16 @@ static void mu_update(void) {
     const struct mu_layout *m = MU;
     const struct host_info was = mu.h;
     const struct host_cover *cover = mu.cover;
-    char title[sizeof(mu.title)], artist[sizeof(mu.artist)], gone[sizeof(mu.gone)];
-    char len[sizeof(mu.len)], clock[sizeof(mu.clock)];
+    char title[sizeof(mu.title)], artist[sizeof(mu.artist)], album[sizeof(mu.album)];
+    char gone[sizeof(mu.gone)], len[sizeof(mu.len)], clock[sizeof(mu.clock)];
+    char date[sizeof(mu.date)];
     int fill_ = mu.fill, vol = mu.vol, bat = mu.bat;
     bool plug = mu.plugged;
 
     strcpy(title, mu.title);
     strcpy(artist, mu.artist);
+    strcpy(album, mu.album);
+    strcpy(date, mu.date);
     strcpy(gone, mu.gone);
     strcpy(len, mu.len);
     strcpy(clock, mu.clock);
@@ -568,9 +572,9 @@ static void mu_update(void) {
     if (cover != mu.cover || was.cover != mu.h.cover) {
         mu_box(m->cov_x, m->cov_y, m->cov, m->cov);
     }
-    if (strcmp(title, mu.title) || strcmp(artist, mu.artist)) {
+    if (strcmp(title, mu.title) || strcmp(artist, mu.artist) || strcmp(album, mu.album)) {
         mu_box(m->cx - m->text_w / 2, m->title_cy - 14, m->text_w,
-               m->artist_cy - m->title_cy + 24);
+               m->album_cy - m->title_cy + 24);
     }
     if (fill_ != mu.fill || strcmp(gone, mu.gone) || strcmp(len, mu.len)) {
         mu_box(m->bar.x - 10, m->bar.y - 10, m->bar.w + 20, 42);
@@ -581,8 +585,11 @@ static void mu_update(void) {
     if (vol != mu.vol) {
         mu_draw_vol();
     }
-    if (strcmp(clock, mu.clock) || bat != mu.bat || plug != mu.plugged) {
-        mu_box(0, ST_CY - 9, UI_W, 18);
+    if (strcmp(clock, mu.clock) || strcmp(date, mu.date)) {
+        mu_box(CLK_X - 2, CLK_Y, CLK_W, STRIP_TOP - CLK_Y);
+    }
+    if (bat != mu.bat || plug != mu.plugged) {
+        mu_box(PCT_X - 8, ST_CY - 9, UI_W - PCT_X, 18);
     }
 }
 
@@ -607,7 +614,7 @@ static void draw_music(void) {
     mu_load();
     mu_box(0, 0, UI_W, UI_H);
     flush();
-    LOG_INF("music screen drawn in %u ms", k_uptime_get_32() - t);
+    page_drawn(t);
     k_work_reschedule_for_queue(&ui_q, &mu_tick, K_SECONDS(1));
 }
 
@@ -623,6 +630,9 @@ static int mu_hit(int x, int y) {
     }
     if (inside(x, y, s->x - 8, s->y, s->w + 12, s->h)) {
         return MU_HOME + MIN((y - s->y) / MU_SIDE_H, MU_SIDE_N - 1);
+    }
+    if (mu.clock[0] && inside(x, y, 0, 14, CLK_X + CLK_W, 40)) {
+        return MU_DASH;
     }
     return inside(x, y, v->x, v->y - 4, v->w, v->h + 8) ? MU_VOL : MU_OFF;
 }
@@ -681,6 +691,10 @@ static void mu_act(int t) {
             host_info_play(!mu.h.playing);
             mu_update();
         }
+        break;
+    case MU_DASH:
+        deck_page = DASH_PAGE;
+        draw_deck();
         break;
     case MU_HOME:
         deck = false;

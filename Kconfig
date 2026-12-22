@@ -144,6 +144,8 @@ config NEXUS_TOUCHPAD_UI
     # The user's icons live in a flash area of their own (deck.c).
     select FLASH
     select FLASH_MAP
+    # The dashboard's free memory.
+    imply SYS_HEAP_RUNTIME_STATS
 
 if NEXUS_TOUCHPAD_UI
 

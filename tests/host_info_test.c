@@ -34,7 +34,8 @@ static void send(struct host_info *in, uint32_t at, const char *s) {
 }
 
 int main(void) {
-    struct host_info in = {.link = false};
+    struct host_info in = HOST_NOTHING;
+    uint32_t day;
 
     send(&in, 0x00, "So What");
     send(&in, 0x10, "Miles Davis");
@@ -63,6 +64,40 @@ int main(void) {
     CHECK(in.len == 65535 && in.volume == HOST_VOLUME_NONE);
     CHECK(!host_info_take(&in, 0x22, 0x12AB | 0xA37Fu << 16, 0x69D6 | 1 << 16));
     CHECK(in.cover == 0x12AB && in.accent == 0xA37F && in.hue == 0x69D6 && in.ready);
+
+    /* The album, the load, the date, the weather and where. */
+    send(&in, 0x30, "Kind of Blue");
+    send(&in, 0x40, "A town of some");
+    CHECK(!strcmp(in.album, "Kind of Blue") && !strcmp(in.place, "A town of some"));
+    CHECK(!host_info_take(&in, 0x41, ~0u, ~0u) && strlen(in.place) == HOST_PLACE - 1);
+    CHECK(!host_info_take(&in, 0x42, 0x42424242, 0) && !host_info_take(&in, 0x35, 1, 1));
+    CHECK(!strcmp(in.album, "Kind of Blue") && in.cover == 0x12AB);
+    CHECK(!host_info_take(&in, 0x23, 37 | 255 << 8 | 66 << 16, 20709 | 3u << 24));
+    CHECK(in.cpu == 37 && in.mem == HOST_LOAD_NONE && in.mem_free == 66);
+    CHECK(in.day == 20709 && in.out == 3);
+    CHECK(!host_info_take(&in, 0x24, 0xFB | 9 << 8 | 0xF4 << 16 | (uint32_t)10 << 24, 0));
+    CHECK(in.temp == -5 && in.high == 9 && in.low == -12 && in.sky == (SKY_NIGHT | SKY_PARTLY));
+
+    /* The time goes on by itself, and takes the date with it. */
+    in.clock = 86390;
+    in.at = ~0u - 4999; /* the uptime wraps on the way */
+    CHECK(host_clock(&in, 4000, &day) == 86399 && day == 20709);
+    CHECK(host_clock(&in, 5000, &day) == 0 && day == 20710);
+    in.day = 0;
+    CHECK(host_clock(&in, 5000, &day) == 0 && day == 0);
+    in.clock = HOST_CLOCK_NONE;
+    CHECK(host_clock(&in, 5000, &day) == HOST_CLOCK_NONE);
+
+    /* 13 September 2026 was a Sunday; and round the ends of February. */
+    struct host_date d = host_date(20709);
+
+    CHECK(d.year == 2026 && d.month == 8 && d.mday == 13 && d.wday == 0);
+    d = host_date(19782);
+    CHECK(d.year == 2024 && d.month == 1 && d.mday == 29 && d.wday == 4);
+    d = host_date(20453);
+    CHECK(d.year == 2025 && d.month == 11 && d.mday == 31 && d.wday == 3);
+    d = host_date(20454);
+    CHECK(d.year == 2026 && d.month == 0 && d.mday == 1 && d.wday == 4);
 
     /* The cover, every block but one, then that one: whole once. */
     static struct host_cover c;

@@ -421,8 +421,8 @@ def dots(n, on, cx, y, col_on=C_WHITE, col_off=C_GRAY3):
 
 
 # the trackpad before the shortcut pages; the dial, the game pad, the TV
-# remote and the music screen after them
-EXTRA_PAGES = 5
+# remote, the music screen and the dashboard after them
+EXTRA_PAGES = 6
 
 
 def deck_pages():
@@ -443,12 +443,28 @@ def deck_pages():
 ICON_BITS = [gen_icons.render(f).load() for f in gen_icons.ICONS]
 
 
+def music_btn():
+    """The way to the music screen: a white note on a pink disc."""
+    d, y0 = (24, 14) if W > H else (30, 16)
+    isz = d * 2 // 3
+    at = (d - isz) // 2
+    note = gen_icons.render(gen_icons.music).resize((isz, isz), Image.BILINEAR).load()
+
+    def fn(px, py):
+        c = mix(RGB(255, 55, 95), RGB(255, 100, 130), py * 16 // d)
+        if at <= px < at + isz and at <= py < at + isz:
+            c = mix(C_WHITE, c, note[px - at, py - at] * 16 // 255)
+        return mix(c, C_BLACK, disc(px, py, d * 8, d * 8, d * 8))
+    paint(W - 16 - d, y0, d, d, fn)
+
+
 def deck(n):
     pages = deck_pages()
     name, keys = pages[n]
     fill(0, 0, W, H, C_BLACK)
     text(20, text_y("font_m", 22), 200, "L", "font_m", name, 0, C_WHITE, C_BLACK)
     rrect(W - 16 - 36, 8, 36, 4, 32, C_GRAY, C_BLACK)
+    music_btn()
     DK_KEY, cols = LAY["dk_key"], LAY["dk_cols"]
     for i, (label, icon, colour) in enumerate(keys):
         x = LAY["dk_x"] + i % cols * (DK_KEY + LAY["dk_gx"])

@@ -23,10 +23,11 @@
  * gives each pixel's colour, with anti-aliased edges and text
  * (font_aa.h). Two band buffers: while one goes out over SPI (a blitter
  * thread), the next is being worked out, from one shape to the next too:
- * drawing waits for the SPI only before the panel's own commands. A screen
- * costs mostly its pixel maths (~0.3 s for the trackpad on the nRF; the SPI
- * alone ~0.08 s at 32 MHz). Screens are drawn whole only when they change;
- * afterwards only the small parts that change are redrawn.
+ * drawing waits for the SPI only before the panel's own commands. A whole
+ * page is put together band by band (compose), so every pixel goes over the
+ * SPI once: ~0.08 s at 32 MHz, ~0.15 s at the dongle build's 16. Pages are
+ * drawn whole only when they change; afterwards only the small parts that
+ * change are redrawn.
  *
  * All drawing runs on its own low-priority work queue. The trackpad's hooks
  * only note what changed and queue it, so a redraw never holds up a touch
@@ -40,6 +41,7 @@
  */
 #include <errno.h>
 #include <stdio.h>
+#include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
 #include <zephyr/device.h>
@@ -54,6 +56,7 @@
 #include <zephyr/settings/settings.h>
 #include <zephyr/sys/atomic.h>
 #include <zephyr/sys/poweroff.h>
+#include <zephyr/sys/sys_heap.h>
 
 #include <zmk/event_manager.h>
 
@@ -446,6 +449,12 @@ static void flush(void) {
  * its words. comp_h is 0 outside compose: then shapes go straight out.
  */
 static int comp_y, comp_h;
+static uint16_t page_ms; /* how long the last whole page took, for the dashboard */
+
+static void page_drawn(uint32_t since) {
+    page_ms = MIN(k_uptime_get_32() - since, UINT16_MAX);
+    LOG_INF("page drawn in %u ms", page_ms);
+}
 
 static void compose(int y, int h, void (*page_fn)(void)) {
     uint32_t t = k_uptime_get_32();
@@ -459,7 +468,9 @@ static void compose(int y, int h, void (*page_fn)(void)) {
     }
     comp_h = 0;
     flush();
-    LOG_INF("page drawn in %u ms", k_uptime_get_32() - t);
+    if (h == UI_H) {
+        page_drawn(t);
+    }
 }
 
 /* Nothing of rows y to y + h - 1 is in the band being composed. */
@@ -1080,7 +1091,38 @@ static struct {
     struct ink_cur wm_cur, tech_cur; /* their text cursors, for one home_box */
     int wm_w, tech_w;
     int wm_y, tech_y, pill_y; /* their line tops */
+    char clock[10], date[12]; /* top left; empty: nobody has said */
+    struct ink_cur clock_cur, date_cur;
 } home;
+
+#define CLK_X DGRAB_X /* under the bar, clear of the strip's top and the pill */
+#define CLK_W (PILL_X - CLK_X)
+#define CLK_Y (text_y(&font_t, 26))
+#define DATE_Y (text_y(&font_s, 44))
+
+static const char *const month_names[] = {"January",   "February", "March",    "April",
+                                          "May",       "June",     "July",     "August",
+                                          "September", "October",  "November", "December"};
+
+/* "7:45 PM" and "Tue 22 Dec", or nothing while no computer has said. The
+ * touchpad keeps the time itself from then on, wherever its input goes. */
+static void clock_says(char clock[10], char date[12]) {
+    static const char days[7][4] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
+    const struct host_info h = host_info_get();
+    uint32_t day, now = host_clock(&h, k_uptime_get_32(), &day) / 60;
+
+    clock[0] = date[0] = '\0';
+    if (h.clock >= 86400) {
+        return;
+    }
+    snprintf(clock, 10, "%u:%02u %s", (unsigned)((now / 60 + 11) % 12 + 1), (unsigned)(now % 60),
+             now >= 720 ? "PM" : "AM");
+    if (day) {
+        const struct host_date d = host_date(day);
+
+        snprintf(date, 12, "%s %u %.3s", days[d.wday], d.mday, month_names[d.month]);
+    }
+}
 
 #define WM_Y (UI_H / 2)
 #define TECH_Y (UI_H / 2 + 30)
@@ -1141,6 +1183,14 @@ static uint16_t home_at(int x, int y) {
         }
         a = text_ink(&font_s, home.pill, 0, home.pill_x, home.pill_y, x, y);
         over(&c, ON_WALL, a * 235 / 15);
+    }
+
+    /* The time, over the date. */
+    if (x < CLK_X + CLK_W && y < STRIP_TOP) {
+        a = text_ink_row(&home.clock_cur, &font_t, home.clock, 0, CLK_X, CLK_Y, x, y);
+        over(&c, ON_WALL, a * 240 / 15);
+        a = text_ink_row(&home.date_cur, &font_s, home.date, 0, CLK_X, DATE_Y, x, y);
+        over(&c, ON_WALL, a * 170 / 15);
     }
 
     /* VAIBHAV TECH, faint white, in the middle of the glass. */
@@ -1224,6 +1274,7 @@ static void home_box(int x0, int y0, int w, int h) {
         {GRAB_X, GRAB_Y, 36, 4, true},
         {DGRAB_X, GRAB_Y, 36, 4, true},
         {PILL_X, PILL_Y, PILL_W, PILL_H, home.pill != NULL},
+        {CLK_X, CLK_Y, CLK_W, STRIP_TOP - CLK_Y, home.clock[0] != 0},
         {home.wm_x - 4, home.wm_y, home.wm_w + 8, font_l.height, true},
         {home.tech_x - 4, home.tech_y, home.tech_w + 8, font_s.height, true},
     };
@@ -1231,7 +1282,7 @@ static void home_box(int x0, int y0, int w, int h) {
         return;
     }
     wall_for(WALL_HOME);
-    home.wm_cur = home.tech_cur = (struct ink_cur){0};
+    home.wm_cur = home.tech_cur = home.clock_cur = home.date_cur = (struct ink_cur){0};
     int rows = MIN(h, BUF_PX / w);
 
     for (int r0 = 0; r0 < h; r0 += rows) {
@@ -1338,6 +1389,7 @@ static void draw_home(void) {
     home.warn = false;
     home.pill = NULL;
     set_pill(shown_mode);
+    clock_says(home.clock, home.date);
     home_box(0, 0, UI_W, UI_H);
 }
 
@@ -1392,6 +1444,46 @@ static bool dongle_unpaired(void) {
 }
 #endif
 
+/* Where the input goes, and how that link is; whether it goes where it was
+ * told to. As a dongle peripheral (usb_direct.c) chosen USB goes to the
+ * dongle while unplugged, Bluetooth while its computer isn't there; Dongle
+ * goes to USB while there is no dongle. */
+static bool out_says(char name[16], char sub[16]) {
+#if NEXUS_DONGLE
+    static const char *const states[] = {"",          "Ready to pair", "Not connected",
+                                         "Connected", "",              "Not paired"};
+    enum nexus_out want = usb_direct_choice(), now = usb_direct_out();
+
+    if (want == OUT_BLE) {
+        enum ble_direct_state st = ble_direct_state();
+
+        snprintf(name, 16, "Bluetooth %d", ble_direct_profile() + 1);
+        if (st == BLE_DIRECT_FAILED) {
+            snprintf(sub, 16, "Failed (%d)", ble_direct_error());
+        } else {
+            strcpy(sub, st < ARRAY_SIZE(states) ? states[st] : "");
+        }
+        return now == OUT_BLE;
+    }
+    if (want == OUT_USB || now == OUT_USB) {
+        strcpy(name, "USB");
+        strcpy(sub, want != OUT_USB ? "No dongle" : now == OUT_USB ? "Output" : "Not plugged in");
+        return now == OUT_USB;
+    }
+    strcpy(name, "Dongle");
+    strcpy(sub, dongle_link_up() ? "Connected" : "Not connected");
+#else
+    bool usb = zmk_endpoint_get_preferred_transport() == ZMK_TRANSPORT_USB, up = usb && plugged();
+
+#if NEXUS_HOST_BLE
+    up |= !usb && zmk_ble_active_profile_is_connected();
+#endif
+    strcpy(name, usb ? "USB" : "Bluetooth");
+    strcpy(sub, up ? "Connected" : "Not connected");
+#endif
+    return true;
+}
+
 /* The tiles that show live state. As a dongle peripheral, the first is the
  * link to the dongle and the output tile says where everything goes. */
 static void draw_tiles(void) {
@@ -1438,32 +1530,14 @@ static void draw_tiles(void) {
 
     tile(out);
 #if NEXUS_DONGLE
-    /* Where the input goes (usb_direct.c); a tap opens the Output screen.
-     * Chosen USB goes to the dongle while unplugged, Bluetooth while its
-     * computer isn't there; Dongle goes to USB while there is no dongle. */
-    enum nexus_out want = usb_direct_choice(), now = usb_direct_out();
-    const char *title = "NEXUS", *badge_s = "N", *sub = "Output";
-    char err[16], name[16];
-    bool lit = true;
+    /* A tap opens the Output screen. */
+    char title[16], sub[16];
+    bool lit = out_says(title, sub);
+    const char *badge_s = title[0] == 'B' ? "BT" : title[0] == 'U' ? "USB" : "N";
 
-    if (want == OUT_BLE) {
-        static const char *const states[] = {"",          "Ready to pair", "Not connected",
-                                             "Connected", "",              "Not paired"};
-        enum ble_direct_state st = ble_direct_state();
-
-        snprintf(name, sizeof(name), "Bluetooth %d", ble_direct_profile() + 1);
-        title = name;
-        badge_s = "BT";
-        lit = now == OUT_BLE;
-        sub = st < ARRAY_SIZE(states) ? states[st] : "";
-        if (st == BLE_DIRECT_FAILED) {
-            snprintf(err, sizeof(err), "Failed (%d)", ble_direct_error());
-            sub = err;
-        }
-    } else if (want == OUT_USB || now == OUT_USB) {
-        title = badge_s = "USB";
-        lit = now == OUT_USB;
-        sub = want != OUT_USB ? "No dongle" : lit ? "Output" : "Not plugged in";
+    if (title[0] == 'D') {
+        strcpy(title, "NEXUS");
+        strcpy(sub, "Output");
     }
     badge(out->x + CC_IN, out->y + 12, 36, lit ? C_BLUE : C_FILL, &font_s, badge_s);
     labels(out, 64, title, sub);
@@ -1837,11 +1911,17 @@ static int slot_at(int x, int y) {
     return -1;
 }
 
-/* One dot per page: the trackpad, the shortcut pages, the dial, the game
- * pad, the TV remote and the music screen, the one showing white. */
+/* After the shortcut pages: the dial, the game pad, the TV remote
+ * (DIAL_PAGE, PAD_PAGE, REMOTE_PAGE), then the music screen (ui_music.c) and
+ * the dashboard (ui_dash.c). */
+#define MUSIC_PAGE (deck_page_count + 3)
+#define DASH_PAGE (deck_page_count + 4)
+#define ALL_PAGES (deck_page_count + 6) /* the trackpad among them */
+
+/* One dot per page, the one showing white. */
 static void draw_dots(void) {
     /* Picking: one dot per catalog page. */
-    int n = pick_slot >= 0 ? deck_page_count : deck_page_count + 5;
+    int n = pick_slot >= 0 ? deck_page_count : ALL_PAGES;
     int on = pick_slot >= 0 ? deck_page : deck_page + 1, x0 = L->dots_cx - (n - 1) * 7 - 4;
 
     for (int i = 0; i < n; i++) {
@@ -1867,56 +1947,102 @@ static struct host_info host_now(void) {
     struct host_info h = host_info_get();
 
     if (!h.link || !dongle_link_up() || usb_direct_out() != OUT_DONGLE) {
-        h = HOST_NOTHING;
+        h = (struct host_info)HOST_NOTHING;
     }
     return h;
 }
 
-/* The right half of a shortcut page's top: the song over its artist, or on
- * its side, where there is no height for two lines, beside it. Grey while
- * paused; cleared when there is none, or not to show it. Each line clears
- * its own box and only the rest is filled, so a redraw doesn't flicker. */
-static void draw_now_playing(bool show) {
-    const struct host_info h = host_now();
-    int x = 20 + text_w(&font_m, deck_pages[deck_page].name, 0) + 16;
-    int w = UI_W - 16 - x, y = text_y(&font_s, 21), end = DK_Y;
-    bool two = h.artist[0] && !UI_LANDSCAPE;
-    char s[2 * HOST_TEXT + 6];
+/* The right half of a shortcut page's top: the song over its artist (grey
+ * while paused), or with no song the time over the date; on its side, where
+ * there is no height for two lines, the one beside the other. Then the
+ * button to the music screen. */
+#define MB_D (UI_LANDSCAPE ? 24 : 30) /* the button, round */
+#define MB_X (UI_W - 16 - MB_D)
+#define MB_Y (UI_LANDSCAPE ? 14 : 16)
 
-    if (!show || !h.title[0]) {
+struct head {
+    char one[2 * HOST_TEXT + 6], two[HOST_TEXT + 3];
+    bool song, lit;
+};
+
+static struct head head; /* as drawn */
+
+static int head_x(void) {
+    return 20 + text_w(&font_m, deck_pages[deck_page].name, 0) + 16;
+}
+
+static void head_load(struct head *t) {
+    const struct host_info h = host_now();
+    int w = MB_X - 10 - head_x();
+
+    memset(t, 0, sizeof(*t));
+    t->song = h.title[0];
+    t->lit = h.playing || !t->song;
+    if (t->song) {
+        strcpy(t->one, h.title); /* there is room for both, a dash and the dots */
+        strcpy(t->two, h.artist);
+    } else {
+        clock_says(t->one, t->two);
+    }
+    if (UI_LANDSCAPE && t->two[0]) {
+        strcat(strcat(t->one, t->song ? " - " : "  "), t->two);
+        t->two[0] = '\0';
+    }
+    fit(t->one, &font_s, w);
+    fit(t->two, &font_s, w);
+}
+
+/* Each line clears its own box and only the rest is filled, so a redraw
+ * doesn't flicker. */
+static void draw_head(bool show) {
+    int x = head_x(), w = MB_X - 10 - x, y = text_y(&font_s, 21), end = DK_Y;
+    int at = text_y(&font_s, head.two[0] ? 21 : UI_LANDSCAPE ? 24 : 30);
+
+    if (!show || !head.one[0]) {
         fill(x, y, w, end - y, C_BLACK);
         return;
     }
-    int at = text_y(&font_s, two ? 21 : 24);
-
-    strcpy(s, h.title); /* s holds both, a dash and the dots */
-    if (h.artist[0] && !two) {
-        strcat(strcat(s, " - "), h.artist);
-    }
-    fit(s, &font_s, w);
     fill(x, y, w, at - y, C_BLACK);
-    text(x, at, w, AL_RIGHT, &font_s, s, 0, h.playing ? C_WHITE : C_GRAY, C_BLACK);
+    text(x, at, w, AL_RIGHT, &font_s, head.one, 0, head.lit ? C_WHITE : C_GRAY, C_BLACK);
     at += font_s.height;
-    if (two) {
-        strcpy(s, h.artist);
-        fit(s, &font_s, w);
-        text(x, at, w, AL_RIGHT, &font_s, s, 0, C_GRAY, C_BLACK);
+    if (head.two[0]) {
+        text(x, at, w, AL_RIGHT, &font_s, head.two, 0, C_GRAY, C_BLACK);
         at += font_s.height;
     }
     fill(x, at, w, end - at, C_BLACK);
 }
 
+/* A white note on a pink disc, as the music app's icon. */
+static void music_btn_row(int y, int w, uint16_t *out, const void *ctx) {
+    static const struct shortcut none;
+    int isz = w * 2 / 3, in = (w - isz) / 2;
+    const struct key_look k = {.s = &none, .bits = deck_icon(ICON_MUSIC), .isz = isz};
+    uint16_t c = mix(RGB(255, 55, 95), RGB(255, 100, 130), y * 16 / w), ink;
+
+    run(out, w, c);
+    for (int x = 0; x < isz && y >= in && y < in + isz; x++) {
+        out[in + x] = be(mix(C_WHITE, c, icon_scaled(&k, x, y - in, &ink)));
+    }
+    corners(out, y, w, w, w * 8, C_BLACK);
+}
+
 /* The top of a page of the pad: the low-battery warning, where the
  * trackpad's pill shows it (the pad may be up all day), or on a shortcut
  * page the song. */
-#define MUSIC_PAGE (deck_page_count + 3) /* last: after the TV remote (ui_music.c) */
 static void draw_music(void);
 static void mu_update(void);
 static void music_release(void);
+static void draw_dash(void);
+static void dash_update(void);
 
 static void deck_status(void) {
     if (page == PAGE_DECK && deck_page == MUSIC_PAGE) {
         mu_update(); /* its battery is red when low: no warning on top */
+        return;
+    }
+    if (page == PAGE_DECK && deck_page == DASH_PAGE) {
+        draw_status(C_BLACK);
+        dash_update();
         return;
     }
     char s[sizeof(home.pill_buf)];
@@ -1931,7 +2057,8 @@ static void deck_status(void) {
     if (page == PAGE_DECK && deck_page < deck_page_count && pick_slot < 0) {
         text(20, text_y(&font_m, 22), text_w(&font_m, deck_pages[deck_page].name, 0) + 16,
              AL_LEFT, &font_m, deck_pages[deck_page].name, 0, C_WHITE, C_BLACK);
-        draw_now_playing(!warn);
+        head_load(&head);
+        draw_head(!warn);
     }
     if (warn) {
         rrect(PILL_X, PILL_Y, PILL_W, PILL_H, PILL_H * 8, C_RED, C_BLACK);
@@ -3219,7 +3346,7 @@ static void draw_dial(void) {
     const struct rgb ice = dial_modes[dial_mode].ice;
     char mode[16];
     int sw = (UI_W - 32) / DM_COUNT;
-    int n = deck_page_count + 5, x0 = L->dl_dots_cx - (n - 1) * 7 - 4;
+    int n = ALL_PAGES, x0 = L->dl_dots_cx - (n - 1) * 7 - 4;
 
     lit_drawn = ((dial_knob16 >> 4) & (DIAL_TURN - 1)) * NSEG / DIAL_TURN;
     dir_drawn = dial_dir;
@@ -3420,6 +3547,7 @@ static void draw_keys(void) {
         }
     } else {
         rrect(UI_W - 16 - 36, 8, 36, 4, 32, C_GRAY, C_BLACK); /* pull the control center */
+        paint_rows(MB_X, MB_Y, MB_D, MB_D, music_btn_row, NULL);
         deck_status();
     }
     for (int i = 0; i < MIN(shown()->n, DECK_KEYS); i++) {
@@ -3441,6 +3569,8 @@ static void draw_deck(void) {
         draw_remote();
     } else if (deck_page == MUSIC_PAGE) {
         draw_music();
+    } else if (deck_page == DASH_PAGE) {
+        draw_dash();
     } else {
         int n = MIN(shown()->n, DECK_KEYS), x, y;
 
@@ -3497,8 +3627,8 @@ static void status_work_fn(struct k_work *work) {
 
 static K_WORK_DEFINE(status_work, status_work_fn);
 
-/* The deepest is the music screen, painted from ui_work_fn: some 2.2 KB. */
-K_THREAD_STACK_DEFINE(ui_stack, 3072);
+/* The deepest is the music screen, painted from ui_work_fn: some 2.6 KB. */
+K_THREAD_STACK_DEFINE(ui_stack, 4096);
 static struct k_work_q ui_q;
 
 static int ui_event(const zmk_event_t *eh) {
@@ -3565,7 +3695,7 @@ static void panel_close(void) {
     panel = false;
     draw_home();
     flush();
-    LOG_INF("home drawn in %u ms", k_uptime_get_32() - t);
+    page_drawn(t);
 }
 
 static void idle_work_fn(struct k_work *work);
@@ -3974,6 +4104,11 @@ static void tap(enum target t) {
         break;
     }
 #endif
+    case T_BATTERY: /* the dashboard has the rest; up from it is the trackpad */
+        deck = true;
+        deck_page = DASH_PAGE;
+        draw_deck();
+        break;
     case T_SCREEN:
         panel_close();
         bl_state = BL_DIM; /* straight to off; a touch wakes it */
@@ -4087,7 +4222,8 @@ static bool still(void) {
 
 #include "ui_edit.c" /* the button editor: hold a shortcut button */
 #include "ui_link.c" /* Edit from PC: the Bluetooth editor's window */
-#include "ui_music.c" /* the music screen: the shortcut pad's last page */
+#include "ui_music.c" /* the music screen */
+#include "ui_dash.c"  /* the dashboard: the shortcut pad's last page */
 
 /* --- TV remote: its keyboard ------------------------------------------------------- */
 
@@ -4288,7 +4424,7 @@ static void type_touch(enum ui_touch phase, int16_t x, int16_t y) {
 }
 
 /* The app in front on the computer has a page: turn to it, once, when the
- * app changes. Never off the dial, the game pad, the remote or the music, nor under a
+ * app changes. Never off the pages after the shortcuts, nor under a
  * finger, nor while a button is being changed. True if the page changed. */
 static int8_t follow_to = -1;
 
@@ -4326,7 +4462,7 @@ static void deck_turn(int dir) {
     if (next < 0) {
         deck = false;
         panel_close();
-    } else if (next <= MUSIC_PAGE) {
+    } else if (next <= DASH_PAGE) {
         deck_page = next;
         draw_deck();
     }
@@ -4448,10 +4584,13 @@ static void deck_touch(enum ui_touch phase, int16_t x, int16_t y) {
             draw_key(pt.key, false);
             deck_send(&deck_pages[deck_page].keys[pt.key]);
         } else if ((pt.target == T_PULL || pt.target == T_PAGE) && still() && pick_slot < 0 &&
-                   deck_page < deck_page_count && pt.y0 < DK_Y && host_now().title[0] &&
-                   pt.x0 > 20 + text_w(&font_m, deck_pages[deck_page].name, 0)) {
-            mu_from = deck_page; /* the song's name: its screen */
-            deck_page = MUSIC_PAGE;
+                   deck_page < deck_page_count && pt.y0 < DK_Y &&
+                   (pt.x0 >= MB_X - 8 || (head.one[0] && pt.x0 > head_x() - 16))) {
+            /* The music button or the song: the music. The time: the dashboard. */
+            bool dash = pt.x0 < MB_X - 8 && !head.song;
+
+            mu_from = deck_page;
+            deck_page = dash ? DASH_PAGE : MUSIC_PAGE;
             draw_deck();
         }
         break;
@@ -4564,6 +4703,44 @@ static void panel_touch(uint8_t id, enum ui_touch phase, int16_t x, int16_t y) {
     }
 }
 
+/* The time on the trackpad and the top of a shortcut page, if either reads
+ * differently now; and again when the minute turns. */
+static void clock_show(void);
+static void clock_work_fn(struct k_work *work) {
+    clock_show();
+}
+
+static K_WORK_DELAYABLE_DEFINE(clock_work, clock_work_fn);
+
+static void clock_show(void) {
+    const struct host_info h = host_info_get();
+    char clock[sizeof(home.clock)], date[sizeof(home.date)];
+
+    if (!ready || bl_state == BL_OFF) {
+        return; /* waking comes back here */
+    }
+    if (!panel) {
+        clock_says(clock, date);
+        if (strcmp(clock, home.clock) || strcmp(date, home.date)) {
+            strcpy(home.clock, clock);
+            strcpy(home.date, date);
+            home_box(CLK_X, CLK_Y, CLK_W, STRIP_TOP - CLK_Y);
+        }
+    } else if (page == PAGE_DECK && deck_page < deck_page_count && pick_slot < 0) {
+        struct head now;
+
+        head_load(&now);
+        if (memcmp(&now, &head, sizeof(now))) {
+            deck_status();
+        }
+    }
+    if (h.clock < 86400) {
+        uint32_t ms = (h.clock % 60 * 1000 + (k_uptime_get_32() - h.at)) % 60000;
+
+        k_work_reschedule_for_queue(&ui_q, &clock_work, K_MSEC(60020 - ms));
+    }
+}
+
 static void ui_work_fn(struct k_work *work) {
     struct touch_msg m, next;
 
@@ -4572,6 +4749,7 @@ static void ui_work_fn(struct k_work *work) {
     }
     if (atomic_test_and_clear_bit(&todo, DO_WAKE)) {
         wake();
+        clock_show(); /* it stood still while the screen was off */
     }
     if (atomic_test_and_clear_bit(&todo, DO_ORIENT) && orient_applied != nexus_orient) {
         apply_orient();
@@ -4635,20 +4813,18 @@ static void ui_work_fn(struct k_work *work) {
             app_page = h.page;
             follow_to = h.page <= deck_page_count ? h.page - 1 : -1;
         }
-        if (panel && page == PAGE_DECK &&
-            (deck_page < deck_page_count || deck_page == MUSIC_PAGE)) {
-            deck_status();
+        clock_show();
+        if (panel && page == PAGE_DECK && deck_page == MUSIC_PAGE) {
+            mu_update();
+        } else if (panel && page == PAGE_DECK && deck_page == DASH_PAGE) {
+            dash_update();
         }
     }
     if (atomic_test_and_clear_bit(&todo, DO_DECK) && panel && deck) {
         draw_deck();
     }
     if (atomic_test_and_clear_bit(&todo, DO_PANEL) && panel) {
-        uint32_t t = k_uptime_get_32();
-
         draw_panel();
-        flush();
-        LOG_INF("control center drawn in %u ms", k_uptime_get_32() - t);
     }
     while (!k_msgq_get(&touch_q, &m, K_NO_WAIT)) {
         /* Only the latest of a run of moves of one finger matters. */

@@ -1,13 +1,15 @@
 /*
  * What the dongle's computer is doing: the song playing and its cover, the
- * volume, the time, and which shortcut page fits the app in front. The NEXUS
- * companion on the computer tells the
+ * volume, the time and date, its load, the weather, and which shortcut page
+ * fits the app in front. The NEXUS companion on the computer tells the
  * dongle, and the dongle (Nexus, src/host/host_touchpad.c) passes it on as
  * presses of a behavior on this touchpad, "tp_host" (host_info.c): ZMK's own
  * message from a dongle to a peripheral, 8 bytes and a position each.
  *
  *     position 0x00 + n: the title's characters 8n to 8n + 7
  *     position 0x10 + n: the artist's
+ *     position 0x30 + n: the album's
+ *     position 0x40 + n: those of the weather's place, 16 at most
  *     position 0x21:     seconds into the song and its length (0: unknown),
  *                        16 bits each; the time of day in seconds, 17 bits
  *                        (all ones: unknown), and the volume in the top byte
@@ -15,6 +17,14 @@
  *     position 0x22:     the cover's number (0: none) and the controls'
  *                        colour; the colour behind them, and bit 16 when the
  *                        dongle has the cover to give. Colours are RGB565.
+ *     position 0x23:     the processor's load and the memory used, 0-100, a
+ *                        byte each (255: unknown), and the memory free in
+ *                        tenths of a GB (0: unknown); the date in days since
+ *                        1970 (0: unknown), 24 bits, and where the dongle's
+ *                        keys go: 1 USB, 2 + n Bluetooth profile n, 0 nowhere.
+ *     position 0x24:     the temperature, the day's high and its low in
+ *                        degrees C, a signed byte each (-128: no weather), and
+ *                        the sky (enum host_sky, + SKY_NIGHT).
  *     position 0x20:     what came before is whole. First byte: bit 0 a
  *                        companion is talking, bit 1 playing (0: paused).
  *                        Second byte: the page, from 1, or 0 for none.
@@ -40,10 +50,27 @@
 
 #define HOST_CLOCK_NONE 0x1FFFF
 #define HOST_VOLUME_NONE 255
+#define HOST_LOAD_NONE 255
+#define HOST_TEMP_NONE (-128)
+#define HOST_PLACE 16 /* the NUL included */
+
+enum host_sky {
+    SKY_NONE,
+    SKY_CLEAR,
+    SKY_PARTLY,
+    SKY_CLOUD,
+    SKY_FOG,
+    SKY_RAIN,
+    SKY_SNOW,
+    SKY_STORM
+};
+#define SKY_NIGHT 8
 
 struct host_info {
     char title[HOST_TEXT];
     char artist[HOST_TEXT];
+    char album[HOST_TEXT];
+    char place[HOST_PLACE];
     bool link, playing;
     uint8_t page; /* from 1; 0: none */
     uint8_t volume;
@@ -52,9 +79,49 @@ struct host_info {
     uint32_t at; /* k_uptime_get_32() when pos and clock were right */
     uint16_t cover, accent, hue;
     bool ready;
+    uint8_t cpu, mem;  /* percent */
+    uint16_t mem_free; /* tenths of a GB */
+    uint32_t day;      /* since 1970, when clock was right */
+    uint8_t out;
+    int8_t temp, high, low;
+    uint8_t sky;
 };
 
-#define HOST_NOTHING ((struct host_info){.volume = HOST_VOLUME_NONE, .clock = HOST_CLOCK_NONE})
+#define HOST_NOTHING                                                                           \
+    {                                                                                          \
+        .volume = HOST_VOLUME_NONE, .clock = HOST_CLOCK_NONE, .cpu = HOST_LOAD_NONE,           \
+        .mem = HOST_LOAD_NONE, .temp = HOST_TEMP_NONE                                          \
+    }
+
+/* The time of day in seconds at uptime `now`, or HOST_CLOCK_NONE; and the
+ * day (0: unknown), which may have turned since the computer said. */
+static inline uint32_t host_clock(const struct host_info *h, uint32_t now, uint32_t *day) {
+    if (h->clock >= 86400) {
+        *day = 0;
+        return HOST_CLOCK_NONE;
+    }
+    uint32_t s = h->clock + (now - h->at) / 1000;
+
+    *day = h->day ? h->day + s / 86400 : 0;
+    return s % 86400;
+}
+
+struct host_date {
+    int year;
+    uint8_t month, mday, wday; /* from 0 (January, Sunday), but the 1st is 1 */
+};
+
+/* Days since 1970 as a date (Howard Hinnant's civil_from_days). */
+static inline struct host_date host_date(uint32_t day) {
+    uint32_t z = day + 719468, era = z / 146097, doe = z % 146097;
+    uint32_t yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    uint32_t doy = doe - (365 * yoe + yoe / 4 - yoe / 100), m = (5 * doy + 2) / 153;
+
+    return (struct host_date){.year = yoe + era * 400 + (m >= 10),
+                              .month = (m + 2) % 12,
+                              .mday = doy - (153 * m + 2) / 5 + 1,
+                              .wday = (day + 4) % 7};
+}
 
 #define COVER_PX 64
 #define COVER_BLOCKS (COVER_PX * COVER_PX / 16)
@@ -134,14 +201,44 @@ static inline bool host_info_take(struct host_info *in, uint32_t position, uint3
         in->hue = p2;
         in->ready = p2 >> 16 & 1;
     }
-    if (position < 0x20 && n < HOST_TEXT / 8) {
-        char *to = (position & 0x10 ? in->artist : in->title) + n * 8;
+    if (position == 0x23) {
+        in->cpu = p1;
+        in->mem = p1 >> 8;
+        in->mem_free = p1 >> 16;
+        in->day = p2 & 0xFFFFFF;
+        in->out = p2 >> 24;
+    }
+    if (position == 0x24) {
+        in->temp = p1;
+        in->high = p1 >> 8;
+        in->low = p1 >> 16;
+        in->sky = p1 >> 24;
+    }
 
+    char *to = NULL;
+    size_t size = HOST_TEXT;
+
+    switch (position & ~0x0Fu) {
+    case 0x00:
+        to = in->title;
+        break;
+    case 0x10:
+        to = in->artist;
+        break;
+    case 0x30:
+        to = in->album;
+        break;
+    case 0x40:
+        to = in->place;
+        size = HOST_PLACE;
+        break;
+    }
+    if (to && n < size / 8) {
         for (int i = 0; i < 4; i++) {
-            to[i] = p1 >> (8 * i);
-            to[4 + i] = p2 >> (8 * i);
+            to[n * 8 + i] = p1 >> (8 * i);
+            to[n * 8 + 4 + i] = p2 >> (8 * i);
         }
-        in->title[HOST_TEXT - 1] = in->artist[HOST_TEXT - 1] = '\0';
+        to[size - 1] = '\0';
     }
     return false;
 }
@@ -149,7 +246,7 @@ static inline bool host_info_take(struct host_info *in, uint32_t position, uint3
 #ifdef CONFIG_NEXUS_BEHAVIOR_HOST_INFO
 /* The last whole message. ui_host_changed() (ui.h) says there is a new one. */
 struct host_info host_info_get(void);
-/* The dongle is gone, and what it said with it. */
+/* The dongle is gone, and what it said with it: all but the time. */
 void host_info_forget(void);
 /* The song's cover, or NULL until it is whole. */
 const struct host_cover *host_info_cover(void);
@@ -158,7 +255,7 @@ void host_info_play(bool playing);
 void host_info_volume(uint8_t volume);
 #else
 static inline struct host_info host_info_get(void) {
-    return HOST_NOTHING;
+    return (struct host_info)HOST_NOTHING;
 }
 static inline void host_info_forget(void) {}
 static inline const struct host_cover *host_info_cover(void) {

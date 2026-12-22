@@ -14,9 +14,8 @@
 
 #define ASK_MS 1000 /* quiet this long with blocks missing: ask */
 
-static struct host_info coming = {.volume = HOST_VOLUME_NONE, .clock = HOST_CLOCK_NONE};
-/* ^ only the Bluetooth thread's */
-static struct host_info whole = {.volume = HOST_VOLUME_NONE, .clock = HOST_CLOCK_NONE};
+static struct host_info coming = HOST_NOTHING; /* only the Bluetooth thread's */
+static struct host_info whole = HOST_NOTHING;
 static struct k_spinlock lock;
 static struct host_cover cover; /* written by the Bluetooth thread alone */
 
@@ -46,9 +45,13 @@ struct host_info host_info_get(void) {
 }
 
 void host_info_forget(void) {
+    struct host_info gone = HOST_NOTHING;
     k_spinlock_key_t key = k_spin_lock(&lock);
 
-    whole = HOST_NOTHING;
+    gone.clock = whole.clock;
+    gone.day = whole.day;
+    gone.at = whole.at;
+    whole = gone;
     k_spin_unlock(&lock, key);
 }
 
@@ -70,9 +73,7 @@ void host_info_play(bool playing) {
     if (whole.playing) {
         whole.pos = MIN(whole.pos + s, whole.len);
     }
-    if (whole.clock != HOST_CLOCK_NONE) {
-        whole.clock = (whole.clock + s) % 86400;
-    }
+    whole.clock = host_clock(&whole, k_uptime_get_32(), &whole.day);
     whole.at = k_uptime_get_32();
     whole.playing = playing;
     k_spin_unlock(&lock, key);
@@ -98,13 +99,18 @@ static int on_pressed(struct zmk_behavior_binding *binding,
         /* The dongle repeats itself now and then, for a touchpad that has
          * just come back: nothing new is nothing to draw. */
         int due = whole.pos + (whole.playing ? since(&whole) : 0);
-        bool changed = whole.link != coming.link || whole.playing != coming.playing ||
-                       whole.page != coming.page || whole.volume != coming.volume ||
-                       whole.len != coming.len || abs(coming.pos - due) > 1 ||
-                       whole.cover != coming.cover || whole.accent != coming.accent ||
-                       whole.hue != coming.hue || strcmp(whole.title, coming.title) ||
-                       strcmp(whole.artist, coming.artist) ||
-                       (whole.clock == HOST_CLOCK_NONE) != (coming.clock == HOST_CLOCK_NONE);
+        struct host_info was = whole;
+
+        /* What moves by itself is no change while it is where it should be. */
+        if (abs(coming.pos - due) <= 1) {
+            was.pos = coming.pos;
+        }
+        if ((was.clock == HOST_CLOCK_NONE) == (coming.clock == HOST_CLOCK_NONE)) {
+            was.clock = coming.clock;
+        }
+        was.at = coming.at;
+
+        bool changed = memcmp(&was, &coming, sizeof(was)) != 0;
 
         whole = coming;
         k_spin_unlock(&lock, key);

@@ -21,3 +21,9 @@ include:
   - board: nice_nano@2.0.0//zmk
     shield: nexus_touchpad nexus_touchpad_dongle
     artifact-name: nexus_touchpad_dongle
+
+  # To try: the same with its screen at full speed (the shield says what to
+  # watch for).
+  - board: nice_nano@2.0.0//zmk
+    shield: nexus_touchpad nexus_touchpad_dongle nexus_touchpad_fast
+    artifact-name: nexus_touchpad_dongle_fast
