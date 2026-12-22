@@ -158,7 +158,7 @@ static const struct gpio_dt_spec touch_int = GPIO_DT_SPEC_GET(DT_NODELABEL(touch
 static const struct gpio_dt_spec lcd_reset =
     GPIO_DT_SPEC_GET(DT_PARENT(DT_CHOSEN(zephyr_display)), reset_gpios);
 
-#define BUF_SIZE (UI_PORTRAIT_W * ROWS * 2) /* landscape's wider rows: fewer a band */
+#define BUF_PX (UI_PORTRAIT_W * ROWS) /* landscape's wider rows: fewer a band */
 #define UI_PRIO 10 /* drawing: below every ZMK thread and the trackpad */
 
 static const struct i2c_dt_spec touch_bus = I2C_DT_SPEC_GET(DT_NODELABEL(touch));
@@ -202,8 +202,8 @@ static void panel_orient(void) {
     mipi_dbi_command_write(dbi, &dbi_cfg, LCD_MADCTL, &madctl[nexus_orient], 1);
 }
 
-static uint8_t bufs[2][BUF_SIZE];
-static uint8_t *buf = bufs[0]; /* the band being worked out */
+static uint16_t bufs[2][BUF_PX] __aligned(4);
+static uint16_t *buf = bufs[0]; /* the band being worked out, as be() */
 static int next_buf;
 static volatile bool ready;
 static volatile bool panel;  /* the control center is up (or about to be drawn) */
@@ -346,15 +346,33 @@ static inline bool dongle_link_up(void) {
 /* --- painting ------------------------------------------------------------- */
 
 typedef uint16_t (*pixel_fn)(int x, int y, const void *ctx);
+/* The same for a whole row: w pixels into out, as be(). */
+typedef void (*row_fn)(int y, int w, uint16_t *out, const void *ctx);
 
-static void put(int i, uint16_t c) {
-    buf[2 * i] = c >> 8;
-    buf[2 * i + 1] = c & 0xFF;
+/* A colour as the panel takes it (high byte first), and back. */
+static inline uint16_t be(uint16_t c) {
+    return c >> 8 | c << 8;
+}
+
+/* n pixels of one colour, two at a time. */
+static void run(uint16_t *out, int n, uint16_t c) {
+    uint32_t two = be(c) * 0x10001u;
+
+    if (n > 0 && ((uintptr_t)out & 2)) {
+        *out++ = two;
+        n--;
+    }
+    for (; n >= 2; n -= 2, out += 2) {
+        *(uint32_t *)out = two;
+    }
+    if (n > 0) {
+        *out = two;
+    }
 }
 
 /* Bands on their way to the display, and how many buffers are free. */
 struct blit_job {
-    uint8_t *p;
+    uint16_t *p;
     int16_t x, y, w, h;
 };
 
@@ -392,9 +410,16 @@ static void take_buf(void) {
     next_buf ^= 1;
 }
 
+/* How many keys of a shortcut page are on the glass, or -1: another page is. */
+static int8_t keys_up = -1;
+
 /* buf holds w x h pixels: queue them for (x, y). */
 static void blit(int x, int y, int w, int h) {
     const struct blit_job j = {buf, x, y, w, h};
+
+    if (!x && !y) {
+        keys_up = -1; /* every whole page starts in the corner */
+    }
 
     k_msgq_put(&blit_q, &j, K_FOREVER);
 }
@@ -413,93 +438,85 @@ static void flush(void) {
     k_sem_give(&buf_free);
 }
 
-/* The w x h box at (x, y), each pixel's colour from fn (box coordinates). */
-static void paint(int x, int y, int w, int h, pixel_fn fn, const void *ctx) {
+/*
+ * A page is put together a band at a time: its function runs once for every
+ * band, and everything it paints lands in the band's buffer, only the rows
+ * in it. So each pixel goes over SPI once, whatever lies on what, and the
+ * page appears finished, top to bottom: never black first, or a tile before
+ * its words. comp_h is 0 outside compose: then shapes go straight out.
+ */
+static int comp_y, comp_h;
+
+static void compose(int y, int h, void (*page_fn)(void)) {
+    uint32_t t = k_uptime_get_32();
+
+    for (int end = y + h; y < end; y += comp_h) {
+        comp_y = y;
+        comp_h = MIN(BUF_PX / UI_W, end - y);
+        take_buf();
+        page_fn();
+        blit(0, y, UI_W, comp_h);
+    }
+    comp_h = 0;
+    flush();
+    LOG_INF("page drawn in %u ms", k_uptime_get_32() - t);
+}
+
+/* Nothing of rows y to y + h - 1 is in the band being composed. */
+static bool off_band(int y, int h) {
+    return comp_h && (y >= comp_y + comp_h || y + h <= comp_y);
+}
+
+/* The w x h box at (x, y), a row at a time from fn (box coordinates). */
+static void paint_rows(int x, int y, int w, int h, row_fn fn, const void *ctx) {
     if (w <= 0 || h <= 0) {
         return;
     }
-    int rows = MIN(h, BUF_SIZE / (w * 2));
+    if (comp_h) {
+        for (int r = MAX(y, comp_y); r < MIN(y + h, comp_y + comp_h); r++) {
+            fn(r - y, w, buf + (r - comp_y) * UI_W + x, ctx);
+        }
+        return;
+    }
+    int rows = MIN(h, BUF_PX / w);
 
     for (int r0 = 0; r0 < h; r0 += rows) {
         int nr = MIN(rows, h - r0);
 
         take_buf();
         for (int ry = 0; ry < nr; ry++) {
-            for (int px = 0; px < w; px++) {
-                put(ry * w + px, fn(px, r0 + ry, ctx));
-            }
+            fn(r0 + ry, w, buf + ry * w, ctx);
         }
         blit(x, y + r0, w, nr);
     }
 }
 
-static void fill(int x, int y, int w, int h, uint16_t c) {
-    if (w <= 0 || h <= 0) {
-        return;
-    }
-    int rows = MIN(h, BUF_SIZE / (w * 2));
+struct pixels {
+    pixel_fn fn;
+    const void *ctx;
+};
 
-    for (int r = 0; r < h; r += rows) {
-        take_buf();
-        for (int i = 0; i < w * rows; i++) {
-            put(i, c);
-        }
-        blit(x, y + r, w, MIN(rows, h - r));
+static void pixels_row(int y, int w, uint16_t *out, const void *ctx) {
+    const struct pixels *p = ctx;
+
+    for (int x = 0; x < w; x++) {
+        out[x] = be(p->fn(x, y, p->ctx));
     }
 }
 
-/*
- * The w x h box at (x, y) in c, except the holes: shapes drawn next that
- * paint every pixel of their box. The panel's link moves only ~16 Mbit/s
- * (a full screen ~0.16 s), so a page that painted itself black and then
- * its tiles over that sent those pixels twice. Split into bands at the
- * holes' tops and bottoms, each band filled between the holes it crosses.
- */
-#define MAX_HOLES 16
+/* The same, each pixel's colour from fn: for small shapes. */
+static void paint(int x, int y, int w, int h, pixel_fn fn, const void *ctx) {
+    const struct pixels p = {fn, ctx};
 
-static void fill_except(int x, int y, int w, int h, uint16_t c, const struct box *holes, int n) {
-    int ys[2 * MAX_HOLES + 2], ny = 0;
+    paint_rows(x, y, w, h, pixels_row, &p);
+}
 
-    n = MIN(n, MAX_HOLES);
-    ys[ny++] = y;
-    ys[ny++] = y + h;
-    for (int i = 0; i < n; i++) {
-        ys[ny++] = CLAMP(holes[i].y, y, y + h);
-        ys[ny++] = CLAMP(holes[i].y + holes[i].h, y, y + h);
-    }
-    for (int i = 1; i < ny; i++) { /* sort: a handful of values */
-        for (int j = i; j > 0 && ys[j - 1] > ys[j]; j--) {
-            int t = ys[j];
+static void fill_row(int y, int w, uint16_t *out, const void *ctx) {
+    run(out, w, *(const uint16_t *)ctx);
+}
 
-            ys[j] = ys[j - 1];
-            ys[j - 1] = t;
-        }
-    }
-    for (int b = 0; b + 1 < ny; b++) {
-        int y0 = ys[b], y1 = ys[b + 1], cx = x;
-        int in[MAX_HOLES], m = 0;
-
-        if (y1 <= y0) {
-            continue;
-        }
-        for (int i = 0; i < n; i++) { /* the holes across this band, by x */
-            if (holes[i].y <= y0 && holes[i].y + holes[i].h >= y1) {
-                int j = m++;
-
-                for (; j > 0 && holes[in[j - 1]].x > holes[i].x; j--) {
-                    in[j] = in[j - 1];
-                }
-                in[j] = i;
-            }
-        }
-        for (int k = 0; k < m; k++) {
-            const struct box *o = &holes[in[k]];
-
-            fill(cx, y0, o->x - cx, y1 - y0, c);
-            cx = MAX(cx, o->x + o->w);
-        }
-        fill(cx, y0, x + w - cx, y1 - y0, c);
-    }
+static void fill(int x, int y, int w, int h, uint16_t c) {
+    paint_rows(x, y, w, h, fill_row, &c);
 }
 
 /* fg over bg, a of 16. */
@@ -517,20 +534,35 @@ static uint16_t mix(uint16_t fg, uint16_t bg, int a) {
     return r << 11 | g << 5 | b;
 }
 
+/* floor(sqrt(v)): a table's guess at the top 8 bits, one Newton step, then
+ * put right. Every curve's edge asks this for every pixel near it. */
 static uint32_t isqrt(uint32_t v) {
-    uint32_t r = 0, b = 1UL << 30;
-
-    while (b > v) {
-        b >>= 2;
+    static const uint8_t guess[192] = { /* sqrt(i + 64.5) * 16 */
+        128, 129, 130, 131, 132, 133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143,
+        144, 144, 145, 146, 147, 148, 149, 150, 151, 151, 152, 153, 154, 155, 156, 156,
+        157, 158, 159, 160, 160, 161, 162, 163, 164, 164, 165, 166, 167, 167, 168, 169,
+        170, 170, 171, 172, 173, 173, 174, 175, 176, 176, 177, 178, 179, 179, 180, 181,
+        181, 182, 183, 183, 184, 185, 186, 186, 187, 188, 188, 189, 190, 190, 191, 192,
+        192, 193, 194, 194, 195, 196, 196, 197, 198, 198, 199, 200, 200, 201, 201, 202,
+        203, 203, 204, 205, 205, 206, 206, 207, 208, 208, 209, 210, 210, 211, 211, 212,
+        213, 213, 214, 214, 215, 216, 216, 217, 217, 218, 219, 219, 220, 220, 221, 221,
+        222, 223, 223, 224, 224, 225, 225, 226, 227, 227, 228, 228, 229, 229, 230, 230,
+        231, 232, 232, 233, 233, 234, 234, 235, 235, 236, 237, 237, 238, 238, 239, 239,
+        240, 240, 241, 241, 242, 242, 243, 243, 244, 244, 245, 246, 246, 247, 247, 248,
+        248, 249, 249, 250, 250, 251, 251, 252, 252, 253, 253, 254, 254, 255, 255, 255,
+    };
+    if (!v) {
+        return 0;
     }
-    while (b) {
-        if (v >= r + b) {
-            v -= r + b;
-            r = (r >> 1) + b;
-        } else {
-            r >>= 1;
-        }
-        b >>= 2;
+    int sh = __builtin_clz(v) & ~1;
+    uint32_t r = ((uint32_t)guess[((v << sh) >> 24) - 64] << 8) >> (sh / 2);
+
+    r = (r + v / MAX(r, 1)) / 2;
+    while (r > 65535 || r * r > v) {
+        r--;
+    }
+    while (r < 65535 && (r + 1) * (r + 1) <= v) {
+        r++;
     }
     return r;
 }
@@ -563,28 +595,39 @@ struct rr {
     uint16_t on, off, bg;
 };
 
-static uint16_t rr_px(int px, int py, const void *p) {
-    const struct rr *s = p;
-
-    py += s->oy;
-    return mix(px < s->sx && py >= s->sy ? s->on : s->off, s->bg,
-               rr_cover(px, py, s->w, s->h, s->r16));
-}
-
-/* Only the top and bottom rows within the radius have a curve: the rows
- * between are one colour (rr_cover is 16 there), so they're filled. */
-static void rrect(int x, int y, int w, int h, int r16, uint16_t c, uint16_t bg) {
-    int band = (r16 + 15) / 16;
-    struct rr s = {w, h, r16, w, 0, 0, c, c, bg};
-
-    if (2 * band >= h) {
-        paint(x, y, w, h, rr_px, &s);
+/* Rounds the corners of row y of a w x h box already painted, over bg. */
+static void corners(uint16_t *out, int y, int w, int h, int r16, uint16_t bg) {
+    if (y * 16 + 8 >= r16 && y * 16 + 8 <= h * 16 - r16) {
         return;
     }
-    paint(x, y, w, band, rr_px, &s);
-    fill(x, y + band, w, h - 2 * band, c);
-    s.oy = h - band;
-    paint(x, y + h - band, w, band, rr_px, &s);
+    for (int x = 0; x < (w + 1) / 2; x++) {
+        int a = rr_cover(x, y, w, h, r16), x2 = w - 1 - x;
+
+        if (a >= 16) {
+            return;
+        }
+        out[x] = be(mix(be(out[x]), bg, a));
+        if (x2 != x) {
+            out[x2] = be(mix(be(out[x2]), bg, a));
+        }
+    }
+}
+
+static void rr_row(int y, int w, uint16_t *out, const void *ctx) {
+    const struct rr *s = ctx;
+
+    y += s->oy;
+    int on = y >= s->sy ? CLAMP(s->sx, 0, w) : 0;
+
+    run(out, on, s->on);
+    run(out + on, w - on, s->off);
+    corners(out, y, s->w, s->h, s->r16, s->bg);
+}
+
+static void rrect(int x, int y, int w, int h, int r16, uint16_t c, uint16_t bg) {
+    const struct rr s = {w, h, r16, w, 0, 0, c, c, bg};
+
+    paint_rows(x, y, w, h, rr_row, &s);
 }
 
 /* --- text ----------------------------------------------------------------- */
@@ -601,8 +644,8 @@ struct txt {
     const struct aa_font *f;
     const char *s;
     int track, x0;
-    uint16_t fg, bg;
-    struct ink_cur cur;
+    uint16_t bg;
+    uint16_t ink[16]; /* each strength of ink over bg, as be() */
 };
 
 static const struct aa_glyph *glyph_of(const struct aa_font *f, char c) {
@@ -681,22 +724,55 @@ static int text_ink_row(struct ink_cur *c, const struct aa_font *f, const char *
     return *at ? text_ink(f, at, track, pen, y0, x, y) : 0;
 }
 
-static uint16_t txt_px(int px, int py, const void *p) {
-    struct txt *t = (struct txt *)p; /* its cursor moves along */
-    int a = text_ink_row(&t->cur, t->f, t->s, t->track, t->x0, 0, px, py);
+/* Row y of string s, its line from x0, over ink[0]: ink[a] where its ink is a. */
+static void glyphs_row(const struct aa_font *f, const char *s, int track, int x0, int y, int w,
+                       const uint16_t *ink, uint16_t *out) {
+    for (int pen = x0; *s && pen < w + 4; s++) {
+        const struct aa_glyph *g = glyph_of(f, *s);
+        int gy = y - g->y, x = pen + g->x;
 
-    return mix(t->fg, t->bg, a + (a >> 3));
+        pen += g->adv + track;
+        if (gy < 0 || gy >= g->h) {
+            continue;
+        }
+        const uint8_t *bits = f->bits + g->off + gy * ((g->w + 1) / 2);
+
+        for (int gx = MAX(0, -x); gx < MIN(g->w, w - x); gx++) {
+            int a = gx & 1 ? bits[gx / 2] & 0xF : bits[gx / 2] >> 4;
+
+            if (a && out[x + gx] == ink[0]) { /* where two meet, the first stays */
+                out[x + gx] = ink[a];
+            }
+        }
+    }
+}
+
+static void inks(uint16_t *ink, uint16_t fg, uint16_t bg) {
+    for (int a = 0; a < 16; a++) {
+        ink[a] = be(mix(fg, bg, a + (a >> 3)));
+    }
+}
+
+static void txt_row(int y, int w, uint16_t *out, const void *ctx) {
+    const struct txt *t = ctx;
+
+    run(out, w, t->bg);
+    glyphs_row(t->f, t->s, t->track, t->x0, y, w, t->ink, out);
 }
 
 /* s in a box w wide and a line tall at (x, y), cleared to bg, so a shorter
  * string replaces a longer one. track: extra px between letters. */
 static void text(int x, int y, int w, enum align al, const struct aa_font *f, const char *s,
                  int track, uint16_t fg, uint16_t bg) {
+    if (off_band(y, f->height)) {
+        return;
+    }
     int tw = text_w(f, s, track);
-    struct txt t = {f, s, track, al == AL_LEFT ? 0 : al == AL_CENTER ? (w - tw) / 2 : w - tw,
-                          fg, bg};
+    struct txt t = {f, s, track, al == AL_LEFT ? 0 : al == AL_CENTER ? (w - tw) / 2 : w - tw, bg,
+                    {0}};
 
-    paint(x, y, w, f->height, txt_px, &t);
+    inks(t.ink, fg, bg);
+    paint_rows(x, y, w, f->height, txt_row, &t);
 }
 
 /* --- icons ---------------------------------------------------------------- */
@@ -746,7 +822,7 @@ static void battery_icon(int x, int y, int pct, uint16_t bg) {
 
     rrect(x, y, 23, 12, 56, C_GRAY, bg);
     rrect(x + 1, y + 1, 21, 10, 40, bg, C_GRAY);
-    paint(x + 2, y + 2, 19, 8, rr_px, &charge);
+    paint_rows(x + 2, y + 2, 19, 8, rr_row, &charge);
     fill(x + 23, y + 4, 2, 4, C_GRAY);
 }
 
@@ -813,9 +889,9 @@ struct rgb {
 
 /* fg over c, a of 256. */
 static void over(struct rgb *c, int r, int g, int b, int a) {
-    c->r += (r - c->r) * a / 256;
-    c->g += (g - c->g) * a / 256;
-    c->b += (b - c->b) * a / 256;
+    c->r += (r - c->r) * a >> 8;
+    c->g += (g - c->g) * a >> 8;
+    c->b += (b - c->b) * a >> 8;
 }
 
 #define ON_WALL 255, 255, 255 /* --on-wall */
@@ -905,6 +981,7 @@ static void wall_exact(int x, int y, struct rgb *c) {
 /* GRID_H rows of GRID_W points, either way up the same count. */
 static uint8_t wall_grid[(UI_PORTRAIT_W / CELL + 1) * (UI_PORTRAIT_H / CELL + 1)][3];
 #define WG(gx, gy) wall_grid[(gy) * GRID_W + (gx)]
+#define WALL_MAX 248 /* white in RGB565 already, and room to dither (wall_row) */
 
 static int32_t wall_hue; /* whose colours wall_grid has: the music screen's, or home's */
 #define WALL_HOME (-1)
@@ -921,9 +998,9 @@ static void wall_init(void) {
             struct rgb c;
 
             wall_exact(gx * CELL, gy * CELL, &c);
-            WG(gx, gy)[0] = CLAMP(c.r, 0, 255);
-            WG(gx, gy)[1] = CLAMP(c.g, 0, 255);
-            WG(gx, gy)[2] = CLAMP(c.b, 0, 255);
+            WG(gx, gy)[0] = CLAMP(c.r, 0, WALL_MAX);
+            WG(gx, gy)[1] = CLAMP(c.g, 0, WALL_MAX);
+            WG(gx, gy)[2] = CLAMP(c.b, 0, WALL_MAX);
         }
     }
 }
@@ -944,9 +1021,9 @@ static void wall_music(uint16_t hue) {
 
             over(&c, r, g, b, 18 * u / 256 + 40 * t / 256);
             over(&c, r, g, b, 120 * d / 256 * d / 256);
-            WG(gx, gy)[0] = CLAMP(c.r, 0, 255);
-            WG(gx, gy)[1] = CLAMP(c.g, 0, 255);
-            WG(gx, gy)[2] = CLAMP(c.b, 0, 255);
+            WG(gx, gy)[0] = CLAMP(c.r, 0, WALL_MAX);
+            WG(gx, gy)[1] = CLAMP(c.g, 0, WALL_MAX);
+            WG(gx, gy)[2] = CLAMP(c.b, 0, WALL_MAX);
         }
     }
 }
@@ -966,6 +1043,7 @@ static void wall_for(int32_t hue) {
 /* Turn the screen to nexus_orient: the display, the layout, the wallpaper. */
 static void apply_orient(void) {
     orient_applied = nexus_orient;
+    keys_up = -1; /* everything moves */
     L = UI_LANDSCAPE ? &lay_landscape : &lay_portrait;
     panel_orient();
     wall_init();
@@ -1073,31 +1151,64 @@ static uint16_t home_at(int x, int y) {
     return pack(&c, x, y);
 }
 
-/* A row of bare wallpaper, x0..x0+w-1, straight into out: per grid cell
- * the two ends are blended once, then each pixel is one blend between them.
- * Same numbers as wall() + pack(), several times faster. */
-static void wall_row(int y, int x0, int w, uint8_t *out) {
-    int gy = y / CELL, fy = y % CELL, x = x0, end = x0 + w;
-    const uint8_t *bay = bayer[y & 3];
+/*
+ * A row across one grid cell is a straight line between its two ends, so a
+ * pixel is the one before plus a step: r and b together in one word (16 bits
+ * each), g in another, all times 64. Same numbers as wall(), a few times
+ * faster.
+ */
+struct wall_run {
+    uint32_t rb, g, drb, dg;
+};
 
-    while (x < end) {
-        int gx = x / CELL, stop = MIN(end, (gx + 1) * CELL);
-        int l[3], r[3];
+static struct wall_run wall_cell(int gx, int y) {
+    const uint8_t *a = WG(gx, y / CELL), *b = a + 3 * GRID_W; /* the points above and below */
+    int f = y % CELL;
+    uint32_t lrb = (a[0] | a[2] << 16) * (CELL - f) + (b[0] | b[2] << 16) * f;
+    uint32_t rrb = (a[3] | a[5] << 16) * (CELL - f) + (b[3] | b[5] << 16) * f;
+    uint32_t lg = a[1] * (CELL - f) + b[1] * f, rg = a[4] * (CELL - f) + b[4] * f;
 
-        for (int i = 0; i < 3; i++) {
-            l[i] = WG(gx, gy)[i] * (CELL - fy) + WG(gx, gy + 1)[i] * fy;
-            r[i] = WG(gx + 1, gy)[i] * (CELL - fy) + WG(gx + 1, gy + 1)[i] * fy;
-        }
+    return (struct wall_run){lrb * CELL, lg * CELL, rrb - lrb, rg - lg};
+}
+
+/* A row of bare wallpaper, x0..x0+w-1, straight into out: wall() + pack(). */
+static void wall_row(int y, int x0, int w, uint16_t *out) {
+    uint32_t orb[4], og[4]; /* the dither of a column */
+
+    for (int i = 0; i < 4; i++) {
+        orb[i] = (bayer[y & 3][i] >> 1) * 64 * 0x10001u;
+        og[i] = (bayer[y & 3][i] >> 2) * 64;
+    }
+    for (int x = x0, end = x0 + w; x < end;) {
+        struct wall_run r = wall_cell(x / CELL, y);
+        int f = x % CELL, stop = MIN(end, x - f + CELL);
+
+        r.rb += r.drb * f;
+        r.g += r.dg * f;
         for (; x < stop; x++) {
-            int fx = x % CELL, d = bay[x & 3];
-            int cr = (l[0] * (CELL - fx) + r[0] * fx) / (CELL * CELL);
-            int cg = (l[1] * (CELL - fx) + r[1] * fx) / (CELL * CELL);
-            int cb = (l[2] * (CELL - fx) + r[2] * fx) / (CELL * CELL);
-            uint16_t v = MIN(255, cr + (d >> 1)) >> 3 << 11 | MIN(255, cg + (d >> 2)) >> 2 << 5 |
-                         MIN(255, cb + (d >> 1)) >> 3;
+            uint32_t rb = r.rb + orb[x & 3], g = r.g + og[x & 3];
 
-            *out++ = v >> 8;
-            *out++ = v & 0xFF;
+            *out++ = be((rb & 0x3E00) << 2 | (g >> 3 & 0x7E0) | rb >> 25);
+            r.rb += r.drb;
+            r.g += r.dg;
+        }
+    }
+}
+
+/* The same before the dither, for a row that things lie on. */
+static void wall_line(int y, int x0, int w, uint8_t (*out)[3]) {
+    for (int x = x0, end = x0 + w; x < end;) {
+        struct wall_run r = wall_cell(x / CELL, y);
+        int f = x % CELL, stop = MIN(end, x - f + CELL);
+
+        r.rb += r.drb * f;
+        r.g += r.dg * f;
+        for (; x < stop; x++, out++) {
+            (*out)[0] = (r.rb & 0xFFFF) >> 6;
+            (*out)[1] = r.g >> 6;
+            (*out)[2] = r.rb >> 22;
+            r.rb += r.drb;
+            r.g += r.dg;
         }
     }
 }
@@ -1121,7 +1232,7 @@ static void home_box(int x0, int y0, int w, int h) {
     }
     wall_for(WALL_HOME);
     home.wm_cur = home.tech_cur = (struct ink_cur){0};
-    int rows = MIN(h, BUF_SIZE / (w * 2));
+    int rows = MIN(h, BUF_PX / w);
 
     for (int r0 = 0; r0 < h; r0 += rows) {
         int nr = MIN(rows, h - r0);
@@ -1129,7 +1240,7 @@ static void home_box(int x0, int y0, int w, int h) {
         take_buf();
         for (int ry = 0; ry < nr; ry++) {
             int y = y0 + r0 + ry;
-            uint8_t *row = buf + ry * w * 2;
+            uint16_t *row = buf + ry * w;
 
             wall_row(y, x0, w, row);
             for (int i = 0; i < ARRAY_SIZE(parts); i++) {
@@ -1137,10 +1248,7 @@ static void home_box(int x0, int y0, int w, int h) {
                     continue;
                 }
                 for (int x = MAX(parts[i].x, x0); x < MIN(parts[i].x + parts[i].w, x0 + w); x++) {
-                    uint16_t v = home_at(x, y);
-
-                    row[2 * (x - x0)] = v >> 8;
-                    row[2 * (x - x0) + 1] = v & 0xFF;
+                    row[x - x0] = be(home_at(x, y));
                 }
             }
         }
@@ -1261,7 +1369,7 @@ static void slider_rows(int a, int b) {
     const struct rr r = {s->w, s->h, CC_R16, s->w, split, a, C_WHITE, C_FILL, C_BLACK};
     int sun_split = split - SUN_Y;
 
-    paint(s->x, s->y + a, s->w, b - a, rr_px, &r);
+    paint_rows(s->x, s->y + a, s->w, b - a, rr_row, &r);
     if (a < SUN_Y + SUN && b > SUN_Y) {
         paint(s->x + (s->w - SUN) / 2, s->y + SUN_Y, SUN, SUN, sun_px, &sun_split);
     }
@@ -1324,7 +1432,7 @@ static void draw_tiles(void) {
     snprintf(s, sizeof(s), "%d%%", pct);
     text(bat->x + CC_IN, text_y(&font_l, bat->y + (L->cc_tall ? 34 : 26)), bar_w, AL_LEFT,
          &font_l, s, 0, C_WHITE, C_TILE);
-    paint(bat->x + CC_IN, bat->y + (L->cc_tall ? 62 : 44), bar_w, 8, rr_px, &bar);
+    paint_rows(bat->x + CC_IN, bat->y + (L->cc_tall ? 62 : 44), bar_w, 8, rr_row, &bar);
 #endif
     labels(bat, CC_LAB, "Battery", plugged() ? "Plugged in" : "On battery");
 
@@ -1368,10 +1476,12 @@ static void draw_tiles(void) {
 }
 
 static void draw_panel(void) {
-    const struct box holes[] = {L->bt, L->batt, L->slider, L->out, L->scr, L->deck_btn,
-                                L->set_btn};
-
-    fill_except(0, 0, UI_W, UI_H, C_BLACK, holes, ARRAY_SIZE(holes));
+    page = PAGE_CC;
+    if (!comp_h) {
+        compose(0, UI_H, draw_panel);
+        return;
+    }
+    fill(0, 0, UI_W, UI_H, C_BLACK);
     wordmark(C_BLACK);
     draw_status(C_BLACK);
     draw_tiles();
@@ -1395,7 +1505,6 @@ static void draw_panel(void) {
              ">", 0, C_GRAY, C_TILE);
     }
     rrect(UI_W / 2 - 60, L->cc_home_y, 120, 5, 40, C_GRAY, C_BLACK); /* home indicator */
-    page = PAGE_CC;
 }
 
 /* --- settings page --------------------------------------------------------- */
@@ -1509,9 +1618,12 @@ static void divider(const struct box *g, int y) {
 }
 
 static void draw_settings(void) {
-    const struct box holes[] = {L->g1, L->g2, L->g3};
-
-    fill_except(0, 0, UI_W, UI_H, C_BLACK, holes, ARRAY_SIZE(holes));
+    page = PAGE_SETTINGS;
+    if (!comp_h) {
+        compose(0, UI_H, draw_settings);
+        return;
+    }
+    fill(0, 0, UI_W, UI_H, C_BLACK);
     int tw = text_w(&font_m, "Settings", 0);
 
     text(12, text_y(&font_m, 22), 70, AL_LEFT, &font_m, "< Back", 0, C_BLUE, C_BLACK);
@@ -1561,7 +1673,6 @@ static void draw_settings(void) {
                       : "Hold the Bluetooth tile to forget its device",
          0, C_GRAY3, C_BLACK);
     rrect(UI_W / 2 - 60, L->set_home_y, 120, 5, 40, C_GRAY, C_BLACK); /* home indicator */
-    page = PAGE_SETTINGS;
 }
 
 /* --- shortcut pad ---------------------------------------------------------- */
@@ -1599,7 +1710,6 @@ struct key_look {
     const uint16_t *rgb;  /* its colours, or NULL: white */
     uint16_t c;   /* the key, pressed darker */
     int lx, ly;   /* label line */
-    struct ink_cur cur;
     int size, icon_y; /* the tile, and a 40 px icon's top there */
     int isz, ix0, iy0; /* the icon as drawn: its size (DECK_ICON_PX) and where */
     uint16_t title;    /* the label's colour */
@@ -1647,23 +1757,29 @@ static int icon_scaled(const struct key_look *k, int ix, int iy, uint16_t *ink) 
 
 #define ED_PV 88 /* the editor's preview tile */
 
-static uint16_t key_px(int px, int py, const void *p) {
-    const struct key_look *k = p;
-    int ix = px - k->ix0, iy = py - k->iy0;
-    uint16_t c = k->c;
+/* A button: its colour, its icon, its label, its corners. */
+static void key_row(int y, int w, uint16_t *out, const void *ctx) {
+    const struct key_look *k = ctx;
+    int iy = y - k->iy0, ly = y - k->ly;
 
-    if (ix >= 0 && ix < k->isz && iy >= 0 && iy < k->isz) {
-        uint16_t ink;
-        int a = icon_scaled(k, ix, iy, &ink);
+    run(out, w, k->c);
+    if (ly >= 0 && ly < font_s.height) {
+        uint16_t ink[16];
 
-        c = mix(ink, c, a + (a >> 3));
-    } else {
-        int a = text_ink_row((struct ink_cur *)&k->cur, &font_s, k->s->label, 0, k->lx, k->ly,
-                             px, py);
-
-        c = mix(k->title, c, a + (a >> 3));
+        inks(ink, k->title, k->c);
+        glyphs_row(&font_s, k->s->label, 0, k->lx, ly, w, ink, out);
     }
-    return mix(c, C_BLACK, rr_cover(px, py, k->size, k->size, DK_R16));
+    if (iy >= 0 && iy < k->isz) {
+        for (int ix = 0; ix < k->isz; ix++) {
+            uint16_t ink;
+            int a = icon_scaled(k, ix, iy, &ink);
+
+            if (a) {
+                out[k->ix0 + ix] = be(mix(ink, k->c, a + (a >> 3)));
+            }
+        }
+    }
+    corners(out, y, k->size, k->size, DK_R16, C_BLACK);
 }
 
 static void key_at(int i, int *x, int *y) {
@@ -1689,7 +1805,7 @@ static void draw_key(int i, bool pressed) {
     k.icon_y = DK_ICON_Y;
     key_look_place(&k);
     key_at(i, &x, &y);
-    paint(x, y, DK_KEY, DK_KEY, key_px, &k);
+    paint_rows(x, y, DK_KEY, DK_KEY, key_row, &k);
 }
 
 /* The key under (x, y), or -1. */
@@ -1813,8 +1929,8 @@ static void deck_status(void) {
     }
     warned = warn;
     if (page == PAGE_DECK && deck_page < deck_page_count && pick_slot < 0) {
-        text(20, text_y(&font_m, 22), text_w(&font_m, deck_pages[deck_page].name, 0), AL_LEFT,
-             &font_m, deck_pages[deck_page].name, 0, C_WHITE, C_BLACK);
+        text(20, text_y(&font_m, 22), text_w(&font_m, deck_pages[deck_page].name, 0) + 16,
+             AL_LEFT, &font_m, deck_pages[deck_page].name, 0, C_WHITE, C_BLACK);
         draw_now_playing(!warn);
     }
     if (warn) {
@@ -1859,7 +1975,7 @@ static void deck_status(void) {
 #define GP_NONE (-1)
 #define GP_NO_ID 0xFF
 
-/* The glass, in 8-bit colour: shade() dithers it down to RGB565 as the
+/* The glass, in 8-bit colour: shade_row() dithers it down to RGB565 as the
  * wallpaper is (pack), so the few dark greys it has don't show as bands. */
 static const struct rgb M_TOP = {74, 74, 80}, M_BOT = {30, 30, 34};
 static const struct rgb M_RIM_TOP = {136, 136, 144}, M_RIM_BOT = {50, 50, 56};
@@ -1887,13 +2003,15 @@ static bool pad_off(int b) {
     return b == PAD_GAMES && (!NEXUS_DONGLE || usb_direct_out() != OUT_DONGLE);
 }
 
-/* top at row 0 to bot at row h, ordered-dithered. */
-static uint16_t shade(struct rgb top, struct rgb bot, int px, int py, int h) {
-    int t = py * 256 / h;
+/* Row y of h, top to bot, ordered-dithered: by column & 3. */
+static void shade_row(struct rgb top, struct rgb bot, int y, int h, uint16_t *out) {
+    int t = y * 256 / h;
     const struct rgb c = {top.r + (bot.r - top.r) * t / 256, top.g + (bot.g - top.g) * t / 256,
                           top.b + (bot.b - top.b) * t / 256};
 
-    return pack(&c, px, py);
+    for (int x = 0; x < 4; x++) {
+        out[x] = pack(&c, x, y);
+    }
 }
 
 /* A round-capped stroke w16 / 16 px wide from a to b (1/16 px): ink 0-16. */
@@ -2014,25 +2132,40 @@ static int glyph_ink(const struct gp_round *b, int px, int py) {
     }
 }
 
-/* A round glass button, or white while held; its glyph white, or dark. */
-static uint16_t round_px(int px, int py, const void *p) {
-    const struct gp_round *b = p;
-    int dx = px * 16 + 8 - b->r * 16, dy = py * 16 + 8 - b->r * 16;
-    int d = isqrt(dx * dx + dy * dy), cov = CLAMP(b->r * 16 + 8 - d, 0, 16);
-    uint16_t c, ink = C_WHITE;
+#define GLYPH_R 12 /* every glyph but a letter is within this of the centre */
 
-    if (!cov) {
-        return C_BLACK;
+/* A round glass button, or white while held; its glyph white, or dark. Only
+ * its edge needs the distance from the centre. */
+static void round_row(int py, int w, uint16_t *out, const void *p) {
+    const struct gp_round *b = p;
+    const int r16 = b->r * 16, dy = py * 16 + 8 - r16;
+    const int in2 = (r16 - 24) * (r16 - 24), out2 = (r16 + 8) * (r16 + 8);
+    bool letter = b->glyph == G_LETTER, marks = letter || abs(py - b->r) <= GLYPH_R;
+    uint16_t glass[4], rim[4], ink = b->down ? M_INK : C_WHITE;
+
+    shade_row(M_TOP, M_BOT, py, 2 * b->r, glass);
+    shade_row(M_RIM_TOP, M_RIM_BOT, py, 2 * b->r, rim);
+    for (int px = 0; px < w; px++) {
+        int dx = px * 16 + 8 - r16, d2 = dx * dx + dy * dy, cov = 16;
+        uint16_t c = b->down ? M_DOWN : glass[px & 3];
+
+        if (d2 >= out2) {
+            out[px] = C_BLACK;
+            continue;
+        }
+        if (d2 > in2) {
+            int d = isqrt(d2);
+
+            cov = CLAMP(r16 + 8 - d, 0, 16);
+            if (!b->down) {
+                c = mix(rim[px & 3], c, CLAMP(d - (r16 - 24), 0, 16));
+            }
+        }
+        if (marks && (letter || abs(px - b->r) <= GLYPH_R)) {
+            c = mix(ink, c, glyph_ink(b, px, py));
+        }
+        out[px] = be(mix(c, C_BLACK, cov));
     }
-    if (b->down) {
-        c = M_DOWN;
-        ink = M_INK;
-    } else {
-        c = shade(M_TOP, M_BOT, px, py, 2 * b->r);
-        c = mix(shade(M_RIM_TOP, M_RIM_BOT, px, py, 2 * b->r), c,
-                CLAMP(d - (b->r * 16 - 24), 0, 16));
-    }
-    return mix(mix(ink, c, glyph_ink(b, px, py)), C_BLACK, cov);
 }
 
 /* What a D-pad shows: the held quarters (a bit each, PAD_UP to PAD_RIGHT),
@@ -2049,40 +2182,54 @@ struct dpad {
 
 /* The D-pad: a glass disc in four quarters, the held one lit, an arrow in
  * each, a sunk core (or OK). */
-static uint16_t dpad_px(int px, int py, const void *p) {
+static void dpad_row(int py, int w, uint16_t *out, const void *p) {
     const struct dpad *q = p;
-    uint16_t down = q->down;
-    int core = q->core;
-    int dx = px * 16 + 8 - GD_R * 16, dy = py * 16 + 8 - GD_R * 16;
-    int d = isqrt(dx * dx + dy * dy), cov = CLAMP(GD_R * 16 + 8 - d, 0, 16);
+    const int r16 = GD_R * 16, core = q->core * 16, dy = py * 16 + 8 - r16;
+    const int in2 = (r16 - 24) * (r16 - 24), out2 = (r16 + 8) * (r16 + 8);
+    const int core2 = (core - 8) * (core - 8), ring2 = (core + 8) * (core + 8);
+    uint16_t glass[4], rim[4];
 
-    if (!cov) {
-        return C_BLACK;
-    }
-    bool vert = abs(dy) >= abs(dx);
-    int way = vert ? (dy < 0 ? PAD_UP : PAD_DOWN) : (dx < 0 ? PAD_LEFT : PAD_RIGHT);
-    bool held = down & BIT(way);
-    uint16_t c = shade(M_TOP, M_BOT, px, py, 2 * GD_R);
+    shade_row(M_TOP, M_BOT, py, 2 * GD_R, glass);
+    shade_row(M_RIM_TOP, M_RIM_BOT, py, 2 * GD_R, rim);
+    for (int px = 0; px < w; px++) {
+        int dx = px * 16 + 8 - r16, d2 = dx * dx + dy * dy, cov = 16;
 
-    if (held && d > core * 16) {
-        c = mix(C_WHITE, c, 5);
-    }
-    if (d > core * 16) { /* dividers along the diagonals */
-        int line = abs(abs(dx) - abs(dy)) * 181 / 256;
+        if (d2 >= out2) {
+            out[px] = C_BLACK;
+            continue;
+        }
+        int ax = abs(dx), ay = abs(dy);
+        bool vert = ay >= ax;
+        int way = vert ? (dy < 0 ? PAD_UP : PAD_DOWN) : (dx < 0 ? PAD_LEFT : PAD_RIGHT);
+        bool held = q->down & BIT(way);
+        uint16_t c = glass[px & 3];
 
-        c = mix(M_DIV, c, CLAMP(20 - line, 0, 12));
-    }
-    c = mix(!q->ok ? M_CORE : q->ok_down ? M_DOWN : M_OK, c, CLAMP(core * 16 + 8 - d, 0, 16));
-    if (q->ok && d < core * 16) {
-        int a = text_ink(&font_m, q->ok, 0, q->lx, q->ly, px, py);
+        if (d2 >= core2) {
+            /* the distance matters only at the core's edge and the rim's */
+            int d = d2 <= ring2 || d2 > in2 ? (int)isqrt(d2) : r16 - 24;
 
-        c = mix(q->ok_down ? M_INK : C_WHITE, c, a + (a >> 3));
+            if (d > core) {
+                if (held) {
+                    c = mix(C_WHITE, c, 5);
+                }
+                /* dividers along the diagonals */
+                c = mix(M_DIV, c, CLAMP(20 - abs(ax - ay) * 181 / 256, 0, 12));
+            }
+            c = mix(!q->ok ? M_CORE : q->ok_down ? M_DOWN : M_OK, c, CLAMP(core + 8 - d, 0, 16));
+            c = mix(rim[px & 3], c, CLAMP(d - (r16 - 24), 0, 16));
+            cov = CLAMP(r16 + 8 - d, 0, 16);
+        } else {
+            c = !q->ok ? M_CORE : q->ok_down ? M_DOWN : M_OK;
+        }
+        if (q->ok && d2 < core * core) {
+            int a = text_ink(&font_m, q->ok, 0, q->lx, q->ly, px, py);
+
+            c = mix(q->ok_down ? M_INK : C_WHITE, c, a + (a >> 3));
+        }
+        c = mix(held ? C_WHITE : M_ARROW, c,
+                tri_ink(vert ? ay : ax, vert ? ax : ay, (GD_R - 17) * 16, 14 * 16, 11 * 16));
+        out[px] = be(mix(c, C_BLACK, cov));
     }
-    c = mix(shade(M_RIM_TOP, M_RIM_BOT, px, py, 2 * GD_R), c, CLAMP(d - (GD_R * 16 - 24), 0, 16));
-    c = mix(held ? C_WHITE : M_ARROW, c,
-            tri_ink(vert ? abs(dy) : abs(dx), vert ? abs(dx) : abs(dy), (GD_R - 17) * 16, 14 * 16,
-                    11 * 16));
-    return mix(c, C_BLACK, cov);
 }
 
 static bool pad_shown(void) {
@@ -2094,7 +2241,7 @@ static void draw_round(int cx, int cy, int r, uint8_t glyph, const char *s, bool
                                s ? r - text_w(&font_l, s, 0) / 2 : 0,
                                s ? text_y(&font_l, r) : 0};
 
-    paint(cx - r, cy - r, 2 * r, 2 * r, round_px, &b);
+    paint_rows(cx - r, cy - r, 2 * r, 2 * r, round_row, &b);
 }
 
 static void draw_pad_btn(int b) {
@@ -2106,7 +2253,7 @@ static void draw_pad_btn(int b) {
     if (b <= PAD_RIGHT) {
         const struct dpad d = {pad_down, GD_CORE};
 
-        paint(GD_X - GD_R, GD_Y - GD_R, 2 * GD_R, 2 * GD_R, dpad_px, &d);
+        paint_rows(GD_X - GD_R, GD_Y - GD_R, 2 * GD_R, 2 * GD_R, dpad_row, &d);
     } else if (b == PAD_A) {
         draw_round(GA_X, GA_Y, GA_R, G_LETTER, pad_label[b], on);
     } else if (b == PAD_B) {
@@ -2146,16 +2293,11 @@ static void draw_pad_captions(void) {
 
 static void draw_pad(void) {
     page = PAGE_DECK; /* first: draw_pad_btn draws only on this page */
-    const struct box holes[] = {
-        {GD_X - GD_R, GD_Y - GD_R, 2 * GD_R, 2 * GD_R},
-        {GA_X - GA_R, GA_Y - GA_R, 2 * GA_R, 2 * GA_R},
-        {GB_X - GB_R, GB_Y - GB_R, 2 * GB_R, 2 * GB_R},
-        {GP_SYS_X(0) - GP_SYS_R, GP_SYS_Y - GP_SYS_R, 2 * GP_SYS_R, 2 * GP_SYS_R},
-        {GP_SYS_X(1) - GP_SYS_R, GP_SYS_Y - GP_SYS_R, 2 * GP_SYS_R, 2 * GP_SYS_R},
-        {GP_SYS_X(2) - GP_SYS_R, GP_SYS_Y - GP_SYS_R, 2 * GP_SYS_R, 2 * GP_SYS_R},
-    };
-
-    fill_except(0, 0, UI_W, UI_H, C_BLACK, holes, ARRAY_SIZE(holes));
+    if (!comp_h) {
+        compose(0, UI_H, draw_pad);
+        return;
+    }
+    fill(0, 0, UI_W, UI_H, C_BLACK);
     text(20, text_y(&font_m, 22), 92, AL_LEFT, &font_m, "Game Pad", 0, C_WHITE, C_BLACK);
     rrect(UI_W - 16 - 36, 8, 36, 4, 32, C_GRAY, C_BLACK); /* pull the control center from here */
     draw_pad_status();
@@ -2315,7 +2457,7 @@ static void draw_rm_btn(int b) {
         const struct dpad d = {rm_down & 0x0F, RM_CORE, "OK", rm_down & BIT(RM_OK),
                                GD_R - text_w(&font_m, "OK", 0) / 2, text_y(&font_m, GD_R)};
 
-        paint(s->x - GD_R, s->y - GD_R, 2 * GD_R, 2 * GD_R, dpad_px, &d);
+        paint_rows(s->x - GD_R, s->y - GD_R, 2 * GD_R, 2 * GD_R, dpad_row, &d);
     } else {
         static const uint8_t glyphs[] = {G_POWER, G_SEARCH, G_MENU, G_CHEVRON, G_HOME,
                                          G_PLAY,  G_MINUS,  G_MUTE, G_PLUS,    G_KEYBOARD};
@@ -2356,14 +2498,12 @@ static void draw_remote_status(void) {
 static void draw_remote(void) {
     page = PAGE_DECK; /* first: draw_rm_btn draws only on this page */
     const struct rm_spot *s = rm_at[UI_LANDSCAPE];
-    struct box holes[RM_COUNT - RM_OK];
-    int n = 0;
 
-    holes[n++] = (struct box){s[RM_UP].x - GD_R, s[RM_UP].y - GD_R, 2 * GD_R, 2 * GD_R};
-    for (int b = RM_POWER; b < RM_COUNT; b++) {
-        holes[n++] = (struct box){s[b].x - s[b].r, s[b].y - s[b].r, 2 * s[b].r, 2 * s[b].r};
+    if (!comp_h) {
+        compose(0, UI_H, draw_remote);
+        return;
     }
-    fill_except(0, 0, UI_W, UI_H, C_BLACK, holes, n);
+    fill(0, 0, UI_W, UI_H, C_BLACK);
     text(20, text_y(&font_m, 22), 120, AL_LEFT, &font_m, "TV Remote", 0, C_WHITE, C_BLACK);
     rrect(UI_W - 16 - 36, 8, 36, 4, 32, C_GRAY, C_BLACK); /* pull the control center */
     draw_remote_status();
@@ -2572,10 +2712,14 @@ static void draw_out_rows(void) {
 
 static void draw_output(void) {
     const struct box *a = &out_geo[UI_LANDSCAPE].a, *b = &out_geo[UI_LANDSCAPE].b;
-    const struct box holes[] = {*a, *b};
     int tw = text_w(&font_m, "Output", 0);
 
-    fill_except(0, 0, UI_W, UI_H, C_BLACK, holes, ARRAY_SIZE(holes));
+    page = PAGE_OUTPUT;
+    if (!comp_h) {
+        compose(0, UI_H, draw_output);
+        return;
+    }
+    fill(0, 0, UI_W, UI_H, C_BLACK);
     text(12, text_y(&font_m, 22), 70, AL_LEFT, &font_m, "< Back", 0, C_BLUE, C_BLACK);
     text((UI_W - tw) / 2, text_y(&font_m, 22), tw, AL_LEFT, &font_m, "Output", 0, C_WHITE,
          C_BLACK);
@@ -2596,7 +2740,6 @@ static void draw_output(void) {
         text(0, text_y(&font_s, out_geo[UI_LANDSCAPE].hint_cy), UI_W, AL_CENTER, &font_s,
              "Tap one to use it. Hold a BT row to forget it.", 0, C_GRAY3, C_BLACK);
     }
-    page = PAGE_OUTPUT;
     draw_out_rows();
 }
 #endif
@@ -2672,6 +2815,9 @@ static struct k_work_q ui_q; /* defined with the status events below */
 
 /* c with col added at a / 256: light, not paint. */
 static struct rgb lite(struct rgb c, struct rgb col, int a) {
+    if (a <= 0) {
+        return c;
+    }
     c.r = MIN(255, c.r + col.r * a / 256);
     c.g = MIN(255, c.g + col.g * a / 256);
     c.b = MIN(255, c.b + col.b * a / 256);
@@ -2696,31 +2842,32 @@ static int arc16(int u, int d16, int n) {
     return u * d16 / 64 * 6283 / (16000 * n);
 }
 
-/* The background at (x, y): navy-ish, darker below, a faint 20 px grid. */
-static struct rgb hud_bg(int x, int y) {
-    static int row_y = -1, row_mode = -1, row_orient = -1;
-    static struct rgb row;
+/* The background's row y: navy-ish, darker below, and its faint 20 px grid's
+ * colour. */
+static struct rgb hud_row_bg(int y, struct rgb *grid) {
     const struct rgb top = dial_modes[dial_mode].bg;
+    int t = y * 256 / UI_H;
+    struct rgb c = {top.r + (HUD_BG_BOT.r - top.r) * t / 256,
+                    top.g + (HUD_BG_BOT.g - top.g) * t / 256,
+                    top.b + (HUD_BG_BOT.b - top.b) * t / 256};
 
-    /* the gradient: once a row (and again after the screen turns: UI_H) */
-    if (y != row_y || dial_mode != row_mode || nexus_orient != row_orient) {
-        int t = y * 256 / UI_H;
+    *grid = lite(c, (struct rgb){top.r * 2, top.g * 2, top.b * 2}, 70);
+    return y % 20 ? c : *grid;
+}
 
-        row = (struct rgb){top.r + (HUD_BG_BOT.r - top.r) * t / 256,
-                           top.g + (HUD_BG_BOT.g - top.g) * t / 256,
-                           top.b + (HUD_BG_BOT.b - top.b) * t / 256};
-        row_y = y;
-        row_mode = dial_mode;
-        row_orient = nexus_orient;
+/* That row from x0, w px, into out. */
+static void hud_bg_row(int y, int x0, int w, uint16_t *out, struct rgb bg, struct rgb grid) {
+    uint16_t c[4];
+
+    for (int i = 0; i < 4; i++) {
+        c[i] = be(pack(&bg, i, y));
     }
-    struct rgb c = row;
-
-    if (x % 20 == 0 || y % 20 == 0) {
-        const struct rgb grid = {top.r * 2, top.g * 2, top.b * 2};
-
-        c = lite(c, grid, 70);
+    for (int i = 0; i < w; i++) {
+        out[i] = c[(x0 + i) & 3];
     }
-    return c;
+    for (int x = (x0 + 19) / 20 * 20; x < x0 + w; x += 20) {
+        out[x - x0] = be(pack(&grid, x, y));
+    }
 }
 
 /* The light of segment s, 0-256: the lit one, three fading behind it. */
@@ -2823,7 +2970,7 @@ static struct rgb hud_light(int dx, int dy, int d) {
             int off = abs(dx * spoke[k][1] - dy * spoke[k][0]) / 4096; /* 1/16 px */
             int u = 86 * 16 - d;
 
-            if (along <= 0) {
+            if (along <= 0 || (off >= 18 && (u < 0 || u > 12 * 16))) {
                 continue;
             }
             c = lite(c, tint, CLAMP(10 - off + 8, 0, 16) * 9);
@@ -2869,48 +3016,53 @@ static int hud_dist(int px, int py, int dx, int dy) {
     return d;
 }
 
-static uint16_t hud_px(int px, int py, const void *p) {
+static void hud_row_px(int py, int w, uint16_t *out, const void *p) {
     const struct hud_look *l = p;
     const struct rgb tint = dial_modes[dial_mode].main, ice = dial_modes[dial_mode].ice;
 
-    px += l->ox;
     py += l->oy;
-    int x = DL_X - HB + px, y = DL_Y - HB + py;
-    struct rgb c = hud_bg(x, y), lt;
-    int dx = px * 16 + 8 - HB * 16, dy = py * 16 + 8 - HB * 16;
-    int d = hud_dist(px, py, dx, dy);
+    int y = DL_Y - HB + py, dy = py * 16 + 8 - HB * 16;
+    struct rgb grid, bg = hud_row_bg(y, &grid);
 
-    if (d > 150 * 16) {
-        return pack(&c, x, y);
-    }
-    if (l->mirror && px >= HB) {
-        lt = (struct rgb){hud_row[2 * HB - 1 - px].r, hud_row[2 * HB - 1 - px].g,
-                          hud_row[2 * HB - 1 - px].b};
-    } else {
-        lt = hud_light(dx, dy, d);
-        if (l->mirror) {
-            hud_row[px].r = lt.r;
-            hud_row[px].g = lt.g;
-            hud_row[px].b = lt.b;
+    hud_bg_row(y, DL_X - HB + l->ox, w, out, bg, grid);
+    for (int i = 0; i < w; i++) {
+        int px = l->ox + i, x = DL_X - HB + px, dx = px * 16 + 8 - HB * 16;
+
+        if (dx * dx + dy * dy >= (150 * 16 + 1) * (150 * 16 + 1)) {
+            continue; /* the corners: the background alone */
         }
-    }
-    /* the 24 segments: the knob's lit, with its trail */
-    int b = ring_band(d, 104, 120);
+        int d = hud_dist(px, py, dx, dy);
+        struct rgb c = x % 20 ? bg : grid, lt;
 
-    if (b) {
-        int a = dial_angle(dx, dy), s = a * NSEG / 1024, f = a * NSEG % 1024;
-        int gap = CLAMP(arc16(MIN(f, 1024 - f), d, NSEG) - 32 + 8, 0, 16) * 16;
-        int lv = seg_level(s, l->lit, l->dir), k = b * gap / 256 * lv / 256;
-
-        lt = lite(lt, tint, k);
-        if (lv == 256) {
-            lt = lite(lt, ice, k * 2 / 3);
+        if (l->mirror && px >= HB) {
+            lt = (struct rgb){hud_row[2 * HB - 1 - px].r, hud_row[2 * HB - 1 - px].g,
+                              hud_row[2 * HB - 1 - px].b};
+        } else {
+            lt = hud_light(dx, dy, d);
+            if (l->mirror) {
+                hud_row[px].r = lt.r;
+                hud_row[px].g = lt.g;
+                hud_row[px].b = lt.b;
+            }
         }
+        /* the 24 segments: the knob's lit, with its trail */
+        int b = d > 103 * 16 && d < 121 * 16 ? ring_band(d, 104, 120) : 0;
+
+        if (b) {
+            int a = dial_angle(dx, dy), s = a * NSEG / 1024, f = a * NSEG % 1024;
+            int gap = CLAMP(arc16(MIN(f, 1024 - f), d, NSEG) - 32 + 8, 0, 16) * 16;
+            int lv = seg_level(s, l->lit, l->dir), k = b * gap / 256 * lv / 256;
+
+            lt = lite(lt, tint, k);
+            if (lv == 256) {
+                lt = lite(lt, ice, k * 2 / 3);
+            }
+        }
+        c.r = MIN(255, c.r + lt.r);
+        c.g = MIN(255, c.g + lt.g);
+        c.b = MIN(255, c.b + lt.b);
+        out[i] = be(pack(&c, x, y));
     }
-    c.r = MIN(255, c.r + lt.r);
-    c.g = MIN(255, c.g + lt.g);
-    c.b = MIN(255, c.b + lt.b);
-    return pack(&c, x, y);
 }
 
 static bool dial_shown(void) {
@@ -2936,7 +3088,7 @@ static void hud_box(int x, int y, int w, int h) {
         hud_rad_build();
     }
     if (w > 0 && h > 0) {
-        paint(DL_X - HB + x, DL_Y - HB + y, w, h, hud_px, &l);
+        paint_rows(DL_X - HB + x, DL_Y - HB + y, w, h, hud_row_px, &l);
     }
 }
 
@@ -2946,50 +3098,63 @@ struct hud_ink {
     const char *s;
     int track, x0, x, y, w, h, r16;
     struct rgb col;
-    struct ink_cur cur;
 };
 
-static uint16_t hud_ink_px(int px, int py, const void *p) {
+static void hud_ink_row(int y, int w, uint16_t *out, const void *p) {
+    static const uint16_t same[16] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15};
+    static uint16_t ink[UI_PORTRAIT_H];
     const struct hud_ink *t = p;
-    struct rgb c = hud_bg(t->x + px, t->y + py);
-    /* "" (hud_fill): the grid alone. It has no font: text_ink read its
-     * height through NULL, which only the nRF's readable address 0 hid. */
-    int k = !t->s    ? 15
-            : *t->s ? text_ink_row((struct ink_cur *)&t->cur, t->f, t->s, t->track, t->x0, 0, px,
-                                   py)
-                    : 0;
+    struct rgb grid, bg = hud_row_bg(t->y + y, &grid);
 
-    if (!t->s && t->r16) {
-        k = rr_cover(px, py, t->w, t->h, t->r16) * 15 / 16;
+    hud_bg_row(t->y + y, t->x, w, out, bg, grid);
+    if (t->s) { /* "" (hud_fill): the grid alone */
+        if (!*t->s) {
+            return;
+        }
+        memset(ink, 0, w * sizeof(ink[0]));
+        glyphs_row(t->f, t->s, t->track, t->x0, y, w, same, ink);
     }
-    k += k >> 3;
-    c.r += (t->col.r - c.r) * k / 16;
-    c.g += (t->col.g - c.g) * k / 16;
-    c.b += (t->col.b - c.b) * k / 16;
-    return pack(&c, t->x + px, t->y + py);
+    for (int i = 0; i < w; i++) {
+        int k = t->s ? ink[i] : t->r16 ? rr_cover(i, y, t->w, t->h, t->r16) * 15 / 16 : 15;
+
+        if (k) {
+            struct rgb c = (t->x + i) % 20 ? bg : grid;
+
+            k += k >> 3;
+            c.r += (t->col.r - c.r) * k / 16;
+            c.g += (t->col.g - c.g) * k / 16;
+            c.b += (t->col.b - c.b) * k / 16;
+            out[i] = be(pack(&c, t->x + i, t->y + y));
+        }
+    }
 }
 
 static void hud_text(int x, int cy, int w, enum align al, const struct aa_font *f, const char *s,
                      int track, struct rgb col) {
-    int tw = text_w(f, s, track), y = text_y(f, cy);
-    struct hud_ink t = {f, s, track, al == AL_LEFT ? 0 : al == AL_CENTER ? (w - tw) / 2
+    int y = text_y(f, cy);
+
+    if (off_band(y, f->height)) {
+        return;
+    }
+    int tw = text_w(f, s, track);
+    const struct hud_ink t = {f, s, track, al == AL_LEFT ? 0 : al == AL_CENTER ? (w - tw) / 2
                                                                                 : w - tw,
                               x, y, w, f->height, 0, col};
 
-    paint(x, y, w, f->height, hud_ink_px, &t);
+    paint_rows(x, y, w, f->height, hud_ink_row, &t);
 }
 
 static void hud_rect(int x, int y, int w, int h, int r16, struct rgb col) {
     const struct hud_ink t = {NULL, NULL, 0, 0, x, y, w, h, r16, col};
 
-    paint(x, y, w, h, hud_ink_px, &t);
+    paint_rows(x, y, w, h, hud_ink_row, &t);
 }
 
 /* The grid alone, over a box of the screen. */
 static void hud_fill(int x, int y, int w, int h) {
     const struct hud_ink t = {NULL, "", 0, 0, x, y, w, h, 0, {0, 0, 0}};
 
-    paint(x, y, w, h, hud_ink_px, &t);
+    paint_rows(x, y, w, h, hud_ink_row, &t);
 }
 
 /* The low-battery warning, where the other pages show it, over the grid. */
@@ -3056,15 +3221,13 @@ static void draw_dial(void) {
     int sw = (UI_W - 32) / DM_COUNT;
     int n = deck_page_count + 5, x0 = L->dl_dots_cx - (n - 1) * 7 - 4;
 
-    page = PAGE_DECK;
     lit_drawn = ((dial_knob16 >> 4) & (DIAL_TURN - 1)) * NSEG / DIAL_TURN;
     dir_drawn = dial_dir;
-    /* the grid round the HUD's square and the words first, so the page
-     * answers at once; the HUD, the slow part, last */
-    hud_fill(0, 0, UI_W, DL_Y - HB);
-    hud_fill(0, DL_Y - HB, DL_X - HB, 2 * HB);
-    hud_fill(DL_X + HB, DL_Y - HB, UI_W - DL_X - HB, 2 * HB);
-    hud_fill(0, DL_Y + HB, UI_W, UI_H - DL_Y - HB);
+    if (!comp_h) {
+        compose(0, UI_H, draw_dial);
+        return;
+    }
+    hud_fill(0, 0, UI_W, UI_H);
 
     hud_text(16, 22, 150, AL_LEFT, &font_m, "JOG DIAL", 3, ice);
     snprintf(mode, sizeof(mode), "MODE: %s", dial_modes[dial_mode].name);
@@ -3244,36 +3407,11 @@ static bool dial_touch(uint8_t id, enum ui_touch phase, int16_t x, int16_t y) {
 
 static bool follow_app(void);
 
-static void draw_deck(void) {
-    uint32_t t = k_uptime_get_32();
-
-    follow_app(); /* first, so the pad opens on the app's page */
-    if (deck_page == DIAL_PAGE) {
-        draw_dial();
-        return;
+/* The shortcut page, but for the black round it. */
+static void draw_keys(void) {
+    if (comp_h) {
+        fill(0, 0, UI_W, UI_H, C_BLACK);
     }
-    if (deck_page == PAD_PAGE) {
-        draw_pad();
-        return;
-    }
-    if (deck_page == REMOTE_PAGE) {
-        draw_remote();
-        return;
-    }
-    if (deck_page == MUSIC_PAGE) {
-        draw_music();
-        return;
-    }
-    struct box holes[DECK_KEYS];
-    int n = MIN(shown()->n, DECK_KEYS);
-
-    for (int i = 0; i < n; i++) {
-        int kx, ky;
-
-        key_at(i, &kx, &ky);
-        holes[i] = (struct box){kx, ky, DK_KEY, DK_KEY};
-    }
-    fill_except(0, 0, UI_W, UI_H, C_BLACK, holes, n);
     if (pick_slot >= 0) {
         text(20, text_y(&font_m, 22), 200, AL_LEFT, &font_m, "Pick one", 0, C_WHITE, C_BLACK);
         if (pick_slot < deck_pages[pick_from].n && !pick_for_editor) {
@@ -3281,20 +3419,45 @@ static void draw_deck(void) {
                  C_BLACK);
         }
     } else {
-        text(20, text_y(&font_m, 22), 200, AL_LEFT, &font_m, deck_pages[deck_page].name, 0,
-             C_WHITE, C_BLACK);
         rrect(UI_W - 16 - 36, 8, 36, 4, 32, C_GRAY, C_BLACK); /* pull the control center */
+        deck_status();
     }
-    for (int i = 0; i < n; i++) {
+    for (int i = 0; i < MIN(shown()->n, DECK_KEYS); i++) {
         draw_key(i, false);
     }
     draw_dots();
+}
+
+static void draw_deck(void) {
+    static bool picking; /* as drawn */
+
+    follow_app(); /* first, so the pad opens on the app's page */
     page = PAGE_DECK;
-    if (pick_slot < 0) {
-        deck_status();
+    if (deck_page == DIAL_PAGE) {
+        draw_dial();
+    } else if (deck_page == PAD_PAGE) {
+        draw_pad();
+    } else if (deck_page == REMOTE_PAGE) {
+        draw_remote();
+    } else if (deck_page == MUSIC_PAGE) {
+        draw_music();
+    } else {
+        int n = MIN(shown()->n, DECK_KEYS), x, y;
+
+        if (keys_up >= 0 && picking == (pick_slot >= 0)) {
+            /* From one page of keys to another: the black stays, and only
+             * the keys and words change. */
+            for (int i = n; i < keys_up; i++) {
+                key_at(i, &x, &y);
+                fill(x, y, DK_KEY, DK_KEY, C_BLACK);
+            }
+            draw_keys();
+        } else {
+            compose(0, UI_H, draw_keys);
+        }
+        keys_up = n;
+        picking = pick_slot >= 0;
     }
-    flush();
-    LOG_INF("shortcut pad drawn in %u ms", k_uptime_get_32() - t);
 }
 
 /* --- status events -------------------------------------------------------- */
@@ -4013,6 +4176,11 @@ static void draw_ty_field(void) {
 
 static void draw_ty_keys(void) {
     struct kb_key keys[TY_ACTS + KB_KEYS];
+
+    if (!comp_h) { /* another layer: all at once */
+        compose(ty_geo[UI_LANDSCAPE].kb_y, KB_TALL, draw_ty_keys);
+        return;
+    }
     int n = ty_keys(keys);
 
     fill(0, ty_geo[UI_LANDSCAPE].kb_y, UI_W, KB_TALL, C_BLACK); /* the layers' rows differ */
@@ -4025,6 +4193,10 @@ static void draw_type(void) {
     remote_release(); /* the finger that opened it holds nothing */
     page = PAGE_TYPE;
     ty.lit = -1;
+    if (!comp_h) {
+        compose(0, UI_H, draw_type);
+        return;
+    }
     fill(0, 0, UI_W, UI_H, C_BLACK);
     ed_header("Keyboard", "< Remote", NULL);
     draw_ty_field();

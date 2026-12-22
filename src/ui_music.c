@@ -22,6 +22,8 @@ struct mu_layout {
     int16_t dots_cy, glow_x, glow_y;
 };
 
+#define COV_MAX 164 /* the larger of the two covers */
+
 static const struct mu_layout mu_lay[2] = {
     {{12, 112, 44, 208}, {82, 276, 218, 4}, {76, 394, 230, 44}, 100, 44, 164, 253, 128, 66, 191,
      232, 255, 236, 344, 78, 460, 275, 65},
@@ -59,6 +61,8 @@ static struct {
     int64_t mine;  /* until then the volume is the finger's, not the computer's */
     int16_t row_at[2];             /* which of the cover's rows these are */
     uint8_t row[2][COVER_PX][3];
+    int16_t cov_y;                 /* and the cover's row, as drawn, in cov_row */
+    uint8_t cov_row[COV_MAX][3];
     uint8_t line[UI_PORTRAIT_H][3]; /* the row being put together */
 } mu = {.id = GP_NO_ID, .vol = 50};
 
@@ -94,10 +98,10 @@ static int mu_fade(int d, int from, int wide, int most) {
 static void mu_shadow(int x, int y, void *p, struct rgb *c) {
     int x0 = MU->cov_x + 18, y0 = MU->cov_y + 24, w = MU->cov - 36;
     int dx = x < x0 ? x0 - x : MAX(x - (x0 + w - 1), 0);
-    int dy = y < y0 ? y0 - y : MAX(y - (y0 + w - 1), 0);
+    int dy = y < y0 ? y0 - y : MAX(y - (y0 + w - 1), 0), d2 = dx * dx + dy * dy;
 
-    if (dx || dy) { /* under the cover: not seen */
-        over(c, ACC, mu_fade(isqrt((dx * dx + dy * dy) * 256), 15 * 16, 18 * 16, 120));
+    if (d2 && d2 < 33 * 33) { /* 0: under the cover, not seen */
+        over(c, ACC, mu_fade(isqrt(d2 * 256), 15 * 16, 18 * 16, 120));
     }
 }
 
@@ -123,48 +127,70 @@ static void mu_record(int x, int y, void *p, struct rgb *c) {
     }
 }
 
-/* The cover, or before it comes its colours and a note. */
-static void mu_cover(int x, int y, void *p, struct rgb *c) {
-    int n = MU->cov, px = x - MU->cov_x, py = y - MU->cov_y;
-    int a = rr_cover(px, py, n, n, 18 * 16) * 16;
+/* Row py of the cover as drawn, into mu.cov_row: the two rows of it around
+ * py blended, then stretched. Before a cover comes: its colours and a note. */
+static void cover_row(int py) {
+    int n = MU->cov, step = COVER_PX * 65536 / n, at = step / 2 - 32768; /* 1/65536 px */
+    uint8_t(*out)[3] = mu.cov_row, mix[COVER_PX + 1][3];
 
-    if (!a) {
-        return;
-    }
+    mu.cov_y = py;
     if (!mu.cover) {
         static const struct shortcut none;
-        struct key_look k = {.s = &none, .bits = deck_icon(ICON_MUSIC), .isz = 72};
-        int t = (px + py) * 128 / n, ix = px - (n - 72) / 2, iy = py - (n - 72) / 2;
-        uint16_t ink;
+        const struct key_look k = {.s = &none, .bits = deck_icon(ICON_MUSIC), .isz = 72};
+        int iy = py - (n - 72) / 2;
 
-        over(c, mu.acc.r + (mu.hue.r / 3 - mu.acc.r) * t / 256,
-             mu.acc.g + (mu.hue.g / 3 - mu.acc.g) * t / 256,
-             mu.acc.b + (mu.hue.b / 3 - mu.acc.b) * t / 256, a);
-        if (ix >= 0 && ix < k.isz && iy >= 0 && iy < k.isz) {
-            over(c, WHITE_, icon_scaled(&k, ix, iy, &ink) * 15);
+        for (int px = 0; px < n; px++) {
+            int ix = px - (n - 72) / 2;
+            struct rgb c = mu.acc;
+            uint16_t ink;
+
+            over(&c, mu.hue.r / 3, mu.hue.g / 3, mu.hue.b / 3, (px + py) * 128 / n);
+            if (ix >= 0 && ix < k.isz && iy >= 0 && iy < k.isz) {
+                over(&c, WHITE_, icon_scaled(&k, ix, iy, &ink) * 15);
+            }
+            out[px][0] = c.r;
+            out[px][1] = c.g;
+            out[px][2] = c.b;
         }
         return;
     }
-    /* The point under the pixel's centre, in 1/256 of the cover's own. */
-    int sx = CLAMP((2 * px + 1) * COVER_PX * 128 / n - 128, 0, (COVER_PX - 1) * 256);
     int sy = CLAMP((2 * py + 1) * COVER_PX * 128 / n - 128, 0, (COVER_PX - 1) * 256);
-    int cx = sx >> 8, cy = sy >> 8, fx = sx & 255, fy = sy & 255, v[3];
-    int nx = MIN(cx + 1, COVER_PX - 1);
+    int cy = sy >> 8, fy = sy & 255, r[2] = {cy, MIN(cy + 1, COVER_PX - 1)};
 
-    for (int i = 0; i < 2; i++) { /* the two rows it lies between, kept */
-        int r = MIN(cy + i, COVER_PX - 1);
-
-        if (mu.row_at[r & 1] != r) {
-            host_cover_row(mu.cover, r, mu.row[r & 1]);
-            mu.row_at[r & 1] = r;
+    for (int i = 0; i < 2; i++) {
+        if (mu.row_at[r[i] & 1] != r[i]) {
+            host_cover_row(mu.cover, r[i], mu.row[r[i] & 1]);
+            mu.row_at[r[i] & 1] = r[i];
         }
     }
-    const uint8_t(*t)[3] = mu.row[cy & 1], (*b)[3] = mu.row[MIN(cy + 1, COVER_PX - 1) & 1];
+    const uint8_t *t = mu.row[r[0] & 1][0], *b = mu.row[r[1] & 1][0];
 
-    for (int k = 0; k < 3; k++) {
-        v[k] = ((t[cx][k] * (256 - fx) + t[nx][k] * fx) * (256 - fy) +
-                (b[cx][k] * (256 - fx) + b[nx][k] * fx) * fy) >> 16;
+    for (int i = 0; i < COVER_PX * 3; i++) {
+        mix[i / 3][i % 3] = (t[i] * (256 - fy) + b[i] * fy) >> 8;
     }
+    memcpy(mix[COVER_PX], mix[COVER_PX - 1], 3);
+    for (int px = 0; px < n; px++, at += step) {
+        int x = CLAMP(at, 0, (COVER_PX - 1) * 65536), f = x >> 8 & 255;
+        const uint8_t *l = mix[x >> 16];
+
+        out[px][0] = l[0] + ((l[3] - l[0]) * f >> 8);
+        out[px][1] = l[1] + ((l[4] - l[1]) * f >> 8);
+        out[px][2] = l[2] + ((l[5] - l[2]) * f >> 8);
+    }
+}
+
+#define COV_R 18 /* its corners' radius */
+
+/* Its first and last rows, where the corners are. */
+static void mu_cover(int x, int y, void *p, struct rgb *c) {
+    int px = x - MU->cov_x, py = y - MU->cov_y;
+    int a = rr_cover(px, py, MU->cov, MU->cov, COV_R * 16) * 16;
+
+    if (mu.cov_y != py) {
+        cover_row(py);
+    }
+    const uint8_t *v = mu.cov_row[px];
+
     over(c, v[0], v[1], v[2], a);
 }
 
@@ -191,7 +217,7 @@ static void mu_side(int x, int y, void *p, struct rgb *c) {
         const struct gp_round g = {.r = 18, .glyph = glyph[i]};
         int gx = px - (b->w / 2 - 18), gy = iy - (ih / 2 - 18);
 
-        ink = gx >= 0 && gx < 36 && gy >= 0 && gy < 36 ? glyph_ink(&g, gx, gy) : 0;
+        ink = abs(gx - 18) <= GLYPH_R && abs(gy - 18) <= GLYPH_R ? glyph_ink(&g, gx, gy) : 0;
     } else {
         struct key_look k = {.s = &none, .bits = deck_icon(icon[i]), .isz = 26};
         int gx = px - (b->w / 2 - 13), gy = iy - (ih / 2 - 13);
@@ -278,7 +304,7 @@ static void mu_volume(int x, int y, void *p, struct rgb *c) {
     int ix = x - b->x - 14, iy = y - b->y - b->h / 2 + 13;
 
     over(c, WHITE_, rr_cover(x - b->x, y - b->y, b->w, b->h, b->h * 8) * 26 / 16);
-    if (ix >= 0 && ix < 26 && iy >= 0 && iy < 26) {
+    if (abs(ix - 13) <= GLYPH_R && abs(iy - 13) <= GLYPH_R) {
         over(c, WHITE_, glyph_ink(&g, ix, iy) * 16);
     }
     mu_line(x, y, &line, mu.vol * line.w / 100, mu.held == MU_VOL ? 10 : 8, c);
@@ -332,11 +358,49 @@ static struct mu_text mu_txt(const struct aa_font *f, const char *s, int x, int 
                             text_y(f, cy), grey, {0}};
 }
 
+struct mu_part {
+    struct box b;
+    void (*px)(int x, int y, void *p, struct rgb *c);
+    void *p;
+};
+
+/* w pixels from (x, y), dithered as pack() does. */
+static void pack_row(const uint8_t (*l)[3], int y, int x, int w, uint16_t *out) {
+    for (int i = 0; i < w; i++) {
+        const struct rgb c = {l[i][0], l[i][1], l[i][2]};
+
+        out[i] = be(pack(&c, x + i, y));
+    }
+}
+
+/* Row y from `from` up to `to`: the wallpaper, and the parts laid over it. */
+static void mu_run(int y, int from, int to, const struct mu_part *part, int n, uint16_t *out) {
+    wall_line(y, from, to - from, mu.line);
+    for (int k = 0; k < n; k++) {
+        const struct box *q = &part[k].b;
+
+        if (y < q->y || y >= q->y + q->h) {
+            continue;
+        }
+        for (int x = MAX(q->x, from); x < MIN(q->x + q->w, to); x++) {
+            uint8_t *l = mu.line[x - from];
+            struct rgb c = {l[0], l[1], l[2]};
+
+            part[k].px(x, y, part[k].p, &c);
+            l[0] = c.r;
+            l[1] = c.g;
+            l[2] = c.b;
+        }
+    }
+    pack_row(mu.line, y, from, to - from, out);
+}
+
 /* Any box of the page, everything in it. */
 static void mu_box(int x0, int y0, int w, int h) {
     const struct mu_layout *m = MU;
     const struct box *s = &m->side, *v = &m->vol, *b = &m->bar;
-    int cov = m->cov, right = m->cov_x + cov - 18, ty = b->y + 20;
+    int cov = m->cov, right = m->cov_x + cov - COV_R, ty = b->y + 20;
+    int mid = m->cov_y + COV_R, mid_end = m->cov_y + cov - COV_R;
     struct mu_text t[] = {
         mu_txt(&font_t, mu.title, m->cx, m->title_cy, AL_CENTER, 255),
         mu_txt(&font_s, mu.artist, m->cx, m->artist_cy, AL_CENTER, 185),
@@ -345,14 +409,16 @@ static void mu_box(int x0, int y0, int w, int h) {
         mu_txt(&font_s, mu.clock, 18, ST_CY, AL_LEFT, 235),
         mu_txt(&font_s, mu.pct, PCT_X + PCT_W, ST_CY, AL_RIGHT, 235),
     };
-    const struct {
-        struct box b;
-        void (*px)(int x, int y, void *p, struct rgb *c);
-        void *p;
-    } part[] = {
-        {{m->cov_x - 15, m->cov_y - 9, cov + 30, cov + 30}, mu_shadow, NULL},
+    const struct mu_part part[] = {
+        /* the cover's glow, all round it; the cover's rows between its
+         * corners hide everything, so mu_box puts them straight down */
+        {{m->cov_x - 15, m->cov_y - 9, cov + 30, 9 + COV_R}, mu_shadow, NULL},
+        {{m->cov_x - 15, mid, 15, cov - 2 * COV_R}, mu_shadow, NULL},
+        {{m->cov_x + cov, mid, 15, cov - 2 * COV_R}, mu_shadow, NULL},
+        {{m->cov_x - 15, mid_end, cov + 30, 21 + COV_R}, mu_shadow, NULL},
         {{right, m->rec_y - m->rec_r, m->rec_x + m->rec_r - right, 2 * m->rec_r}, mu_record, NULL},
-        {{m->cov_x, m->cov_y, cov, cov}, mu_cover, NULL},
+        {{m->cov_x, m->cov_y, cov, COV_R}, mu_cover, NULL},
+        {{m->cov_x, mid_end, cov, COV_R}, mu_cover, NULL},
         {*s, mu_side, NULL},
         {{t[0].x - 2, t[0].y, m->text_w, font_t.height}, mu_words, &t[0]},
         {{t[1].x - 2, t[1].y, m->text_w, font_s.height}, mu_words, &t[1]},
@@ -370,43 +436,50 @@ static void mu_box(int x0, int y0, int w, int h) {
         {{BATT_X, ST_CY - 6, 25, 12}, mu_battery, NULL},
         {{GRAB_X, GRAB_Y, 36, 4}, mu_grab, NULL},
     };
-    int rows = MIN(h, BUF_SIZE / (w * 2));
+    int rows = MIN(h, BUF_PX / w);
 
     wall_for(mu.h.hue);
-    mu.row_at[0] = mu.row_at[1] = -1;
+    mu.row_at[0] = mu.row_at[1] = mu.cov_y = -1;
     for (int r0 = 0; r0 < h; r0 += rows) {
         int nr = MIN(rows, h - r0);
 
         take_buf();
         for (int ry = 0; ry < nr; ry++) {
-            int y = y0 + r0 + ry;
-            struct rgb c;
+            int y = y0 + r0 + ry, x = x0, end = x0 + w;
+            uint16_t *out = buf + ry * w;
 
-            for (int i = 0; i < w; i++) {
-                wall(x0 + i, y, &c);
-                mu.line[i][0] = c.r;
-                mu.line[i][1] = c.g;
-                mu.line[i][2] = c.b;
-            }
-            for (int k = 0; k < ARRAY_SIZE(part); k++) {
-                const struct box *q = &part[k].b;
+            /* From left to right: bare wallpaper up to the next part, then
+             * the run of parts that touch each other. */
+            while (x < end) {
+                int from = end, to;
 
-                if (y < q->y || y >= q->y + q->h) {
-                    continue;
+                for (int k = 0; k < ARRAY_SIZE(part); k++) {
+                    const struct box *q = &part[k].b;
+
+                    if (y >= q->y && y < q->y + q->h && q->x + q->w > x) {
+                        from = MIN(from, MAX(q->x, x));
+                    }
                 }
-                for (int x = MAX(q->x, x0); x < MIN(q->x + q->w, x0 + w); x++) {
-                    uint8_t *l = mu.line[x - x0];
+                wall_row(y, x, from - x, out + x - x0);
+                to = from;
+                for (int k = 0; k < ARRAY_SIZE(part) && to < end; k++) {
+                    const struct box *q = &part[k].b;
 
-                    c = (struct rgb){l[0], l[1], l[2]};
-                    part[k].px(x, y, part[k].p, &c);
-                    l[0] = c.r;
-                    l[1] = c.g;
-                    l[2] = c.b;
+                    if (y >= q->y && y < q->y + q->h && q->x <= to && q->x + q->w > to) {
+                        to = MIN(q->x + q->w, end);
+                        k = -1; /* it may reach one passed over */
+                    }
                 }
+                mu_run(y, from, to, part, ARRAY_SIZE(part), out + from - x0);
+                x = to;
             }
-            for (int i = 0; i < w; i++) {
-                c = (struct rgb){mu.line[i][0], mu.line[i][1], mu.line[i][2]};
-                put(ry * w + i, pack(&c, x0 + i, y));
+            if (y >= mid && y < mid_end) {
+                x = MAX(m->cov_x, x0);
+                if (x < MIN(m->cov_x + cov, end)) {
+                    cover_row(y - m->cov_y);
+                    pack_row(&mu.cov_row[x - m->cov_x], y, x, MIN(m->cov_x + cov, end) - x,
+                             out + x - x0);
+                }
             }
         }
         blit(x0, y0 + r0, w, nr);
