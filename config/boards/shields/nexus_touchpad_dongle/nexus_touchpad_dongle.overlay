@@ -26,6 +26,15 @@
         compatible = "nexus,input-processor-usb-gate";
         #input-processor-cells = <0>;
     };
+
+    /* The dongle tells the song and the app's page through this (its name is
+     * how the NEXUS module finds it, 8 characters at most). */
+    behaviors {
+        tp_host: tp_host {
+            compatible = "nexus,behavior-host-info";
+            #binding-cells = <2>;
+        };
+    };
 };
 
 /* The dongle turns events into HID; nothing on this side does. */

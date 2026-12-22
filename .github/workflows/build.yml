@@ -14,6 +14,7 @@ jobs:
       - run: gcc -Wall -Wextra -Werror -Isrc -o deck_test tests/deck_test.c src/deck_text.c
       - run: ./deck_test
       # The dongle's half of the shortcut pad must match src/shortcuts.c.
+      - run: gcc -std=c11 -Wall -Wextra -Werror -Isrc tests/host_info_test.c -o t && ./t
       - run: python3 tools/gen_deck_dtsi.py --check
 
   # The bootloader only takes writes below 0xAC000 (tools/uf2_check.py).

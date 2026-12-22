@@ -60,6 +60,7 @@
 #include "ui.h" /* first: NEXUS_DONGLE and NEXUS_HOST_BLE pick the headers below */
 #include "editor_ble.h"
 #include "ble_direct.h"
+#include "host_info.h"
 #include "usb_direct.h"
 
 #if IS_ENABLED(CONFIG_ZMK_BATTERY_REPORTING)
@@ -1691,17 +1692,75 @@ static void draw_dots(void) {
     }
 }
 
-/* The low-battery warning, where the trackpad's pill shows it: the pad
- * may be up all day. */
+/* s cut to w px, ending in "..." if it was longer. */
+static void fit(char *out, size_t len, const struct aa_font *f, const char *s, int w) {
+    size_t n = strlen(s);
+
+    snprintf(out, len, "%s", s);
+    while (n && text_w(f, out, 0) > w) {
+        n--;
+        while (n && s[n - 1] == ' ') {
+            n--; /* no space before the dots */
+        }
+        snprintf(out, len, "%.*s...", (int)n, s);
+    }
+}
+
+/* The dongle's computer, or nothing while the touchpad isn't its. */
+static struct host_info host_now(void) {
+    struct host_info h = host_info_get();
+
+    if (!h.link || !dongle_link_up() || usb_direct_out() != OUT_DONGLE) {
+        h = (struct host_info){.link = false};
+    }
+    return h;
+}
+
+/* The right half of a shortcut page's top: the song over its artist, or on
+ * its side, where there is no height for two lines, beside it. Grey while
+ * paused; cleared when there is none, or not to show it. */
+static void draw_now_playing(bool show) {
+    const struct host_info h = host_now();
+    int x = 20 + text_w(&font_m, deck_pages[deck_page].name, 0) + 16;
+    int w = UI_W - 16 - x, y = text_y(&font_s, 21);
+    bool two = h.artist[0] && !UI_LANDSCAPE;
+    char all[2 * HOST_TEXT + 3], s[sizeof(all) + 3];
+
+    if (w < 40) {
+        return; /* a page with a long name of its own */
+    }
+    fill(x, y, w, DK_Y - y, C_BLACK);
+    if (!show || !h.title[0]) {
+        return;
+    }
+    snprintf(all, sizeof(all), "%s%s%s", h.title, h.artist[0] && !two ? " - " : "",
+             two ? "" : h.artist);
+    fit(s, sizeof(s), &font_s, all, w);
+    text(x, text_y(&font_s, two ? 21 : 24), w, AL_RIGHT, &font_s, s, 0,
+         h.playing ? C_WHITE : C_GRAY, C_BLACK);
+    if (two) {
+        fit(s, sizeof(s), &font_s, h.artist, w);
+        text(x, text_y(&font_s, 37), w, AL_RIGHT, &font_s, s, 0, C_GRAY, C_BLACK);
+    }
+}
+
+/* The top of a page of the pad: the low-battery warning, where the
+ * trackpad's pill shows it (the pad may be up all day), or on a shortcut
+ * page the song. */
 static void deck_status(void) {
     char s[sizeof(home.pill_buf)];
+    bool warn = pill_now(MODE_IDLE, s, sizeof(s));
 
-    if (pill_now(MODE_IDLE, s, sizeof(s))) {
+    fill(PILL_X, PILL_Y, PILL_W, PILL_H, C_BLACK); /* a warning that went */
+    if (page == PAGE_DECK && deck_page < deck_page_count && pick_slot < 0) {
+        text(20, text_y(&font_m, 22), text_w(&font_m, deck_pages[deck_page].name, 0), AL_LEFT,
+             &font_m, deck_pages[deck_page].name, 0, C_WHITE, C_BLACK);
+        draw_now_playing(!warn);
+    }
+    if (warn) {
         rrect(PILL_X, PILL_Y, PILL_W, PILL_H, PILL_H * 8, C_RED, C_BLACK);
         text(PILL_X + 4, text_y(&font_s, ST_CY), PILL_W - 8, AL_CENTER, &font_s, s, 0, C_WHITE,
              C_RED);
-    } else {
-        fill(PILL_X, PILL_Y, PILL_W, PILL_H, C_BLACK);
     }
 }
 
@@ -3154,10 +3213,10 @@ static void draw_deck(void) {
         draw_key(i, false);
     }
     draw_dots();
+    page = PAGE_DECK;
     if (pick_slot < 0) {
         deck_status();
     }
-    page = PAGE_DECK;
     flush();
     LOG_INF("shortcut pad drawn in %u ms", k_uptime_get_32() - t);
 }
@@ -3324,6 +3383,7 @@ static int ui_settings_set(const char *name, size_t len, settings_read_cb read_c
     uint8_t v;
     uint16_t d;
     struct nexus_prefs p;
+    bool old = false;
 
     if (settings_name_steq(name, "level", NULL) && len == sizeof(v) &&
         read_cb(cb_arg, &v, sizeof(v)) == sizeof(v) && v >= LEVEL_MIN && v <= 100) {
@@ -3331,11 +3391,23 @@ static int ui_settings_set(const char *name, size_t len, settings_read_cb read_c
         if (ready && bl_state == BL_FULL) {
             backlight(level);
         }
-    } else if (settings_name_steq(name, "prefs", NULL) && len == sizeof(p) &&
+    } else if ((settings_name_steq(name, "prefs2", NULL) ||
+                (old = settings_name_steq(name, "prefs", NULL))) && len == sizeof(p) &&
                read_cb(cb_arg, &p, sizeof(p)) == sizeof(p) && p.speed >= PREF_SPEED_MIN &&
                p.speed <= PREF_SPEED_MAX && p.scroll_px >= PREF_SCROLL_MIN &&
                p.scroll_px <= PREF_SCROLL_MAX) {
-        nexus_prefs = p;
+        /* "prefs" is from before scrolling started as a mouse wheel's: all
+         * but its direction still counts, until "prefs2" is saved. They
+         * load in any order. */
+        static bool have2;
+
+        if (!old) {
+            nexus_prefs = p;
+            have2 = true;
+        } else if (!have2) {
+            p.natural = nexus_prefs.natural;
+            nexus_prefs = p;
+        }
     } else if (settings_name_steq(name, "left", NULL) && len == sizeof(v) &&
                read_cb(cb_arg, &v, sizeof(v)) == sizeof(v)) {
         nexus_left_handed = v != 0;
@@ -3375,7 +3447,7 @@ SETTINGS_STATIC_HANDLER_DEFINE(nexus_ui, "nexus_ui", NULL, ui_settings_set, NULL
 /* --- hooks from the trackpad -------------------------------------------- */
 
 /* What the trackpad asked for, done by ui_work on the UI queue. */
-enum { DO_WAKE, DO_MODE, DO_STRIP, DO_PANEL, DO_DECK, DO_ORIENT, DO_EDIT, DO_LINK };
+enum { DO_WAKE, DO_MODE, DO_STRIP, DO_PANEL, DO_DECK, DO_ORIENT, DO_EDIT, DO_LINK, DO_HOST };
 static atomic_t todo;
 static volatile uint8_t want_mode;
 static volatile bool want_strip;
@@ -3459,6 +3531,10 @@ void ui_deck_changed(void) {
 /* The Bluetooth editor's window changed: its screen, if up, redraws. */
 void ui_link_changed(void) {
     ask(DO_LINK);
+}
+
+void ui_host_changed(void) {
+    ask(DO_HOST);
 }
 
 void ui_panel_touch(uint8_t id, enum ui_touch phase, int16_t x, int16_t y) {
@@ -3580,7 +3656,7 @@ static enum target hit(int x, int y) {
 
 static void save_prefs(void) {
 #if IS_ENABLED(CONFIG_SETTINGS)
-    settings_save_one("nexus_ui/prefs", &nexus_prefs, sizeof(nexus_prefs));
+    settings_save_one("nexus_ui/prefs2", &nexus_prefs, sizeof(nexus_prefs));
     settings_save_one("nexus_ui/dim", &dim_s, sizeof(dim_s));
     settings_save_one("nexus_ui/left", &nexus_left_handed, sizeof(nexus_left_handed));
     settings_save_one("nexus_ui/palm", &nexus_palm_guard, sizeof(nexus_palm_guard));
@@ -3956,6 +4032,25 @@ static void type_touch(enum ui_touch phase, int16_t x, int16_t y) {
     }
 }
 
+/* The app in front on the computer has a page: turn to it, once, when the
+ * app changes. Never off the dial, the game pad or the remote, nor under a
+ * finger, nor while a button is being changed. True if the page changed. */
+static int8_t follow_to = -1;
+
+static bool follow_app(void) {
+    if (follow_to < 0 || pt.down || pick_slot >= 0) {
+        return false;
+    }
+    int to = follow_to;
+
+    follow_to = -1;
+    if (deck_page >= deck_page_count || deck_page == to) {
+        return false;
+    }
+    deck_page = to;
+    return true;
+}
+
 /* Sideways on the shortcut pad: the next page (dir 1) or the one before;
  * right from the first, back to the trackpad. */
 static void deck_turn(int dir) {
@@ -4265,7 +4360,20 @@ static void ui_work_fn(struct k_work *work) {
     if (atomic_test_and_clear_bit(&todo, DO_LINK) && panel && page == PAGE_LINK) {
         draw_link();
     }
+    if (atomic_test_and_clear_bit(&todo, DO_HOST)) {
+        static uint8_t app_page;
+        const struct host_info h = host_now();
+
+        if (h.link && h.page != app_page) {
+            app_page = h.page;
+            follow_to = h.page && h.page <= deck_page_count ? h.page - 1 : -1;
+        }
+        if (panel && page == PAGE_DECK && deck_page < deck_page_count) {
+            deck_status();
+        }
+    }
     if (atomic_test_and_clear_bit(&todo, DO_DECK) && panel && deck) {
+        follow_app(); /* opened: on the app's page */
         draw_deck();
     }
     if (atomic_test_and_clear_bit(&todo, DO_PANEL) && panel) {
@@ -4282,6 +4390,9 @@ static void ui_work_fn(struct k_work *work) {
             continue;
         }
         panel_touch(m.id, m.phase, m.x, m.y);
+    }
+    if (panel && page == PAGE_DECK && follow_app()) {
+        draw_deck();
     }
     if (atomic_test_and_clear_bit(&todo, DO_MODE)) {
         shown_mode = want_mode;

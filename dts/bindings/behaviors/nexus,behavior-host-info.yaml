@@ -1,0 +1,8 @@
+description: |
+  On the NEXUS Touchpad: takes what the dongle says about its computer, the
+  song playing and the shortcut page for the app in front (src/host_info.h).
+  Not for a keymap: the dongle presses it, by the node's name.
+
+compatible: "nexus,behavior-host-info"
+
+include: two_param.yaml

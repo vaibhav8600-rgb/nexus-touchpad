@@ -50,6 +50,7 @@ needed: `python tools/render_hero.py hardware/case/nexus_touchpad_case_v11_4.stl
 | 4e | Jog dial page: scroll, tabs, volume, zoom | done on the glass |
 | 4f | Editable shortcuts: an editor on the glass, or Anastasia UI over USB or Bluetooth | done on the glass |
 | 4g | TV remote page (Android TV keys) and its keyboard | done on the glass |
+| 4h | The song playing, and pages that follow the app in front (through the NEXUS dongle) | new, not yet on the glass |
 | 5 | Bluetooth, battery level, screen and deep sleep | done on the glass |
 | 6 | NEXUS dongle third peripheral (`zmk,input-split`), optional | done on the glass |
 | 7 | The dongle firmware without the dongle: USB, five Bluetooth profiles, the Output screen | done on the glass |
@@ -120,7 +121,7 @@ check SDA (`020`) and SCL (`017`) aren't swapped. Chip answering but no
 | Tap two times | Double click |
 | Hold still ≥ 0.55 s, lift | Right click |
 | Tap, then within 0.25 s touch again nearby and drag | Drag: one press, held until you lift |
-| Drag two fingers | Scroll: content follows the fingers (natural, like the phone app) |
+| Drag two fingers | Scroll, as a mouse wheel: down goes down. Settings > Natural scrolling turns it round, so the content follows the fingers |
 | Flick two fingers | Scroll keeps gliding and slows down; a touch stops it |
 | Spread / pinch two fingers | Zoom in / out (Ctrl + wheel) |
 | Tap two fingers | Right click |
@@ -474,7 +475,7 @@ survives restarts and deep sleep.
 |---|---|
 | Pointer speed | 50-400 counts per 100 px (default `CONFIG_NEXUS_TRACKPAD_SPEED`, 200) |
 | Scroll speed | 40-8 px of finger per notch, right is faster (default `CONFIG_NEXUS_TRACKPAD_SCROLL_PX`, 20) |
-| Natural scrolling | on / off |
+| Natural scrolling | on / off (off: two fingers and the strip scroll as a mouse wheel) |
 | Tap to click | on / off (the strip's middle click too) |
 | Left-handed | the scroll strip on the right edge |
 | Palm guard | ignore touches that land on the bottom edge (above) |
@@ -614,6 +615,26 @@ Settings' Smooth motion evens out the chip's lumpy steps (2, 3, 7 px at a
 steady hand): each report goes two thirds at once, a third with the next,
 ~4.5 ms later on average; it is off unless you turn it on.
 
+**The song, and pages that follow the app.** With the NEXUS companion running
+on a Windows PC (`tools/nexus-host/install.cmd` in the
+[Nexus](https://github.com/vaibhav8600-rgb/Nexus) repo) and the dongle as the
+output:
+
+![The song at the top of the Media page, a long one cut short, and paused](docs/screens/now_playing.png)
+
+- The shortcut pages show the song and artist playing on the PC, top right;
+  grey while paused.
+- The shortcut pad, when open, turns to the page for the app you switch to:
+  VS Code to Developer, Spotify to Media, a browser to Everyday. It turns
+  once per switch, so you can swipe elsewhere; it never opens the pad, never
+  leaves the jog dial, the game pad or the TV remote, and waits for your
+  finger to lift.
+- Which app has which page is `%LOCALAPPDATA%\NEXUS\pages.json` on the PC;
+  `"follow": false` in it turns this off. Only the page's number leaves the
+  PC, never the app's name.
+
+The dongle, the touchpad and the companion all need this version.
+
 **Pairing**: ZMK numbers peripherals in the order they first pair, and the
 NEXUS dashboard shows numbers 0 and 1 as the halves. With the halves already
 paired, power the touchpad on near the dongle and it becomes number 2 by
@@ -689,6 +710,7 @@ src/remote.h                         the TV remote's keys (keys.c sends them)
 src/usb_direct.c                     dongle firmware: where input goes; its USB HID
 src/ble_direct.c                     dongle firmware: five Bluetooth profiles (HID)
 src/ip_usb_gate.c                    stops the touchpad's events to the dongle
+src/host_info.h, src/host_info.c     from the dongle: the song, the app's page (tested)
 src/dial.h                           the jog dial's keys and angle maths
 src/icons.h, src/icons_aa.h          its icons, from tools/gen_icons.py
 config/.../nexus_touchpad_dongle     the NEXUS dongle peripheral build (optional)
