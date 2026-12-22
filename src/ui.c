@@ -216,6 +216,7 @@ enum page { PAGE_CC, PAGE_SETTINGS, PAGE_DECK, PAGE_EDIT, PAGE_LINK, PAGE_OUTPUT
 static uint8_t page;       /* which page of the panel is up */
 static bool deck;          /* the shortcut pad, not the trackpad, is underneath */
 static uint8_t deck_page;  /* its page last shown */
+static uint8_t dash_theme; /* the dashboard's colours and landscape: 0, 1 */
 
 /* How soon the screen dims, the Settings page's choices. */
 static const uint16_t dim_choices[] = {15, 30, 60, 300};
@@ -447,8 +448,9 @@ static void flush(void) {
  * in it. So each pixel goes over SPI once, whatever lies on what, and the
  * page appears finished, top to bottom: never black first, or a tile before
  * its words. comp_h is 0 outside compose: then shapes go straight out.
+ * compose_box does the same for a part of a page, and only that is sent.
  */
-static int comp_y, comp_h;
+static int comp_y, comp_h, comp_x, comp_w;
 static uint16_t page_ms; /* how long the last whole page took, for the dashboard */
 
 static void page_drawn(uint32_t since) {
@@ -456,18 +458,27 @@ static void page_drawn(uint32_t since) {
     LOG_INF("page drawn in %u ms", page_ms);
 }
 
-static void compose(int y, int h, void (*page_fn)(void)) {
-    uint32_t t = k_uptime_get_32();
-
+static void compose_box(int x, int y, int w, int h, void (*page_fn)(void)) {
+    comp_x = x;
+    comp_w = w;
     for (int end = y + h; y < end; y += comp_h) {
         comp_y = y;
         comp_h = MIN(BUF_PX / UI_W, end - y);
         take_buf();
         page_fn();
-        blit(0, y, UI_W, comp_h);
+        for (int r = 0; r < comp_h && w < UI_W; r++) {
+            memmove(buf + r * w, buf + r * UI_W + x, w * sizeof(buf[0]));
+        }
+        blit(x, y, w, comp_h);
     }
     comp_h = 0;
     flush();
+}
+
+static void compose(int y, int h, void (*page_fn)(void)) {
+    uint32_t t = k_uptime_get_32();
+
+    compose_box(0, y, UI_W, h, page_fn);
     if (h == UI_H) {
         page_drawn(t);
     }
@@ -478,9 +489,14 @@ static bool off_band(int y, int h) {
     return comp_h && (y >= comp_y + comp_h || y + h <= comp_y);
 }
 
+/* The same of a box: nor in the part of it that is sent. */
+static bool off_box(int x, int y, int w, int h) {
+    return off_band(y, h) || (comp_h && (x >= comp_x + comp_w || x + w <= comp_x));
+}
+
 /* The w x h box at (x, y), a row at a time from fn (box coordinates). */
 static void paint_rows(int x, int y, int w, int h, row_fn fn, const void *ctx) {
-    if (w <= 0 || h <= 0) {
+    if (w <= 0 || h <= 0 || off_box(x, y, w, h)) {
         return;
     }
     if (comp_h) {
@@ -1918,14 +1934,14 @@ static int slot_at(int x, int y) {
 #define DASH_PAGE (deck_page_count + 4)
 #define ALL_PAGES (deck_page_count + 6) /* the trackpad among them */
 
-/* One dot per page, the one showing white. */
-static void draw_dots(void) {
+/* One dot per page, the one showing lit. */
+static void draw_dots(uint16_t lit, uint16_t bg) {
     /* Picking: one dot per catalog page. */
     int n = pick_slot >= 0 ? deck_page_count : ALL_PAGES;
     int on = pick_slot >= 0 ? deck_page : deck_page + 1, x0 = L->dots_cx - (n - 1) * 7 - 4;
 
     for (int i = 0; i < n; i++) {
-        rrect(x0 + i * 14, DOTS_Y - 4, 8, 8, 64, i == on ? C_WHITE : C_GRAY3, C_BLACK);
+        rrect(x0 + i * 14, DOTS_Y - 4, 8, 8, 64, i == on ? lit : C_GRAY3, bg);
     }
 }
 
@@ -2034,6 +2050,8 @@ static void mu_update(void);
 static void music_release(void);
 static void draw_dash(void);
 static void dash_update(void);
+static void dash_status(void);
+static void dash_sample(void);
 
 static void deck_status(void) {
     if (page == PAGE_DECK && deck_page == MUSIC_PAGE) {
@@ -2041,8 +2059,7 @@ static void deck_status(void) {
         return;
     }
     if (page == PAGE_DECK && deck_page == DASH_PAGE) {
-        draw_status(C_BLACK);
-        dash_update();
+        dash_status();
         return;
     }
     char s[sizeof(home.pill_buf)];
@@ -2432,7 +2449,7 @@ static void draw_pad(void) {
         draw_pad_btn(b);
     }
     draw_pad_captions();
-    draw_dots();
+    draw_dots(C_WHITE, C_BLACK);
     deck_status();
 }
 
@@ -2651,7 +2668,7 @@ static void draw_remote(void) {
         text(c->x - cw / 2, text_y(&font_s, c->y + c->r + 14), cw, AL_CENTER, &font_s, caps[i].s,
              0, C_GRAY, C_BLACK);
     }
-    draw_dots();
+    draw_dots(C_WHITE, C_BLACK);
     deck_status();
 }
 
@@ -3553,7 +3570,7 @@ static void draw_keys(void) {
     for (int i = 0; i < MIN(shown()->n, DECK_KEYS); i++) {
         draw_key(i, false);
     }
-    draw_dots();
+    draw_dots(C_WHITE, C_BLACK);
 }
 
 static void draw_deck(void) {
@@ -3789,6 +3806,9 @@ static int ui_settings_set(const char *name, size_t len, settings_read_cb read_c
     } else if (settings_name_steq(name, "palm", NULL) && len == sizeof(v) &&
                read_cb(cb_arg, &v, sizeof(v)) == sizeof(v)) {
         nexus_palm_guard = v != 0;
+    } else if (settings_name_steq(name, "theme", NULL) && len == sizeof(v) &&
+               read_cb(cb_arg, &v, sizeof(v)) == sizeof(v)) {
+        dash_theme = v & 1;
     } else if (settings_name_steq(name, "smooth", NULL) && len == sizeof(v) &&
                read_cb(cb_arg, &v, sizeof(v)) == sizeof(v)) {
         nexus_smooth_motion = v != 0;
@@ -4522,6 +4542,9 @@ static void pick_work_fn(struct k_work *work) {
 static K_WORK_DELAYABLE_DEFINE(pick_work, pick_work_fn);
 
 static void deck_touch(enum ui_touch phase, int16_t x, int16_t y) {
+    if (dash_shown() && dash_touch(phase, x, y)) {
+        return;
+    }
     switch (phase) {
     case UI_DOWN:
         if (pt.target == T_KEY) {
@@ -4814,6 +4837,7 @@ static void ui_work_fn(struct k_work *work) {
             follow_to = h.page <= deck_page_count ? h.page - 1 : -1;
         }
         clock_show();
+        dash_sample();
         if (panel && page == PAGE_DECK && deck_page == MUSIC_PAGE) {
             mu_update();
         } else if (panel && page == PAGE_DECK && deck_page == DASH_PAGE) {

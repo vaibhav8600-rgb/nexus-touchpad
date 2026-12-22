@@ -26,9 +26,9 @@ static const struct device *const touch = DEVICE_DT_GET(DT_NODELABEL(touch));
  * touchpad's input goes elsewhere, the gate (ip_usb_gate.c) stops the ask. */
 static void ask_work_fn(struct k_work *work) {
     struct host_info h = host_info_get();
-    int n = host_cover_missing(&cover);
+    int n = host_cover_missing(&cover), here = h.fine ? COVER_BLOCKS : h.ready ? COVER_SMALL : 0;
 
-    if (h.link && h.ready && h.cover && h.cover == cover.id && n < COVER_BLOCKS) {
+    if (h.link && h.cover && h.cover == cover.id && n < here) {
         input_report(touch, INPUT_EV_MSC, HOST_ASK, (uint32_t)h.cover << 16 | n, false, K_NO_WAIT);
         k_work_schedule(k_work_delayable_from_work(work), K_MSEC(ASK_MS));
     }
@@ -58,7 +58,7 @@ void host_info_forget(void) {
 const struct host_cover *host_info_cover(void) {
     uint16_t id = host_info_get().cover;
 
-    return id && id == cover.id && host_cover_missing(&cover) == COVER_BLOCKS ? &cover : NULL;
+    return id && id == cover.id && host_cover_px(&cover) ? &cover : NULL;
 }
 
 /* Seconds since h was right. */
@@ -123,12 +123,16 @@ static int on_pressed(struct zmk_behavior_binding *binding,
     return ZMK_BEHAVIOR_OPAQUE;
 }
 
-/* A block of the cover. */
+/* A block of the cover: to tp_host, or to tp_c1 and on (host_info.h). */
 static int on_released(struct zmk_behavior_binding *binding,
                        struct zmk_behavior_binding_event event) {
-    if (host_cover_take(&cover, event.position, binding->param1, binding->param2)) {
+    const char *to = binding->behavior_dev;
+    uint32_t n = event.position + (to[3] == 'c' ? (to[4] - '0') * 256 : 0);
+
+    if (host_cover_take(&cover, n, binding->param1, binding->param2)) {
         ui_host_changed();
-    } else {
+    }
+    if (host_cover_missing(&cover) < COVER_BLOCKS) {
         k_work_reschedule(&ask_work, K_MSEC(ASK_MS));
     }
     return ZMK_BEHAVIOR_OPAQUE;
@@ -139,5 +143,8 @@ static const struct behavior_driver_api host_info_api = {
     .binding_released = on_released,
 };
 
-BEHAVIOR_DT_INST_DEFINE(0, NULL, NULL, NULL, NULL, POST_KERNEL,
-                        CONFIG_KERNEL_INIT_PRIORITY_DEFAULT, &host_info_api);
+#define HOST_INFO_INST(n)                                                                      \
+    BEHAVIOR_DT_INST_DEFINE(n, NULL, NULL, NULL, NULL, POST_KERNEL,                            \
+                            CONFIG_KERNEL_INIT_PRIORITY_DEFAULT, &host_info_api);
+
+DT_INST_FOREACH_STATUS_OKAY(HOST_INFO_INST)

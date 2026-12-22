@@ -50,6 +50,7 @@ struct mu_text {
 static struct {
     struct host_info h; /* as drawn */
     const struct host_cover *cover;
+    uint8_t cov_px; /* how sharp: its picture's side */
     struct rgb acc, hue;
     char title[HOST_TEXT + 3], artist[HOST_TEXT + 3], album[HOST_TEXT + 3];
     char gone[12], len[12], clock[10], date[12], pct[8];
@@ -127,20 +128,26 @@ static void mu_record(int x, int y, void *p, struct rgb *c) {
     }
 }
 
-/* Row py of the cover as drawn, into mu.cov_row: the two rows of it around
+/* Before a run of rows: the cover may be another by now. */
+static void cover_begin(void) {
+    mu.row_at[0] = mu.row_at[1] = mu.cov_y = -1;
+}
+
+/* Row py of the cover drawn n x n, into mu.cov_row: the two rows of it around
  * py blended, then stretched. Before a cover comes: its colours and a note. */
-static void cover_row(int py) {
-    int n = MU->cov, step = COVER_PX * 65536 / n, at = step / 2 - 32768; /* 1/65536 px */
-    uint8_t(*out)[3] = mu.cov_row, mix[COVER_PX + 1][3];
+static void cover_row(int n, int py) {
+    int side = mu.cov_px, step = side * 65536 / n, at = step / 2 - 32768; /* 1/65536 px */
+    static uint8_t mix[COVER_PX + 1][3]; /* not on the stack: it is deep enough here */
+    uint8_t(*out)[3] = mu.cov_row;
 
     mu.cov_y = py;
     if (!mu.cover) {
         static const struct shortcut none;
-        const struct key_look k = {.s = &none, .bits = deck_icon(ICON_MUSIC), .isz = 72};
-        int iy = py - (n - 72) / 2;
+        const struct key_look k = {.s = &none, .bits = deck_icon(ICON_MUSIC), .isz = n * 7 / 16};
+        int iy = py - (n - k.isz) / 2;
 
         for (int px = 0; px < n; px++) {
-            int ix = px - (n - 72) / 2;
+            int ix = px - (n - k.isz) / 2;
             struct rgb c = mu.acc;
             uint16_t ink;
 
@@ -154,23 +161,23 @@ static void cover_row(int py) {
         }
         return;
     }
-    int sy = CLAMP((2 * py + 1) * COVER_PX * 128 / n - 128, 0, (COVER_PX - 1) * 256);
-    int cy = sy >> 8, fy = sy & 255, r[2] = {cy, MIN(cy + 1, COVER_PX - 1)};
+    int sy = CLAMP((2 * py + 1) * side * 128 / n - 128, 0, (side - 1) * 256);
+    int cy = sy >> 8, fy = sy & 255, r[2] = {cy, MIN(cy + 1, side - 1)};
 
     for (int i = 0; i < 2; i++) {
         if (mu.row_at[r[i] & 1] != r[i]) {
-            host_cover_row(mu.cover, r[i], mu.row[r[i] & 1]);
+            host_cover_row(mu.cover, side, r[i], mu.row[r[i] & 1]);
             mu.row_at[r[i] & 1] = r[i];
         }
     }
     const uint8_t *t = mu.row[r[0] & 1][0], *b = mu.row[r[1] & 1][0];
 
-    for (int i = 0; i < COVER_PX * 3; i++) {
+    for (int i = 0; i < side * 3; i++) {
         mix[i / 3][i % 3] = (t[i] * (256 - fy) + b[i] * fy) >> 8;
     }
-    memcpy(mix[COVER_PX], mix[COVER_PX - 1], 3);
+    memcpy(mix[side], mix[side - 1], 3);
     for (int px = 0; px < n; px++, at += step) {
-        int x = CLAMP(at, 0, (COVER_PX - 1) * 65536), f = x >> 8 & 255;
+        int x = CLAMP(at, 0, (side - 1) * 65536), f = x >> 8 & 255;
         const uint8_t *l = mix[x >> 16];
 
         out[px][0] = l[0] + ((l[3] - l[0]) * f >> 8);
@@ -187,7 +194,7 @@ static void mu_cover(int x, int y, void *p, struct rgb *c) {
     int a = rr_cover(px, py, MU->cov, MU->cov, COV_R * 16) * 16;
 
     if (mu.cov_y != py) {
-        cover_row(py);
+        cover_row(MU->cov, py);
     }
     const uint8_t *v = mu.cov_row[px];
 
@@ -443,7 +450,7 @@ static void mu_box(int x0, int y0, int w, int h) {
     int rows = MIN(h, BUF_PX / w);
 
     wall_for(mu.h.hue);
-    mu.row_at[0] = mu.row_at[1] = mu.cov_y = -1;
+    cover_begin();
     for (int r0 = 0; r0 < h; r0 += rows) {
         int nr = MIN(rows, h - r0);
 
@@ -480,7 +487,7 @@ static void mu_box(int x0, int y0, int w, int h) {
             if (y >= mid && y < mid_end) {
                 x = MAX(m->cov_x, x0);
                 if (x < MIN(m->cov_x + cov, end)) {
-                    cover_row(y - m->cov_y);
+                    cover_row(cov, y - m->cov_y);
                     pack_row(&mu.cov_row[x - m->cov_x], y, x, MIN(m->cov_x + cov, end) - x,
                              out + x - x0);
                 }
@@ -535,6 +542,10 @@ static void mu_load(void) {
     mu.acc = rgb_of(h.accent);
     mu.hue = rgb_of(h.hue);
     mu.cover = h.cover ? host_info_cover() : NULL;
+    mu.cov_px = mu.cover ? host_cover_px(mu.cover) : 0;
+    if (!mu.cov_px) {
+        mu.cover = NULL; /* another song's began between the two */
+    }
     mu.h = h;
 }
 
@@ -554,7 +565,7 @@ static void mu_update(void) {
     char title[sizeof(mu.title)], artist[sizeof(mu.artist)], album[sizeof(mu.album)];
     char gone[sizeof(mu.gone)], len[sizeof(mu.len)], clock[sizeof(mu.clock)];
     char date[sizeof(mu.date)];
-    int fill_ = mu.fill, vol = mu.vol, bat = mu.bat;
+    int px = mu.cov_px, fill_ = mu.fill, vol = mu.vol, bat = mu.bat;
     bool plug = mu.plugged;
 
     strcpy(title, mu.title);
@@ -569,7 +580,7 @@ static void mu_update(void) {
         mu_box(0, 0, UI_W, UI_H); /* every glow is another colour */
         return;
     }
-    if (cover != mu.cover || was.cover != mu.h.cover) {
+    if (cover != mu.cover || px != mu.cov_px || was.cover != mu.h.cover) {
         mu_box(m->cov_x, m->cov_y, m->cov, m->cov);
     }
     if (strcmp(title, mu.title) || strcmp(artist, mu.artist) || strcmp(album, mu.album)) {

@@ -10,13 +10,15 @@
  *     position 0x10 + n: the artist's
  *     position 0x30 + n: the album's
  *     position 0x40 + n: those of the weather's place, 16 at most
+ *     position 0x50 + n: those of the computer's name, 16 at most
  *     position 0x21:     seconds into the song and its length (0: unknown),
  *                        16 bits each; the time of day in seconds, 17 bits
  *                        (all ones: unknown), and the volume in the top byte
  *                        (0-100, 255: unknown).
  *     position 0x22:     the cover's number (0: none) and the controls'
  *                        colour; the colour behind them, and bit 16 when the
- *                        dongle has the cover to give. Colours are RGB565.
+ *                        dongle has the small cover to give, bit 17 the large
+ *                        one. Colours are RGB565.
  *     position 0x23:     the processor's load and the memory used, 0-100, a
  *                        byte each (255: unknown), and the memory free in
  *                        tenths of a GB (0: unknown); the date in days since
@@ -25,13 +27,19 @@
  *     position 0x24:     the temperature, the day's high and its low in
  *                        degrees C, a signed byte each (-128: no weather), and
  *                        the sky (enum host_sky, + SKY_NIGHT).
+ *     position 0x25:     minutes since the computer started (0: unknown); its
+ *                        network's traffic in tenths of a KB/s, 24 bits (all
+ *                        ones: unknown), and how full its disk is, 0-100
+ *                        (255: unknown).
  *     position 0x20:     what came before is whole. First byte: bit 0 a
  *                        companion is talking, bit 1 playing (0: paused).
  *                        Second byte: the page, from 1, or 0 for none.
  *
- * The cover comes when the touchpad asks for it (HOST_ASK), as releases of
- * the behavior: position is the block, 0 to 255, its 8 bytes 4 x 4 pixels of
- * BC1, 64 x 64 in all. What gets lost is asked for again.
+ * The cover comes when the touchpad asks for it (HOST_ASK), as releases: a
+ * block each, 8 bytes, 4 x 4 pixels of BC1. First 64 x 64 pixels, to have
+ * something to show, then 128 x 128. A position goes up to 255, so blocks 256
+ * and on come to behaviors of their own, tp_c1 to tp_c4, 256 each. What gets
+ * lost is asked for again.
  *
  * No Zephyr here: tests/host_info_test.c runs it on a computer.
  */
@@ -71,6 +79,7 @@ struct host_info {
     char artist[HOST_TEXT];
     char album[HOST_TEXT];
     char place[HOST_PLACE];
+    char name[HOST_PLACE];
     bool link, playing;
     uint8_t page; /* from 1; 0: none */
     uint8_t volume;
@@ -78,19 +87,25 @@ struct host_info {
     uint32_t clock;
     uint32_t at; /* k_uptime_get_32() when pos and clock were right */
     uint16_t cover, accent, hue;
-    bool ready;
+    bool ready, fine; /* the dongle has the small cover; the large one too */
     uint8_t cpu, mem;  /* percent */
     uint16_t mem_free; /* tenths of a GB */
     uint32_t day;      /* since 1970, when clock was right */
     uint8_t out;
     int8_t temp, high, low;
     uint8_t sky;
+    uint32_t up;  /* minutes the computer has been on */
+    uint32_t net; /* tenths of a KB/s */
+    uint8_t disk; /* percent full */
 };
+
+#define HOST_NET_NONE 0xFFFFFF
 
 #define HOST_NOTHING                                                                           \
     {                                                                                          \
         .volume = HOST_VOLUME_NONE, .clock = HOST_CLOCK_NONE, .cpu = HOST_LOAD_NONE,           \
-        .mem = HOST_LOAD_NONE, .temp = HOST_TEMP_NONE                                          \
+        .mem = HOST_LOAD_NONE, .temp = HOST_TEMP_NONE, .net = HOST_NET_NONE,                   \
+        .disk = HOST_LOAD_NONE                                                                 \
     }
 
 /* The time of day in seconds at uptime `now`, or HOST_CLOCK_NONE; and the
@@ -123,8 +138,10 @@ static inline struct host_date host_date(uint32_t day) {
                               .wday = (day + 4) % 7};
 }
 
-#define COVER_PX 64
-#define COVER_BLOCKS (COVER_PX * COVER_PX / 16)
+#define COVER_SMALL_PX 64
+#define COVER_PX 128
+#define COVER_SMALL (COVER_SMALL_PX * COVER_SMALL_PX / 16)
+#define COVER_BLOCKS (COVER_SMALL + COVER_PX * COVER_PX / 16)
 
 struct host_cover {
     uint16_t id; /* whose blocks these are; 0: nobody's */
@@ -134,15 +151,22 @@ struct host_cover {
 
 /* The first block missing, or COVER_BLOCKS: the cover is whole. */
 static inline int host_cover_missing(const struct host_cover *c) {
-    for (int n = 0; n < COVER_BLOCKS; n++) {
-        if (!(c->got[n / 32] >> (n % 32) & 1)) {
-            return n;
+    for (int i = 0; i < COVER_BLOCKS / 32; i++) {
+        if (~c->got[i]) {
+            return i * 32 + __builtin_ctz(~c->got[i]);
         }
     }
     return COVER_BLOCKS;
 }
 
-/* One block in. True when it was the last one missing. */
+/* The larger of its pictures that is whole, as its side in px; 0: neither. */
+static inline int host_cover_px(const struct host_cover *c) {
+    int n = host_cover_missing(c);
+
+    return n == COVER_BLOCKS ? COVER_PX : n >= COVER_SMALL ? COVER_SMALL_PX : 0;
+}
+
+/* One block in. True when it was the last one missing of either picture. */
 static inline bool host_cover_take(struct host_cover *c, uint32_t n, uint32_t p1, uint32_t p2) {
     if (!c->id || n >= COVER_BLOCKS || (c->got[n / 32] >> (n % 32) & 1)) {
         return false;
@@ -151,14 +175,19 @@ static inline bool host_cover_take(struct host_cover *c, uint32_t n, uint32_t p1
         c->bc1[n][i] = p1 >> (8 * i);
         c->bc1[n][4 + i] = p2 >> (8 * i);
     }
+
+    int had = host_cover_px(c);
+
     c->got[n / 32] |= 1u << (n % 32);
-    return host_cover_missing(c) == COVER_BLOCKS;
+    return host_cover_px(c) != had;
 }
 
-/* Row y of the cover, 8 bits a channel. */
-static inline void host_cover_row(const struct host_cover *c, int y, uint8_t out[COVER_PX][3]) {
-    for (int b = 0; b < COVER_PX / 4; b++) {
-        const uint8_t *q = c->bc1[y / 4 * (COVER_PX / 4) + b];
+/* Row y of the picture that is px wide, 8 bits a channel. */
+static inline void host_cover_row(const struct host_cover *c, int px, int y, uint8_t (*out)[3]) {
+    const uint8_t(*from)[8] = c->bc1 + (px == COVER_PX ? COVER_SMALL : 0);
+
+    for (int b = 0; b < px / 4; b++) {
+        const uint8_t *q = from[y / 4 * (px / 4) + b];
         uint8_t pal[4][3], pick = q[4 + y % 4];
 
         for (int e = 0; e < 2; e++) {
@@ -200,6 +229,7 @@ static inline bool host_info_take(struct host_info *in, uint32_t position, uint3
         in->accent = p1 >> 16;
         in->hue = p2;
         in->ready = p2 >> 16 & 1;
+        in->fine = p2 >> 17 & 1;
     }
     if (position == 0x23) {
         in->cpu = p1;
@@ -213,6 +243,11 @@ static inline bool host_info_take(struct host_info *in, uint32_t position, uint3
         in->high = p1 >> 8;
         in->low = p1 >> 16;
         in->sky = p1 >> 24;
+    }
+    if (position == 0x25) {
+        in->up = p1;
+        in->net = p2 & 0xFFFFFF;
+        in->disk = p2 >> 24;
     }
 
     char *to = NULL;
@@ -232,6 +267,10 @@ static inline bool host_info_take(struct host_info *in, uint32_t position, uint3
         to = in->place;
         size = HOST_PLACE;
         break;
+    case 0x50:
+        to = in->name;
+        size = HOST_PLACE;
+        break;
     }
     if (to && n < size / 8) {
         for (int i = 0; i < 4; i++) {
@@ -248,7 +287,7 @@ static inline bool host_info_take(struct host_info *in, uint32_t position, uint3
 struct host_info host_info_get(void);
 /* The dongle is gone, and what it said with it: all but the time. */
 void host_info_forget(void);
-/* The song's cover, or NULL until it is whole. */
+/* The song's cover, or NULL until one of its pictures is whole. */
 const struct host_cover *host_info_cover(void);
 /* The touchpad has just asked for this: so until the computer says. */
 void host_info_play(bool playing);

@@ -485,7 +485,8 @@ title, artist and album, how far it is, back, play and next, and the PC's volume
 whole screen takes its colours from the cover. (The two covers in the picture
 were drawn for it.)
 
-- The colours come at once and the cover a few seconds later: it travels in
+- The colours come at once, the cover after some two seconds, and a sharper
+  one, four times the pixels, takes its place some seven later: it travels in
   small pieces over the keyboard's own radio link, and stands aside while the
   pointer is moving.
 - The volume follows the finger from where it was, 2% a step, as Windows
@@ -503,21 +504,27 @@ media keys do; the volume bar then rests in the middle and springs back.
 
 ### Dashboard
 
-![The time on the trackpad, and the dashboard upright and on its side](docs/screens/dashboard.png)
+![The dashboard in its two themes, upright and on its side](docs/screens/dashboard.png)
 
 The last page; or tap the battery in the control center, or the time on a
 shortcut page or the music screen.
 
-| Card | Shows | From |
-|---|---|---|
-| Time | the time, the day and the date | the PC, once; the touchpad counts on |
-| Weather | now, the sky, the day's high / low in °C, the place | the PC, for the city you set |
-| CPU, Memory | how busy the PC is, how much memory is used and free | the PC, every three seconds |
-| Touchpad | battery (`+`: plugged in), time since it started, its own free memory, how long the last whole page took to draw | itself |
-| Connection | where the input goes and whether that link is up; where the dongle sends the keys; whether the PC's companion is heard | itself and the dongle |
+| Card | Shows | From | A tap |
+|---|---|---|---|
+| Time and weather | the time and date; now, the sky, the place, the day's high and low in °C | the PC, the time once: the touchpad counts on; the weather for the city you set | the other theme, violet or teal: kept |
+| CPU, RAM | how busy the PC is, how much memory is used and free, and both over the last two minutes | the PC, every three seconds | |
+| Connected to | the PC's name; a green dot while its companion is heard | the PC | |
+| Connection | where the input goes, or what is wrong with that link; where the dongle sends the keys | itself and the dongle | |
+| Shortcuts | | | the shortcut pages, the music screen, the game pad, Settings |
+| Playing | the song, its cover and how far it is | the PC | the music screen; back, play, next |
+| The strip | how long the PC has been on, its disk, its network's traffic; the touchpad's own temperature | the PC, itself | the other strip: the touchpad's battery (`+`: plugged in), time on, free memory, and how long the last whole page took to draw |
 
-What nobody has said is a dash, never a guess. Once a second the lines that
-read differently are drawn again, and nothing else.
+What nobody has said is a dash, never a guess: Windows has no temperature to
+give without administrator rights, so the one there is the touchpad's chip's.
+A graph's scale fits what it shows; the number over it says how much. Once a
+second the parts that read differently are drawn again, and nothing else.
+
+Both landscapes are made by `tools/gen_dash.py`, not photographs.
 
 The PC's part needs the NEXUS companion and the dongle
 ([below](#with-the-nexus-dongle-optional)). For the weather, put
@@ -552,8 +559,8 @@ slider stops at 15%, so it can't black the screen out; even then the control
 center still answers to touch, so pulling it down and sliding up works in
 the dark.
 
-The text is Aileron Regular (public domain), rendered at 13, 17, 20, 34 and
-60 px into `src/font_aa.h` by `tools/gen_font.py` (needs Pillow); no graphics
+The text is Aileron Regular (public domain), rendered at 11, 13, 17, 20, 26, 34
+and 46 px into `src/font_aa.h` by `tools/gen_font.py` (needs Pillow); no graphics
 library.
 
 **Speed.** A whole page is put together a band of rows at a time in memory,
@@ -701,7 +708,8 @@ output:
 - Which app has which page is `%LOCALAPPDATA%\NEXUS\pages.json` on the PC;
   `"follow": false` in it turns this off. Only the page's number leaves the
   PC, never the app's name.
-- The [dashboard](#dashboard) shows the time, the PC's load and the weather.
+- The [dashboard](#dashboard) shows the time, the PC's load, name, disk and
+  network, the song and the weather.
 - The [music screen](#music) shows the song's cover, its place and the PC's
   volume. The cover is made small on the PC and goes to the dongle and the
   touchpad, nowhere else.
@@ -786,6 +794,7 @@ src/ip_usb_gate.c                    stops the touchpad's events to the dongle
 src/host_info.h, src/host_info.c     from the dongle: the song, the time, the weather, the app's page (tested)
 src/ui_music.c, src/music.h          the music screen (in ui.c), its keys (keys.c sends them)
 src/ui_dash.c                        the dashboard (in ui.c)
+src/dash_aa.h                        its landscapes and icons, from tools/gen_dash.py
 src/dial.h                           the jog dial's keys and angle maths
 src/icons.h, src/icons_aa.h          its icons, from tools/gen_icons.py
 config/.../nexus_touchpad_dongle     the NEXUS dongle peripheral build (optional)
