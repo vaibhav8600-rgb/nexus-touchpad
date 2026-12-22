@@ -441,7 +441,9 @@ static void card_row(int y, int w, uint16_t *out, const void *ctx) {
     }
     for (int x = 0; k->curve && y >= k->h - DA_GRAPH - 8 && x < w; x++) {
         int at = k->curve[x], d = y * 16 + 8 - at;
-        int lean = abs(k->curve[MIN(x + 1, w - 1)] - k->curve[MAX(x - 1, 0)]) / 2;
+        int from = k->curve[MAX(x - 1, 0)], to = k->curve[MIN(x + 1, w - 1)];
+        /* Where the readings begin there is nothing to lean from. */
+        int lean = from == INT16_MAX || to == INT16_MAX ? 0 : abs(to - from) / 2;
 
         if (at == INT16_MAX || d <= -20 - lean) {
             continue;
