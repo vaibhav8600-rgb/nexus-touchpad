@@ -22,6 +22,13 @@ struct host_info host_info_get(void) {
     return h;
 }
 
+void host_info_forget(void) {
+    k_spinlock_key_t key = k_spin_lock(&lock);
+
+    whole = (struct host_info){.link = false};
+    k_spin_unlock(&lock, key);
+}
+
 static int on_pressed(struct zmk_behavior_binding *binding,
                       struct zmk_behavior_binding_event event) {
     if (host_info_take(&coming, event.position, binding->param1, binding->param2)) {

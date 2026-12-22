@@ -523,7 +523,7 @@ def settings():
         label(g1, g1[1] + r * SROW_H, 14, t)
         hslider(r, v)
     rrect(g2[0], g2[1], g2[2], g2[3], 192, C_TILE, C_BLACK)
-    for r, (t, on) in enumerate((("Natural scrolling", True), ("Tap to click", True),
+    for r, (t, on) in enumerate((("Natural scrolling", False), ("Tap to click", True),
                                  ("Left-handed", LEFT), ("Palm guard", True),
                                  ("Smooth motion", False))):
         if r:

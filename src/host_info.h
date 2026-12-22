@@ -54,8 +54,11 @@ static inline bool host_info_take(struct host_info *in, uint32_t position, uint3
 #ifdef CONFIG_NEXUS_BEHAVIOR_HOST_INFO
 /* The last whole message. ui_host_changed() (ui.h) says there is a new one. */
 struct host_info host_info_get(void);
+/* The dongle is gone, and what it said with it. */
+void host_info_forget(void);
 #else
 static inline struct host_info host_info_get(void) {
     return (struct host_info){.link = false};
 }
+static inline void host_info_forget(void) {}
 #endif

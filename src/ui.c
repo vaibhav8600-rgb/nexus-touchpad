@@ -1692,17 +1692,16 @@ static void draw_dots(void) {
     }
 }
 
-/* s cut to w px, ending in "..." if it was longer. */
-static void fit(char *out, size_t len, const struct aa_font *f, const char *s, int w) {
+/* Cuts s to w px, ending it in "..." (s has room for three more). */
+static void fit(char *s, const struct aa_font *f, int w) {
     size_t n = strlen(s);
 
-    snprintf(out, len, "%s", s);
-    while (n && text_w(f, out, 0) > w) {
+    while (n && text_w(f, s, 0) > w) {
         n--;
-        while (n && s[n - 1] == ' ') {
-            n--; /* no space before the dots */
+        while (n && strchr(" -,(", s[n - 1])) {
+            n--; /* no space or dash before the dots */
         }
-        snprintf(out, len, "%.*s...", (int)n, s);
+        strcpy(s + n, "...");
     }
 }
 
@@ -1718,30 +1717,36 @@ static struct host_info host_now(void) {
 
 /* The right half of a shortcut page's top: the song over its artist, or on
  * its side, where there is no height for two lines, beside it. Grey while
- * paused; cleared when there is none, or not to show it. */
+ * paused; cleared when there is none, or not to show it. Each line clears
+ * its own box and only the rest is filled, so a redraw doesn't flicker. */
 static void draw_now_playing(bool show) {
     const struct host_info h = host_now();
     int x = 20 + text_w(&font_m, deck_pages[deck_page].name, 0) + 16;
-    int w = UI_W - 16 - x, y = text_y(&font_s, 21);
+    int w = UI_W - 16 - x, y = text_y(&font_s, 21), end = DK_Y;
     bool two = h.artist[0] && !UI_LANDSCAPE;
-    char all[2 * HOST_TEXT + 3], s[sizeof(all) + 3];
+    char s[2 * HOST_TEXT + 6];
 
-    if (w < 40) {
-        return; /* a page with a long name of its own */
-    }
-    fill(x, y, w, DK_Y - y, C_BLACK);
     if (!show || !h.title[0]) {
+        fill(x, y, w, end - y, C_BLACK);
         return;
     }
-    snprintf(all, sizeof(all), "%s%s%s", h.title, h.artist[0] && !two ? " - " : "",
-             two ? "" : h.artist);
-    fit(s, sizeof(s), &font_s, all, w);
-    text(x, text_y(&font_s, two ? 21 : 24), w, AL_RIGHT, &font_s, s, 0,
-         h.playing ? C_WHITE : C_GRAY, C_BLACK);
-    if (two) {
-        fit(s, sizeof(s), &font_s, h.artist, w);
-        text(x, text_y(&font_s, 37), w, AL_RIGHT, &font_s, s, 0, C_GRAY, C_BLACK);
+    int at = text_y(&font_s, two ? 21 : 24);
+
+    strcpy(s, h.title); /* s holds both, a dash and the dots */
+    if (h.artist[0] && !two) {
+        strcat(strcat(s, " - "), h.artist);
     }
+    fit(s, &font_s, w);
+    fill(x, y, w, at - y, C_BLACK);
+    text(x, at, w, AL_RIGHT, &font_s, s, 0, h.playing ? C_WHITE : C_GRAY, C_BLACK);
+    at += font_s.height;
+    if (two) {
+        strcpy(s, h.artist);
+        fit(s, &font_s, w);
+        text(x, at, w, AL_RIGHT, &font_s, s, 0, C_GRAY, C_BLACK);
+        at += font_s.height;
+    }
+    fill(x, at, w, end - at, C_BLACK);
 }
 
 /* The top of a page of the pad: the low-battery warning, where the
@@ -1751,7 +1756,12 @@ static void deck_status(void) {
     char s[sizeof(home.pill_buf)];
     bool warn = pill_now(MODE_IDLE, s, sizeof(s));
 
-    fill(PILL_X, PILL_Y, PILL_W, PILL_H, C_BLACK); /* a warning that went */
+    static bool warned;
+
+    if (warned && !warn) {
+        fill(PILL_X, PILL_Y, PILL_W, PILL_H, C_BLACK);
+    }
+    warned = warn;
     if (page == PAGE_DECK && deck_page < deck_page_count && pick_slot < 0) {
         text(20, text_y(&font_m, 22), text_w(&font_m, deck_pages[deck_page].name, 0), AL_LEFT,
              &font_m, deck_pages[deck_page].name, 0, C_WHITE, C_BLACK);
@@ -3173,9 +3183,12 @@ static bool dial_touch(uint8_t id, enum ui_touch phase, int16_t x, int16_t y) {
     return true;
 }
 
+static bool follow_app(void);
+
 static void draw_deck(void) {
     uint32_t t = k_uptime_get_32();
 
+    follow_app(); /* first, so the pad opens on the app's page */
     if (deck_page == DIAL_PAGE) {
         draw_dial();
         return;
@@ -3224,6 +3237,10 @@ static void draw_deck(void) {
 /* --- status events -------------------------------------------------------- */
 
 static void status_work_fn(struct k_work *work) {
+    if (!dongle_link_up()) {
+        /* It may come back on another computer, one that says nothing. */
+        host_info_forget();
+    }
     if (!ready) {
         return;
     }
@@ -4364,16 +4381,16 @@ static void ui_work_fn(struct k_work *work) {
         static uint8_t app_page;
         const struct host_info h = host_now();
 
-        if (h.link && h.page != app_page) {
+        /* No page is no news: the dongle hasn't heard from the computer. */
+        if (h.page && h.page != app_page) {
             app_page = h.page;
-            follow_to = h.page && h.page <= deck_page_count ? h.page - 1 : -1;
+            follow_to = h.page <= deck_page_count ? h.page - 1 : -1;
         }
         if (panel && page == PAGE_DECK && deck_page < deck_page_count) {
             deck_status();
         }
     }
     if (atomic_test_and_clear_bit(&todo, DO_DECK) && panel && deck) {
-        follow_app(); /* opened: on the app's page */
         draw_deck();
     }
     if (atomic_test_and_clear_bit(&todo, DO_PANEL) && panel) {
@@ -4391,7 +4408,7 @@ static void ui_work_fn(struct k_work *work) {
         }
         panel_touch(m.id, m.phase, m.x, m.y);
     }
-    if (panel && page == PAGE_DECK && follow_app()) {
+    if (panel && deck && page == PAGE_DECK && follow_app()) {
         draw_deck();
     }
     if (atomic_test_and_clear_bit(&todo, DO_MODE)) {

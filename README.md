@@ -628,7 +628,8 @@ output:
   VS Code to Developer, Spotify to Media, a browser to Everyday. It turns
   once per switch, so you can swipe elsewhere; it never opens the pad, never
   leaves the jog dial, the game pad or the TV remote, and waits for your
-  finger to lift.
+  finger to lift. The taskbar, Start and File Explorer leave the page as
+  it is.
 - Which app has which page is `%LOCALAPPDATA%\NEXUS\pages.json` on the PC;
   `"follow": false` in it turns this off. Only the page's number leaves the
   PC, never the app's name.
