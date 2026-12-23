@@ -4,7 +4,7 @@
  */
 #pragma once
 
-enum music_key { MUSIC_PREV, MUSIC_PLAY, MUSIC_NEXT, MUSIC_KEYS };
+enum music_key { MUSIC_PREV, MUSIC_PLAY, MUSIC_NEXT, MUSIC_SHUFFLE, MUSIC_REPEAT, MUSIC_KEYS };
 
 /* Tap a media key, on the shortcut pad's key thread: returns at once. */
 void music_key(enum music_key k);

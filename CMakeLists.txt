@@ -8,7 +8,7 @@ if(CONFIG_NEXUS_TRACKPAD OR CONFIG_NEXUS_INPUT_PROCESSOR_KEYS)
   zephyr_library_compile_options(-O2)
   zephyr_library_sources_ifdef(CONFIG_NEXUS_TRACKPAD src/trackpad.c src/gestures.c)
   zephyr_library_sources_ifdef(CONFIG_NEXUS_TOUCHPAD_UI src/ui.c src/shortcuts.c src/keys.c
-                               src/deck.c src/deck_text.c)
+                               src/deck.c src/deck_text.c src/watch.c)
   zephyr_library_sources_ifdef(CONFIG_NEXUS_TOUCHPAD_EDITOR_BLE src/editor_ble.c)
   zephyr_library_sources_ifdef(CONFIG_NEXUS_TOUCHPAD_USB_DIRECT src/usb_direct.c)
   zephyr_library_sources_ifdef(CONFIG_NEXUS_TOUCHPAD_BLE_DIRECT src/ble_direct.c)

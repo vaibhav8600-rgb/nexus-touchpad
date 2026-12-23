@@ -87,6 +87,9 @@ static void lines(void) {
     CHECK(!strcmp(pc.album, "Kind of Blue") && strlen(pc.name) == HOST_PLACE - 1);
     CHECK(pc.playing && pc.page == 4 && pc.pos == 84 && pc.len == 232 && pc.volume == 55);
     CHECK(say("W 4\n", 1000) == HEARD);
+    CHECK(say("R 157 23\n", 1000) == HEARD_NEWS && pc.mem_all == 157);
+    CHECK(pc.modes == 23 && pc.modes >> HOST_REPEAT_AT == HOST_REPEAT_ONE);
+    CHECK(say("R 157 23\nR 1 32\nR 9\n", 1000) == HEARD && pc.mem_all == 157 && pc.modes == 23);
 
     /* The place in the song and the time stay together on the way. */
     CHECK(say("P 0\n", 11000) == HEARD_NEWS && pc.pos == 94 && !pc.playing);
@@ -145,7 +148,8 @@ int main(void) {
 
     send(&in, 0x00, "So What");
     send(&in, 0x10, "Miles Davis");
-    CHECK(host_info_take(&in, 0x20, 3 | 4 << 8, 0));
+    CHECK(host_info_take(&in, 0x20, 3 | 4 << 8 | 23 << 16, 157));
+    CHECK(in.modes == 23 && in.mem_all == 157 && in.page == 4);
     CHECK(!strcmp(in.title, "So What") && !strcmp(in.artist, "Miles Davis"));
     CHECK(in.link && in.playing && in.page == 4);
 
