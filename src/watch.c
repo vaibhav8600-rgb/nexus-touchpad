@@ -26,16 +26,18 @@ LOG_MODULE_REGISTER(watch, LOG_LEVEL_INF);
  * what it leaves behind (its USB was running) could stop that first start: a
  * blank screen, or one that froze later. It begins with the reset button, as
  * a flash does, so after that button there is one real restart, before
- * anything else runs. That restart sets SREQ: never a second one.
+ * anything else runs.
+ *
+ * The button's flag is cleared first, or it would restart for ever: a restart
+ * does not clear it, and SREQ cannot tell the second start from the first,
+ * the chip's own start-up code (errata 136) drops it while the flag is set.
  */
 static int clean_start(void) {
 #if IS_ENABLED(CONFIG_SOC_SERIES_NRF52X)
-    uint32_t why = NRF_POWER->RESETREAS; /* adds up until it is cleared */
-
-    if ((why & POWER_RESETREAS_RESETPIN_Msk) && !(why & POWER_RESETREAS_SREQ_Msk)) {
+    if (NRF_POWER->RESETREAS & POWER_RESETREAS_RESETPIN_Msk) {
+        NRF_POWER->RESETREAS = UINT32_MAX; /* a one clears */
         NVIC_SystemReset();
     }
-    NRF_POWER->RESETREAS = why; /* a one clears */
 #endif
     return 0;
 }
