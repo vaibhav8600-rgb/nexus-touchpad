@@ -50,9 +50,9 @@ needed: `python tools/render_hero.py hardware/case/nexus_touchpad_case_v11_4.stl
 | 4e | Jog dial page: scroll, tabs, volume, zoom | done on the glass |
 | 4f | Editable shortcuts: an editor on the glass, or Anastasia UI over USB or Bluetooth | done on the glass |
 | 4g | TV remote page (Android TV keys) and its keyboard | done on the glass |
-| 4h | The song playing, and pages that follow the app in front (through the NEXUS dongle) | new, not yet on the glass |
-| 4i | Music screen: the song's cover, its place, the volume (through the NEXUS dongle) | new, not yet on the glass |
-| 4j | The time on the trackpad, the dashboard, faster pages | new, not yet on the glass |
+| 4h | The song playing, and pages that follow the app in front | done on the glass |
+| 4i | Music screen: the song's cover, its place, the volume, a wave or ring that moves with it | done on the glass |
+| 4j | The time on the trackpad, the dashboard, faster pages | done on the glass |
 | 5 | Bluetooth, battery level, screen and deep sleep | done on the glass |
 | 6 | NEXUS dongle third peripheral (`zmk,input-split`), optional | done on the glass |
 | 7 | The dongle firmware without the dongle: USB, five Bluetooth profiles, the Output screen | done on the glass |
@@ -78,11 +78,20 @@ connector position. Board label `006` is P0.06 in ZMK, `115` is P1.15.
 
 Power: battery + → slide switch → B+, battery − → B−. Reset button between
 RST and GND. Leave RAW unused, and tape off the display's 3V3 wire (#2).
-SCLK, MOSI and MISO sit on pins Nordic marks "low frequency I/O only" (up to
-10 kHz, to keep noise off the radio). The display runs at 32 MHz there
-anyway (spi3, SCK and MOSI on high drive), clean on the glass; if Bluetooth
-range ever suffers while the screen redraws, move SCLK and MOSI to the free
-fast pins P0.11 and P1.00, or drop `mipi-max-frequency` in the overlay.
+
+> **Building your own? Keep the display's wires short.** SCLK, MOSI and MISO
+> (P0.02, P0.29, P0.31) are pins Nordic marks "low frequency I/O only", up to
+> 10 kHz, to keep noise off the radio. The screen runs far above that: 32 MHz
+> in the standalone firmware, 16 MHz in the dongle firmware. Both are clean on
+> the one built here; another board or longer wires may not be.
+>
+> If Bluetooth stutters, drops or loses range while the screen redraws:
+>
+> 1. Standalone: set `mipi-max-frequency` to `<16000000>` in
+>    `nexus_touchpad.overlay`, and take its `nordic,drive-mode` line out, as
+>    the dongle firmware does.
+> 2. Still there: move SCLK and MOSI to the free fast pins P0.11 and P1.00, on
+>    the board and in the overlay's `pinctrl`.
 
 ## Bench test
 
