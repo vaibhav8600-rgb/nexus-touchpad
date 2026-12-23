@@ -291,7 +291,8 @@ static void sent(int err) {
 }
 
 /* Send what changed since the last time. Movement that doesn't go waits
- * for the next try (it is only taken off once sent). */
+ * for the next try (it is only taken off once sent), unless there is no
+ * computer to take it. */
 static void flush(void) {
     struct keys_report k = {.id = ID_KEYS, .mods = st.ctrl ? BIT(0) : 0};
     uint16_t media = 0;
@@ -343,6 +344,9 @@ static void flush(void) {
             st.wheel -= r.wheel * UNITS;
             st.pan -= r.pan * UNITS;
             st.sent_buttons = r.buttons;
+        } else if (err == -ENODEV) {
+            /* The computer sleeps: kept, it would all come at once at wake. */
+            st.x = st.y = st.wheel = st.pan = 0;
         }
         sent(err);
     }
@@ -491,6 +495,7 @@ void usb_direct_status(enum usb_dc_status_code status, const uint8_t *param) {
         break;
     case USB_DC_RESUME:
         st.suspended = false;
+        k_work_reschedule(&retry, K_MSEC(50)); /* a key let go while it slept */
         break;
     case USB_DC_SUSPEND: /* the computer sleeps: nothing goes, nothing hangs */
         st.suspended = true;
