@@ -301,7 +301,10 @@ void dial_key(enum dial_key k) {
 }
 
 void music_key(enum music_key k) {
-    static const uint32_t keys[MUSIC_KEYS] = {C_PREVIOUS, C_PLAY_PAUSE, C_NEXT};
+    /* No computer has a key for the last two: the companion listens for these
+     * (docs/host-link.md in the NEXUS repo), and says when it does. */
+    static const uint32_t keys[MUSIC_KEYS] = {C_PREVIOUS, C_PLAY_PAUSE, C_NEXT,
+                                              LC(LA(LS(F23))), LC(LA(LS(F24)))};
 
     if (k < MUSIC_KEYS) {
         deck_send(&(struct shortcut){.label = "Music", .key = keys[k]});

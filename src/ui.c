@@ -216,7 +216,8 @@ enum page { PAGE_CC, PAGE_SETTINGS, PAGE_DECK, PAGE_EDIT, PAGE_LINK, PAGE_OUTPUT
 static uint8_t page;       /* which page of the panel is up */
 static bool deck;          /* the shortcut pad, not the trackpad, is underneath */
 static uint8_t deck_page;  /* its page last shown */
-static uint8_t dash_theme; /* the dashboard's colours and landscape: 0, 1 */
+#define DASH_THEMES 5
+static uint8_t dash_theme; /* the dashboard's colours: below DASH_THEMES */
 
 /* How soon the screen dims, the Settings page's choices. */
 static const uint16_t dim_choices[] = {15, 30, 60, 300};
@@ -676,7 +677,7 @@ struct txt {
 };
 
 static const struct aa_glyph *glyph_of(const struct aa_font *f, char c) {
-    return &f->glyph[(c >= 32 && c < 127 ? c : ' ') - 32];
+    return &f->glyph[((uint8_t)c - 32u < 96 ? c : ' ') - 32];
 }
 
 static int text_w(const struct aa_font *f, const char *s, int track) {
@@ -2051,7 +2052,6 @@ static void music_release(void);
 static void mw_load(uint8_t style);
 static void draw_dash(void);
 static void dash_update(void);
-static void dash_status(void);
 static void dash_sample(void);
 
 static void deck_status(void) {
@@ -2060,7 +2060,7 @@ static void deck_status(void) {
         return;
     }
     if (page == PAGE_DECK && deck_page == DASH_PAGE) {
-        dash_status();
+        dash_update();
         return;
     }
     char s[sizeof(home.pill_buf)];
@@ -3809,7 +3809,7 @@ static int ui_settings_set(const char *name, size_t len, settings_read_cb read_c
         nexus_palm_guard = v != 0;
     } else if (settings_name_steq(name, "theme", NULL) && len == sizeof(v) &&
                read_cb(cb_arg, &v, sizeof(v)) == sizeof(v)) {
-        dash_theme = v & 1;
+        dash_theme = v % DASH_THEMES;
     } else if (settings_name_steq(name, "wave", NULL) && len == sizeof(v) &&
                read_cb(cb_arg, &v, sizeof(v)) == sizeof(v)) {
         mw_load(v);
@@ -4365,7 +4365,7 @@ static void draw_type(void) {
         return;
     }
     fill(0, 0, UI_W, UI_H, C_BLACK);
-    ed_header("Keyboard", "< Remote", NULL);
+    ed_header("Keyboard", deck_page == REMOTE_PAGE ? "< Remote" : "< Back", NULL);
     draw_ty_field();
     draw_ty_where();
     draw_ty_keys();

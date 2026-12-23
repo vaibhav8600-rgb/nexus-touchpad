@@ -217,6 +217,13 @@ static inline enum host_heard host_line(struct host_info *h, struct host_cover *
     case 'G':
         h->mem_free = host_alone(s, UINT16_MAX, 0);
         break;
+    case 'R': /* the memory there is, and the song's modes */
+        if (host_num(&s, UINT16_MAX, &v) && host_num(&s, 31, &len) && !*s) {
+            news |= h->mem_all != v || h->modes != len;
+            h->mem_all = v;
+            h->modes = len;
+        }
+        break;
     case 'U': /* minutes up, the disk, the network */
         if (!host_num(&s, 99999999, &h->up) || !host_num(&s, 255, &v) ||
             !host_num(&s, HOST_NET_NONE, &h->net) || *s) {

@@ -37,7 +37,9 @@
  *                        after HOST_WAVE.
  *     position 0x20:     what came before is whole. First byte: bit 0 a
  *                        companion is talking, bit 1 playing (0: paused).
- *                        Second byte: the page, from 1, or 0 for none.
+ *                        Second byte: the page, from 1, or 0 for none. Third:
+ *                        the song's modes (HOST_SHUFFLE and on). Then the
+ *                        memory there is, in tenths of a GB (0: unknown).
  *
  * The cover comes when the touchpad asks for it (HOST_ASK), as releases: a
  * block each, 8 bytes, 4 x 4 pixels of BC1. First 64 x 64 pixels, to have
@@ -83,6 +85,13 @@ enum host_sky {
 };
 #define SKY_NIGHT 8
 
+/* host_info.modes: what the player lets be changed, and how it is. */
+#define HOST_SHUFFLE 1
+#define HOST_SHUFFLE_ON 2
+#define HOST_REPEAT 4
+#define HOST_REPEAT_AT 3 /* two bits: off, everything, one song */
+#define HOST_REPEAT_ONE 2
+
 struct host_info {
     char title[HOST_TEXT];
     char artist[HOST_TEXT];
@@ -98,7 +107,7 @@ struct host_info {
     uint16_t cover, accent, hue;
     bool ready, fine; /* the dongle has the small cover; the large one too */
     uint8_t cpu, mem;  /* percent */
-    uint16_t mem_free; /* tenths of a GB */
+    uint16_t mem_free, mem_all; /* tenths of a GB */
     uint32_t day;      /* since 1970, when clock was right */
     uint8_t out;
     int8_t temp, high, low;
@@ -106,6 +115,7 @@ struct host_info {
     uint32_t up;  /* minutes the computer has been on */
     uint32_t net; /* tenths of a KB/s */
     uint8_t disk; /* percent full */
+    uint8_t modes; /* the song's: HOST_SHUFFLE and on */
 };
 
 #define HOST_NET_NONE 0xFFFFFF
@@ -260,6 +270,8 @@ static inline bool host_info_take(struct host_info *in, uint32_t position, uint3
         in->link = p1 & 1;
         in->playing = p1 & 2;
         in->page = p1 >> 8;
+        in->modes = p1 >> 16;
+        in->mem_all = p2;
         return true;
     }
     if (position == 0x21) {
