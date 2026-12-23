@@ -3938,8 +3938,12 @@ void ui_panel_touch(uint8_t id, enum ui_touch phase, int16_t x, int16_t y) {
     /* ui_work lights the screen, and runs after the touch driver's work. */
     const struct touch_msg m = {id, phase, x, y, bl_state == BL_DIM};
 
-    if (k_msgq_put(&touch_q, &m, K_NO_WAIT) && phase != UI_MOVE) {
-        /* Full of moves: a press or lift must not be lost. */
+    /* While a page is drawn they wait here. Moves alone never fill it: the
+     * next one says as much, but a lost lift would leave a key held. */
+    if (phase == UI_MOVE && k_msgq_num_free_get(&touch_q) <= 8) {
+        return;
+    }
+    if (k_msgq_put(&touch_q, &m, K_NO_WAIT)) {
         k_msgq_purge(&touch_q);
         k_msgq_put(&touch_q, &m, K_NO_WAIT);
     }

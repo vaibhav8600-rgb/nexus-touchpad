@@ -179,20 +179,27 @@ BT_GATT_SERVICE_DEFINE(zz_nexus_host_svc, BT_GATT_PRIMARY_SERVICE(&host_svc_uuid
  * attributes each (declaration, value, CCC, reference). */
 #define INPUT_ATTR(i) (&hids_svc.attrs[6 + 4 * (i)])
 
+/* b.computer is read once here, and wherever the UI or a key's thread uses it:
+ * the Bluetooth thread clears it the moment the computer leaves, also between
+ * two reads. Zephyr answers for a connection that has just ended; for NULL it
+ * faults. */
+static bool ready(struct bt_conn *c) {
+    return c && b.encrypted && bt_gatt_is_subscribed(c, INPUT_ATTR(2), BT_GATT_CCC_NOTIFY);
+}
+
 bool ble_direct_ready(void) {
-    return b.computer && b.encrypted &&
-           bt_gatt_is_subscribed(b.computer, INPUT_ATTR(2), BT_GATT_CCC_NOTIFY);
+    return ready(b.computer);
 }
 
 int ble_direct_send(const uint8_t *report, size_t len) {
+    struct bt_conn *c = b.computer;
     int i = report[0] - 1;
 
-    if (i < 0 || i >= (int)ARRAY_SIZE(inputs) || len - 1 != inputs[i].len ||
-        !ble_direct_ready()) {
+    if (i < 0 || i >= (int)ARRAY_SIZE(inputs) || len - 1 != inputs[i].len || !ready(c)) {
         return -ENODEV;
     }
     memcpy(inputs[i].body, report + 1, len - 1);
-    return bt_gatt_notify(b.computer, INPUT_ATTR(i), report + 1, len - 1);
+    return bt_gatt_notify(c, INPUT_ATTR(i), report + 1, len - 1);
 }
 
 /* --- pairing ------------------------------------------------------------------- */
@@ -338,20 +345,24 @@ static void update_fn(struct k_work *w) {
 }
 
 void ble_direct_enable(bool on) {
+    struct bt_conn *c = b.computer;
+
     if (on == b.on) {
         return;
     }
     b.on = on;
     b.err = 0;
     fresh();
-    if (!on && b.computer) {
-        bt_conn_disconnect(b.computer, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
+    if (!on && c) {
+        bt_conn_disconnect(c, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
     }
     /* At boot it comes from the settings, before Bluetooth is ready. */
     k_work_reschedule(&update, K_MSEC(on ? 500 : 0));
 }
 
 void ble_direct_set_profile(int profile) {
+    struct bt_conn *c = b.computer;
+
     if (profile < 0 || profile >= BLE_DIRECT_PROFILES) {
         return;
     }
@@ -365,8 +376,8 @@ void ble_direct_set_profile(int profile) {
     b.prof = profile;
     b.id = -1; /* its identity, made if new, at the update */
     b.err = 0;
-    if (b.computer) {
-        bt_conn_disconnect(b.computer, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
+    if (c) {
+        bt_conn_disconnect(c, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
     }
     if (b.on) {
         b.advertising = false; /* the old profile's: the update restarts it as this one */

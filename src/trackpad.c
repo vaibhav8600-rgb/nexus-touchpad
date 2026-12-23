@@ -389,10 +389,10 @@ static void add_rel(struct tp_data *data, int16_t x, int16_t y, int16_t w, int16
 
 /*
  * Smooth motion (Settings): the chip reports every ~13.4 ms, which a 120 or
- * 144 Hz screen shows as uneven steps. Half of each report's movement goes at
- * once and the other half half a report later, so the pointer moves twice as
- * often in even steps: ~0.25 report (~3 ms) later on average, never waiting
- * for the next report. Off by default; off, nothing here runs.
+ * 144 Hz screen shows as uneven steps. Two thirds of each report's movement go
+ * at once and the rest half a report later, so the pointer moves twice as
+ * often in smaller steps: ~2 ms later on average, never waiting for the next
+ * report. Off by default; off, nothing here runs.
  */
 static void smooth_flush(struct tp_data *data) {
     if (data->smooth_x || data->smooth_y) {
