@@ -5,7 +5,9 @@
  * memory alone, and logged after it, twice: a log opened late has missed the
  * first.
  */
+#include <soc.h>
 #include <zephyr/fatal.h>
+#include <zephyr/init.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/sys/reboot.h>
@@ -18,6 +20,26 @@ LOG_MODULE_REGISTER(watch, LOG_LEVEL_INF);
 #define STUCK 3 /* looks: 15 to 20 s without drawing, where the longest page takes one */
 #define MAGIC 0x4E585754
 #define SCREEN 0xFF /* no crash: the screen stopped */
+
+/*
+ * After a flash the bootloader jumps into the firmware without a reset, and
+ * what it leaves behind (its USB was running) could stop that first start: a
+ * blank screen, or one that froze later. It begins with the reset button, as
+ * a flash does, so after that button there is one real restart, before
+ * anything else runs. That restart sets SREQ: never a second one.
+ */
+static int clean_start(void) {
+#if IS_ENABLED(CONFIG_SOC_SERIES_NRF52X)
+    uint32_t why = NRF_POWER->RESETREAS; /* adds up until it is cleared */
+
+    if ((why & POWER_RESETREAS_RESETPIN_Msk) && !(why & POWER_RESETREAS_SREQ_Msk)) {
+        NVIC_SystemReset();
+    }
+    NRF_POWER->RESETREAS = why; /* a one clears */
+#endif
+    return 0;
+}
+SYS_INIT(clean_start, PRE_KERNEL_1, 0);
 
 /* Not cleared by a restart. */
 static __noinit struct {

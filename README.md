@@ -129,6 +129,9 @@ seconds after the start: `restarted: the screen stopped on page 8, up 11 s` or
 `restarted: crash 0 at 0x... from 0x...`. Please open an issue with that line.
 (The bootloader may use the memory it is kept in; then there is no line.)
 
+After a flash, or the reset button, it also restarts once on purpose, which
+takes half a second: the bootloader starts new firmware without a real reset.
+
 ## Gestures
 
 | Do | Get |
