@@ -109,8 +109,7 @@ RST and GND. Leave RAW unused, and tape off the display's 3V3 wire (#2).
    - `down: x=... y=... w.. a.., area, rate setting 120 Hz` each time a
      finger lands, naming the zone it landed in (`area`, `strip`, `corner`
      or `control center`).
-   - `home drawn in N ms` / `control center drawn in N ms` as the panel
-     closes and opens.
+   - `page drawn in N ms` each time a whole page has been drawn.
    - `n=2  0:(x,y) w.. a..  1:(x,y) w.. a..` for every report: what the
      chip sees, finger by finger. Two fingers that come through as `n=1`
      with a bigger `a` than one finger alone are being merged by the chip.
@@ -122,6 +121,13 @@ with the backlight on means check SCLK, MOSI, LCD_CS, LCD_DC and LCD_RST.
 **Pointer doesn't move?** Look for `touch chip not answering` in the log:
 check SDA (`020`) and SCL (`017`) aren't swapped. Chip answering but no
 `down:` lines when you touch: check TP_INT (`008`) and TP_RST (`006`).
+
+**Screen stopped?** The touchpad restarts itself: at once after a crash, within
+some 20 seconds if the screen no longer draws or the touches are no longer
+read. No setting is lost. A probe build then says why in its log, twice, a few
+seconds after the start: `restarted: the screen stopped on page 8, up 11 s` or
+`restarted: crash 0 at 0x... from 0x...`. Please open an issue with that line.
+(The bootloader may use the memory it is kept in; then there is no line.)
 
 ## Gestures
 
@@ -552,7 +558,8 @@ and the dongle from this version or later; before that the card says how much
 is free.
 
 What nobody has said is a dash, never a guess: Windows has no temperature to
-give without administrator rights, so the one there is the touchpad's chip's.
+give without administrator rights, so the one there is the touchpad's chip's,
+a moment after the page opens.
 A graph's scale fits what it shows; the number over it says how much. Once a
 second the parts that read differently are drawn again, and nothing else.
 
@@ -838,6 +845,7 @@ src/host_lines.h                     the companion's lines, without the dongle (
 src/ui_music.c, src/music.h          the music screen (in ui.c), its keys (keys.c sends them)
 src/ui_wave.c                        its wave and ring (in ui_music.c)
 src/ui_dash.c                        the dashboard (in ui.c)
+src/watch.c                          restarts a touchpad that crashed or stopped drawing
 src/dash_aa.h                        its landscape and icons, from tools/gen_dash.py
 src/dial.h                           the jog dial's keys and angle maths
 src/icons.h, src/icons_aa.h          its icons, from tools/gen_icons.py

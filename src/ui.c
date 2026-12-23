@@ -65,6 +65,7 @@
 #include "ble_direct.h"
 #include "host_info.h"
 #include "usb_direct.h"
+#include "watch.h"
 
 #if IS_ENABLED(CONFIG_ZMK_BATTERY_REPORTING)
 #include <zmk/battery.h>
@@ -4919,6 +4920,7 @@ static int ui_init(void) {
     k_work_queue_init(&ui_q);
     k_work_queue_start(&ui_q, ui_stack, K_THREAD_STACK_SIZEOF(ui_stack), UI_PRIO, NULL);
     k_thread_name_set(&ui_q.thread, "ui");
+    watch_start(&ui_q, &deck_page);
     /* The first screen is drawn on the UI queue, so boot doesn't wait ~0.3 s
      * for it. */
     k_work_submit_to_queue(&ui_q, &boot_work);

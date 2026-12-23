@@ -20,8 +20,8 @@
  */
 #include "dash_aa.h"
 
-#if IS_ENABLED(CONFIG_TEMP_NRF5)
-#include <zephyr/drivers/sensor.h>
+#if IS_ENABLED(CONFIG_SOC_SERIES_NRF52X)
+#include <hal/nrf_temp.h>
 #endif
 
 /* What is drawn again on its own: the parts of the page, then parts of them. */
@@ -172,19 +172,23 @@ static int free_heap(void) {
 }
 
 /* The touchpad's own temperature, its chip's, in degrees, or -100. Read
- * every ten seconds. */
+ * every ten seconds: what was measured since the last time, and the next one
+ * begun. Not through Zephyr's driver: it waits for the chip without end, the
+ * one such wait on the way here, and on the first start after a flash the
+ * screen stopped for good as this page was opened. */
 static int pad_temp(void) {
     static int t = -100;
-#if IS_ENABLED(CONFIG_TEMP_NRF5)
-    static const struct device *const dev = DEVICE_DT_GET_ONE(nordic_nrf_temp);
+#if IS_ENABLED(CONFIG_SOC_SERIES_NRF52X)
     static int64_t next;
-    struct sensor_value v;
+    int64_t now = k_uptime_get();
 
-    if (k_uptime_get() >= next && device_is_ready(dev)) {
-        next = k_uptime_get() + 10000;
-        t = !sensor_sample_fetch(dev) && !sensor_channel_get(dev, SENSOR_CHAN_DIE_TEMP, &v)
-                ? v.val1
-                : -100;
+    if (now >= next) {
+        bool ready = next && now - next < 3000; /* or the page was away: too old */
+        int32_t quarters = ready ? nrf_temp_result_get(NRF_TEMP) : 0; /* 0: none */
+
+        t = quarters ? quarters / 4 : t;
+        nrf_temp_task_trigger(NRF_TEMP, NRF_TEMP_TASK_START);
+        next = now + (ready ? 10000 : 500);
     }
 #endif
     return t;
