@@ -95,8 +95,9 @@ RST and GND. Leave RAW unused, and tape off the display's 3V3 wire (#2).
 
 ## Bench test
 
-1. Download the `firmware` artifact from the latest Actions run. It holds
-   two builds of the same firmware:
+1. Download from the [latest release](https://github.com/vaibhav8600-rgb/nexus-touchpad/releases/latest)
+   (or the `firmware` artifact of an Actions run) one of two builds of the
+   same firmware:
    - `nexus_touchpad.uf2`: everyday, no USB logging (use this on battery).
    - `nexus_touchpad_probe.uf2`: logs every touch over USB, for tuning.
 
@@ -640,7 +641,7 @@ over its own USB cable, so there is no Windows Bluetooth lag. Nothing here
 changes the default build; skip this section if you don't have a dongle.
 
 **The touchpad** runs a different firmware: `nexus_touchpad_dongle` from the
-same CI run, instead of `nexus_touchpad` (`build.yaml`: shields
+same release, instead of `nexus_touchpad` (`build.yaml`: shields
 `nexus_touchpad nexus_touchpad_dongle`). ZMK fixes a board's role when it is
 built, so switching between the two firmwares is a reflash. The dongle
 firmware still works without its dongle, over a USB cable or its own

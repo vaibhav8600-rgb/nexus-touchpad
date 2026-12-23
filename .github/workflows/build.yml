@@ -28,3 +28,20 @@ jobs:
           name: firmware
           path: firmware
       - run: python3 tools/uf2_check.py firmware/*.uf2
+
+  # A tag (v0.2.0) becomes a release: RELEASE_NOTES.md and this run's files.
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [gestures, flash-size]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: firmware
+          path: firmware
+      - run: gh release create "$GITHUB_REF_NAME" firmware/*.uf2 --verify-tag -t "$GITHUB_REF_NAME" -F RELEASE_NOTES.md
+        env:
+          GH_TOKEN: ${{ github.token }}
