@@ -2,7 +2,8 @@
  * On the touchpad, in front of its link to the dongle (the input split in
  * nexus_touchpad_dongle.overlay): while USB or Bluetooth direct is in
  * charge (usb_direct.c), the touchpad's events stop here, so the dongle's computer
- * never gets them twice. The link itself stays up.
+ * never gets them twice. The link itself stays up, and the dongle still hears
+ * whether to send the music's levels (HOST_WAVE): not then.
  */
 #define DT_DRV_COMPAT nexus_input_processor_usb_gate
 
@@ -11,12 +12,15 @@
 
 #include <drivers/input_processor.h>
 
+#include "host_info.h"
 #include "usb_direct.h"
 
 static int usb_gate_handle_event(const struct device *dev, struct input_event *event,
                                  uint32_t param1, uint32_t param2,
                                  struct zmk_input_processor_state *state) {
-    return usb_direct_out() != OUT_DONGLE ? ZMK_INPUT_PROC_STOP : ZMK_INPUT_PROC_CONTINUE;
+    bool wave = event->type == INPUT_EV_MSC && event->code == HOST_WAVE;
+
+    return usb_direct_out() == OUT_DONGLE || wave ? ZMK_INPUT_PROC_CONTINUE : ZMK_INPUT_PROC_STOP;
 }
 
 static const struct zmk_input_processor_driver_api usb_gate_api = {

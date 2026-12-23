@@ -34,6 +34,7 @@ static const struct device *const touch = DEVICE_DT_GET(DT_NODELABEL(touch));
 
 static bool wave_wanted;
 static atomic_t wave, wave_at; /* the last, and when */
+static atomic_t wave_told;     /* when the dongle was asked for it, or to stop */
 
 static void wave_heard(uint32_t v) {
     atomic_set(&wave, v);
@@ -49,6 +50,7 @@ uint32_t host_info_wave(void) {
 }
 
 static void wave_ask(bool on) {
+    atomic_set(&wave_told, k_uptime_get_32());
     input_report(touch, INPUT_EV_MSC, HOST_WAVE, on, false, K_NO_WAIT);
 }
 
@@ -147,6 +149,9 @@ static K_WORK_DELAYABLE_DEFINE(reset, reset_fn);
 void host_info_switch(void) {
     k_work_cancel_delayable(&reset); /* the one before's */
     reset_fn(NULL);
+    if (wave_wanted) { /* a computer of its own says it itself */
+        wave_ask(usb_direct_out() == OUT_DONGLE);
+    }
 }
 
 void host_info_direct(int from, const char *text, size_t len) {
@@ -237,10 +242,8 @@ static int on_pressed(struct zmk_behavior_binding *binding,
     if (event.position == 0x26) {
         if (wave_wanted && usb_direct_out() == OUT_DONGLE) {
             wave_heard(binding->param1);
-        } else if (wave_old(4 * WAVE_MS)) {
+        } else if (k_uptime_get_32() - (uint32_t)atomic_get(&wave_told) > 4 * WAVE_MS) {
             wave_ask(false); /* it has not heard that either */
-            atomic_set(&wave_at, k_uptime_get_32());
-            atomic_set(&wave, 0);
         }
         return ZMK_BEHAVIOR_OPAQUE;
     }
