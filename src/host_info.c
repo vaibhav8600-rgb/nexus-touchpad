@@ -18,6 +18,7 @@
 
 #define ASK_MS 1000   /* quiet this long with blocks missing: ask */
 #define STALE_MS 5000 /* a companion says something every second, or is gone */
+#define WAVE_MS 500   /* how loud it was this long ago says nothing */
 #define TELL_MS 100   /* its round is in by then: drawn once, not line by line */
 
 /* Held by whoever writes: the Bluetooth and the USB thread, or a switch. */
@@ -30,6 +31,37 @@ static struct host_info whole = HOST_NOTHING; /* what is known, under lock */
 static struct k_spinlock lock;
 
 static const struct device *const touch = DEVICE_DT_GET(DT_NODELABEL(touch));
+
+static bool wave_wanted;
+static atomic_t wave, wave_at; /* the last, and when */
+static atomic_t wave_told;     /* when the dongle was asked for it, or to stop */
+
+static void wave_heard(uint32_t v) {
+    atomic_set(&wave, v);
+    atomic_set(&wave_at, k_uptime_get_32());
+}
+
+static bool wave_old(uint32_t ms) {
+    return k_uptime_get_32() - (uint32_t)atomic_get(&wave_at) > ms;
+}
+
+uint32_t host_info_wave(void) {
+    return wave_old(WAVE_MS) ? 0 : atomic_get(&wave);
+}
+
+static void wave_ask(bool on) {
+    atomic_set(&wave_told, k_uptime_get_32());
+    input_report(touch, INPUT_EV_MSC, HOST_WAVE, on, false, K_NO_WAIT);
+}
+
+void host_info_wave_on(bool on) {
+    if (on != wave_wanted) {
+        wave_wanted = on;
+        if (usb_direct_out() == OUT_DONGLE) {
+            wave_ask(on);
+        }
+    }
+}
 
 /* The dongle has a cover this touchpad hasn't all of: ask, and again until
  * it is whole. Blocks on their way put it off (on_released). */
@@ -117,6 +149,9 @@ static K_WORK_DELAYABLE_DEFINE(reset, reset_fn);
 void host_info_switch(void) {
     k_work_cancel_delayable(&reset); /* the one before's */
     reset_fn(NULL);
+    if (wave_wanted) { /* a computer of its own says it itself */
+        wave_ask(usb_direct_out() == OUT_DONGLE);
+    }
 }
 
 void host_info_direct(int from, const char *text, size_t len) {
@@ -130,6 +165,10 @@ void host_info_direct(int from, const char *text, size_t len) {
         if (said.s[0] == 'J') {
             heard = host_line_cover(&cover, said.s[1] == ' ' ? said.s + 2 : "") ? HEARD_NEWS
                                                                                  : HEARD;
+        } else if (said.s[0] == 'Z') {
+            if (host_line_wave(said.s) >= 0) {
+                wave_heard(host_line_wave(said.s));
+            }
         } else {
             k_spinlock_key_t key = k_spin_lock(&lock);
 
@@ -190,6 +229,9 @@ static void dongle_said(void) {
     k_spin_unlock(&lock, key);
     cover.id = coming.cover;
     k_work_schedule(&ask_work, K_NO_WAIT);
+    if (wave_wanted && wave_old(4 * WAVE_MS)) {
+        wave_ask(true); /* it has not heard, or has restarted */
+    }
     if (changed) {
         ui_host_changed();
     }
@@ -197,6 +239,14 @@ static void dongle_said(void) {
 
 static int on_pressed(struct zmk_behavior_binding *binding,
                       struct zmk_behavior_binding_event event) {
+    if (event.position == 0x26) {
+        if (wave_wanted && usb_direct_out() == OUT_DONGLE) {
+            wave_heard(binding->param1);
+        } else if (k_uptime_get_32() - (uint32_t)atomic_get(&wave_told) > 4 * WAVE_MS) {
+            wave_ask(false); /* it has not heard that either */
+        }
+        return ZMK_BEHAVIOR_OPAQUE;
+    }
     k_mutex_lock(&writing, K_FOREVER);
     if (host_info_take(&coming, event.position, binding->param1, binding->param2)) {
         dongle_said();

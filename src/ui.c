@@ -2048,6 +2048,7 @@ static void music_btn_row(int y, int w, uint16_t *out, const void *ctx) {
 static void draw_music(void);
 static void mu_update(void);
 static void music_release(void);
+static void mw_load(uint8_t style);
 static void draw_dash(void);
 static void dash_update(void);
 static void dash_status(void);
@@ -3809,6 +3810,9 @@ static int ui_settings_set(const char *name, size_t len, settings_read_cb read_c
     } else if (settings_name_steq(name, "theme", NULL) && len == sizeof(v) &&
                read_cb(cb_arg, &v, sizeof(v)) == sizeof(v)) {
         dash_theme = v & 1;
+    } else if (settings_name_steq(name, "wave", NULL) && len == sizeof(v) &&
+               read_cb(cb_arg, &v, sizeof(v)) == sizeof(v)) {
+        mw_load(v);
     } else if (settings_name_steq(name, "smooth", NULL) && len == sizeof(v) &&
                read_cb(cb_arg, &v, sizeof(v)) == sizeof(v)) {
         nexus_smooth_motion = v != 0;
@@ -3850,7 +3854,9 @@ static volatile bool want_strip;
 struct touch_msg {
     uint8_t id, phase;
     int16_t x, y;
+    bool dim; /* the screen was dimmed when it came */
 };
+static bool dim_touch; /* the last finger down came on a dimmed screen */
 
 K_MSGQ_DEFINE(touch_q, sizeof(struct touch_msg), 32, 2);
 
@@ -3933,10 +3939,15 @@ void ui_host_changed(void) {
 }
 
 void ui_panel_touch(uint8_t id, enum ui_touch phase, int16_t x, int16_t y) {
-    const struct touch_msg m = {id, phase, x, y};
+    /* ui_work lights the screen, and runs after the touch driver's work. */
+    const struct touch_msg m = {id, phase, x, y, bl_state == BL_DIM};
 
-    if (k_msgq_put(&touch_q, &m, K_NO_WAIT) && phase != UI_MOVE) {
-        /* Full of moves: a press or lift must not be lost. */
+    /* While a page is drawn they wait here. Moves alone never fill it: the
+     * next one says as much, but a lost lift would leave a key held. */
+    if (phase == UI_MOVE && k_msgq_num_free_get(&touch_q) <= 8) {
+        return;
+    }
+    if (k_msgq_put(&touch_q, &m, K_NO_WAIT)) {
         k_msgq_purge(&touch_q);
         k_msgq_put(&touch_q, &m, K_NO_WAIT);
     }
@@ -4615,6 +4626,8 @@ static void deck_touch(enum ui_touch phase, int16_t x, int16_t y) {
             mu_from = deck_page;
             deck_page = dash ? DASH_PAGE : MUSIC_PAGE;
             draw_deck();
+        } else if (pt.target == T_PAGE && still() && !dim_touch && mu_on_cover(pt.x0, pt.y0)) {
+            mw_next();
         }
         break;
     }
@@ -4855,6 +4868,9 @@ static void ui_work_fn(struct k_work *work) {
         if (m.phase == UI_MOVE && !k_msgq_peek(&touch_q, &next) && next.phase == UI_MOVE &&
             next.id == m.id) {
             continue;
+        }
+        if (m.phase == UI_DOWN) {
+            dim_touch = m.dim;
         }
         panel_touch(m.id, m.phase, m.x, m.y);
     }

@@ -142,7 +142,8 @@ void editor_ble_flush(void) {
 }
 
 void editor_ble_putc(char c) {
-    size_t room = s.computer ? MIN(bt_gatt_get_mtu(s.computer) - 3, sizeof(tx_buf)) : 20;
+    struct bt_conn *link = s.computer; /* once: it may leave between two reads */
+    size_t room = link ? MIN(MAX(bt_gatt_get_mtu(link), 23) - 3, sizeof(tx_buf)) : 20;
 
     tx_buf[tx_n++] = c;
     if (tx_n >= room) {
@@ -246,11 +247,13 @@ int editor_ble_open(void) {
 }
 
 static void close_because(enum editor_ble_why why) {
+    struct bt_conn *c = s.computer; /* once: it may leave between two reads */
+
     stop_advertising();
     k_work_cancel_delayable(&window_work);
     k_work_cancel_delayable(&idle_work);
-    if (s.computer) {
-        bt_conn_disconnect(s.computer, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
+    if (c) {
+        bt_conn_disconnect(c, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
     }
     s.open = false;
     s.unlocked = false;

@@ -271,13 +271,23 @@ static void mu_song(int x, int y, void *p, struct rgb *c) {
 
 static void mu_play(int x, int y, void *p, struct rgb *c) {
     int u = (x - MU->cx) * 16 + 8, v = abs((y - MU->play_y) * 16 + 8);
-    int d = isqrt(u * u + v * v), k = mu.held == MU_PLAY ? 120 : 56, ink;
+    int d = u * u + v * v, k = mu.held == MU_PLAY ? 120 : 56, ink;
 
-    over(c, ACC, mu_fade(d, 31 * 16, 11 * 16, 170));
-    over(c, 10 + (mu.acc.r - 10) * k / 256, 10 + (mu.acc.g - 10) * k / 256,
-         30 + (mu.acc.b - 30) * k / 256, CLAMP(31 * 16 + 8 - d, 0, 16) * 16);
-    over(c, (mu.acc.r * 4 + 255) / 5, (mu.acc.g * 4 + 255) / 5, (mu.acc.b * 4 + 255) / 5,
-         CLAMP(28 - abs(d - 31 * 16), 0, 16) * 16);
+    if (d >= 42 * 16 * 42 * 16) {
+        return;
+    }
+    const struct rgb face = {10 + (mu.acc.r - 10) * k / 256, 10 + (mu.acc.g - 10) * k / 256,
+                             30 + (mu.acc.b - 30) * k / 256};
+
+    if (d >= 28 * 16 * 28 * 16) {
+        d = isqrt(d);
+        over(c, ACC, mu_fade(d, 31 * 16, 11 * 16, 170));
+        over(c, face.r, face.g, face.b, CLAMP(31 * 16 + 8 - d, 0, 16) * 16);
+        over(c, (mu.acc.r * 4 + 255) / 5, (mu.acc.g * 4 + 255) / 5, (mu.acc.b * 4 + 255) / 5,
+             CLAMP(28 - abs(d - 31 * 16), 0, 16) * 16);
+        return; /* no sign out here */
+    }
+    *c = face;
     if (mu.h.playing) {
         ink = v < 12 * 16 && abs(u) > 3 * 16 && abs(u) < 10 * 16 ? 16 : 0;
     } else {
@@ -355,6 +365,8 @@ static void mu_grab(int x, int y, void *p, struct rgb *c) {
     over(c, WHITE_, rr_cover(x - GRAB_X, y - GRAB_Y, 36, 4, 32) * 110 / 16);
 }
 
+#include "ui_wave.c" /* moves with the song, behind the keys */
+
 /* --- putting them together --------------------------------------------------- */
 
 static struct mu_text mu_txt(const struct aa_font *f, const char *s, int x, int cy, enum align al,
@@ -418,7 +430,7 @@ static void mu_box(int x0, int y0, int w, int h) {
         mu_txt(&font_s, mu.date, CLK_X, 44, AL_LEFT, 190),
         mu_txt(&font_s, mu.album, m->cx, m->album_cy, AL_CENTER, 135),
     };
-    const struct mu_part part[] = {
+    struct mu_part part[] = {
         /* the cover's glow, all round it; the cover's rows between its
          * corners hide everything, so mu_box puts them straight down */
         {{m->cov_x - 15, m->cov_y - 9, cov + 30, 9 + COV_R}, mu_shadow, NULL},
@@ -434,6 +446,7 @@ static void mu_box(int x0, int y0, int w, int h) {
         {{b->x - 10, b->y - 10, mu.h.len ? b->w + 20 : 0, 24}, mu_song, NULL},
         {{t[2].x - 2, t[2].y, 60, font_s.height}, mu_words, &t[2]},
         {{t[3].x - 2, t[3].y, 60, font_s.height}, mu_words, &t[3]},
+        {mw_box(), mw.style == MW_RING ? mu_ring : mu_flow, NULL},
         {{m->cx - m->gap - 23, m->play_y - 23, 46, 46}, mu_skip, NULL},
         {{m->cx - 43, m->play_y - 43, 86, 86}, mu_play, NULL},
         {{m->cx + m->gap - 23, m->play_y - 23, 46, 46}, mu_skip, &mu},
@@ -447,8 +460,15 @@ static void mu_box(int x0, int y0, int w, int h) {
         {{BATT_X, ST_CY - 6, 25, 12}, mu_battery, NULL},
         {{GRAB_X, GRAB_Y, 36, 4}, mu_grab, NULL},
     };
-    int rows = MIN(h, BUF_PX / w);
+    int rows = MIN(h, BUF_PX / w), n = 0;
 
+    for (int k = 0; k < ARRAY_SIZE(part); k++) { /* only what is in it */
+        const struct box *q = &part[k].b;
+
+        if (q->x < x0 + w && q->x + q->w > x0 && q->y < y0 + h && q->y + q->h > y0) {
+            part[n++] = part[k];
+        }
+    }
     wall_for(mu.h.hue);
     cover_begin();
     for (int r0 = 0; r0 < h; r0 += rows) {
@@ -464,7 +484,7 @@ static void mu_box(int x0, int y0, int w, int h) {
             while (x < end) {
                 int from = end, to;
 
-                for (int k = 0; k < ARRAY_SIZE(part); k++) {
+                for (int k = 0; k < n; k++) {
                     const struct box *q = &part[k].b;
 
                     if (y >= q->y && y < q->y + q->h && q->x + q->w > x) {
@@ -473,7 +493,7 @@ static void mu_box(int x0, int y0, int w, int h) {
                 }
                 wall_row(y, x, from - x, out + x - x0);
                 to = from;
-                for (int k = 0; k < ARRAY_SIZE(part) && to < end; k++) {
+                for (int k = 0; k < n && to < end; k++) {
                     const struct box *q = &part[k].b;
 
                     if (y >= q->y && y < q->y + q->h && q->x <= to && q->x + q->w > to) {
@@ -481,7 +501,7 @@ static void mu_box(int x0, int y0, int w, int h) {
                         k = -1; /* it may reach one passed over */
                     }
                 }
-                mu_run(y, from, to, part, ARRAY_SIZE(part), out + from - x0);
+                mu_run(y, from, to, part, n, out + from - x0);
                 x = to;
             }
             if (y >= mid && y < mid_end) {
@@ -609,6 +629,9 @@ static void mu_tick_fn(struct k_work *work) {
     }
     if (bl_state != BL_OFF) {
         mu_update();
+        if (mu.h.playing) {
+            mw_go();
+        }
     }
     k_work_reschedule_for_queue(&ui_q, k_work_delayable_from_work(work), K_SECONDS(1));
 }
@@ -621,9 +644,14 @@ static void draw_music(void) {
     page = PAGE_DECK;
     music_release(); /* a finger from before this page was drawn */
     mu_load();
+    if (t - mw.at > 1000) {
+        memset(mw.lev, 0, sizeof(mw.lev)); /* how loud it was then */
+    }
+    mw_shape();
     mu_box(0, 0, UI_W, UI_H);
     flush();
     page_drawn(t);
+    mw_go();
     k_work_reschedule_for_queue(&ui_q, &mu_tick, K_SECONDS(1));
 }
 
@@ -644,6 +672,10 @@ static int mu_hit(int x, int y) {
         return MU_DASH;
     }
     return inside(x, y, v->x, v->y - 4, v->w, v->h + 8) ? MU_VOL : MU_OFF;
+}
+
+static bool mu_on_cover(int x, int y) {
+    return music_shown() && inside(x, y, MU->cov_x, MU->cov_y, MU->cov, MU->cov);
 }
 
 /* What is held is drawn so. */
@@ -699,6 +731,7 @@ static void mu_act(int t) {
             /* At once; the computer's word follows within a second or two. */
             host_info_play(!mu.h.playing);
             mu_update();
+            mw_go();
         }
         break;
     case MU_DASH:
