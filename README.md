@@ -517,13 +517,16 @@ shortcut page or the music screen.
 | Connected to | the PC's name; a green dot while its companion is heard | the PC | |
 | Connection | where the input goes, or what is wrong with that link; where the dongle sends the keys | itself and the dongle | |
 | Shortcuts | | | the shortcut pages, the music screen, the game pad, Settings |
-| Now playing | the song, its cover and how far it is, over its keys, in the cover's colour | the PC | the music screen; back, play, next |
+| Now playing | the song, its cover and how far it is, over its keys, in the cover's colour | the PC | the cover or the names: the music screen; back, play, next |
 | The strip | how long the PC has been on, its disk, its network's traffic; the touchpad's own temperature | the PC, itself | the other strip: the touchpad's battery (`+`: plugged in), time on, free memory, and how long the last whole page took to draw |
 
 What nobody has said is a dash, never a guess: Windows has no temperature to
 give without administrator rights, so the one there is the touchpad's chip's.
 A graph's scale fits what it shows; the number over it says how much. Once a
 second the parts that read differently are drawn again, and nothing else.
+
+A touch that lights the dimmed screen, or a hand that rests on it, presses
+nothing here but back, play and next.
 
 Both landscapes are made by `tools/gen_dash.py`, not photographs.
 

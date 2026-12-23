@@ -43,6 +43,7 @@ static const struct box da_box[2][DA_CARDS] = {
 #define DA_N 40   /* readings a graph shows, */
 #define DA_EACH_MS 3000 /* one of these apart */
 #define DA_GRAPH 20     /* its height */
+#define DA_REST_MS 800  /* a finger down this long rests: no tap */
 #define DA_TINT 80      /* of 256: how much of the cover's colour the song's card has */
 
 #define C_YELLOW RGB(255, 204, 0)
@@ -98,6 +99,7 @@ static struct {
     bool here;      /* the computer is there */
     bool more;      /* the strip is about the touchpad itself */
     uint8_t held;   /* DH_* under the finger */
+    uint32_t since; /* when it came down */
     int fill;       /* the song's line, px */
     uint8_t was[2][DA_N]; /* the CPU's load and the memory's, oldest first; 255: none */
     uint32_t was_at;
@@ -1004,10 +1006,14 @@ static int dash_hit(int x, int y) {
     if (in_box(x, y, p)) {
         const struct box l = dash_line_row();
 
-        /* All of the row under the line is keys: a near miss turns no page. */
-        return y >= l.y + 13 && x >= l.x - 4
-                   ? DH_BACK + CLAMP((x - l.x - l.w / 2 + DS->apart * 3 / 2) / DS->apart, 0, 2)
-                   : DH_SONG;
+        /* All of the row under the line is keys, and the line and a little
+         * over it nothing: a near miss of a key turns no page. */
+        if (x < l.x - 4 || y < l.y - 6) {
+            return DH_SONG;
+        }
+        return y < l.y + 10
+                   ? DH_NONE
+                   : DH_BACK + CLAMP((x - l.x - l.w / 2 + DS->apart * 3 / 2) / DS->apart, 0, 2);
     }
     return in_box(x, y, &DA[DA_HERO]) ? DH_THEME : in_box(x, y, &DA[DA_FOOT]) ? DH_FOOT : DH_NONE;
 }
@@ -1081,17 +1087,26 @@ static void dash_act(int t) {
 }
 
 /* A finger on the dashboard. True if its lift pressed something; until then
- * it may still turn the page or pull (deck_touch). */
+ * it may still turn the page or pull (deck_touch). The page is looked at more
+ * than touched, so but for the song's keys, a touch that lights the dimmed
+ * screen, or a hand that rested on it, presses nothing. */
 static bool dash_touch(enum ui_touch phase, int16_t x, int16_t y) {
+    bool key = dash.held >= DH_BACK && dash.held <= DH_NEXT;
+
     if (phase == UI_DOWN) {
-        dash_hold(dash_hit(x, y));
+        int t = dash_hit(x, y);
+
+        dash.since = k_uptime_get_32();
+        dash_hold(dim_touch && (t < DH_BACK || t > DH_NEXT) ? DH_NONE : t);
     } else if (phase == UI_MOVE && !still()) {
         dash_hold(DH_NONE);
     } else if (phase == UI_UP && dash.held) {
         int t = dash.held;
 
         dash_hold(DH_NONE);
-        dash_act(t);
+        if (key || k_uptime_get_32() - dash.since < DA_REST_MS) {
+            dash_act(t);
+        }
         return true;
     }
     return false;
