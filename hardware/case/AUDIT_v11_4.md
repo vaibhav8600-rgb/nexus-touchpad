@@ -136,13 +136,14 @@ Assumes a 150 g touchpad with its weight 29 mm out from the rails. PLA is about 
 - The NEXUS dongle and firmware are unaffected; this is purely mechanical.
 
 ## 10. Bill of materials
+The printed parts. The whole list, electronics and screws included, is in the [README](../../README.md#parts).
+
 | Item | Qty | Notes |
 |---|---|---|
-| Keyboard case left/right v11 | 1 each | reprint |
-| Touchpad case v11.1 | 1 | |
+| Keyboard case left/right v11.4 | 1 each | reprint |
+| Touchpad case v11.4 | 1 | |
 | Counterweight | 60–110 g per half | steel washers, flattened lead sinkers or coins + hot glue/epoxy |
 | PLA | about 250–300 g total | both keyboard cases + touchpad case |
-| Electronics, screws | – | reused, unchanged |
 
 ## 11. Acceptance tests after printing
 1. **Drop on / lift off:** smooth, with no scraping at the bottom.

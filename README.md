@@ -840,6 +840,29 @@ both together, on purpose.
 
 ## Hardware
 
+### Parts
+
+| Part | Qty | Notes |
+| --- | --- | --- |
+| Waveshare 3.5" capacitive touch LCD | 1 | SKU 29318: ST7796S display, FT6336U touch; with its 15-wire cable |
+| nice!nano v2, or a compatible nRF52840 board | 1 | the same pins and size, USB-C |
+| LiPo battery, 3.7 V, size 603048 | 1 | the one used is 48.4 x 29.8 x 7.4 mm; check + and - before connecting it |
+| Slide switch, SS12D00 | 1 | power; body up to 10 mm long |
+| Tactile button, 6x6x8 mm, 4 pins | 1 | reset |
+| Screws, M2.5 x 12 mm | 4 | from below, into the display's standoffs; no longer, or they reach its board |
+| 2-pin connector | 1 pair | optional: to unplug the battery |
+| Thin silicone wire, foam tape | | wiring, and to hold the battery |
+| Touchpad case v11.4 | 1 | printed |
+| Sofle case with rails v11.4 | 1 or 2 | printed: one for each half it should sit on |
+| Counterweight | 60-110 g a half | steel washers or lead sinkers, and glue; for a tented keyboard |
+| PLA | 250-300 g | both Sofle cases and the touchpad's |
+
+No magnets: only the earlier case had them. To use it on its own, without a
+Sofle, the touchpad case is the only print. The NEXUS dongle is optional and
+has [its own list](https://github.com/vaibhav8600-rgb/nexus/blob/main/docs/hardware.md#bill-of-materials).
+
+### Files
+
 - `hardware/case/`: case **v11.4, the one to print**: rails built into the
   Sofle cases, no magnets, no dock. `nexus_touchpad_case_v11_4` (STL and
   STEP) is the touchpad case, one for either half (turned 180°);
