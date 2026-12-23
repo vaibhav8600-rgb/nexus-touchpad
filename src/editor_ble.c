@@ -77,14 +77,15 @@ static void close_because(enum editor_ble_why why);
 
 #define LINE 128
 
+static char rx_line[LINE];
+static size_t rx_n;
+static bool rx_long;
+
 static void idle_fn(struct k_work *w);
 static K_WORK_DELAYABLE_DEFINE(idle_work, idle_fn);
 
 static ssize_t rx_write(struct bt_conn *conn, const struct bt_gatt_attr *attr, const void *buf,
                         uint16_t len, uint16_t offset, uint8_t flags) {
-    static char line[LINE];
-    static size_t n;
-    static bool long_line;
     const char *b = buf;
 
     if (conn != s.computer) {
@@ -93,14 +94,14 @@ static ssize_t rx_write(struct bt_conn *conn, const struct bt_gatt_attr *attr, c
     k_work_reschedule(&idle_work, IDLE);
     for (uint16_t i = 0; i < len; i++) {
         if (b[i] == '\n') {
-            line[long_line ? 0 : n] = '\0';
-            deck_line_in(long_line ? "!" : line, LINK_BLE);
-            n = 0;
-            long_line = false;
-        } else if (n < LINE - 1) {
-            line[n++] = b[i];
+            rx_line[rx_long ? 0 : rx_n] = '\0';
+            deck_line_in(rx_long ? "!" : rx_line, LINK_BLE);
+            rx_n = 0;
+            rx_long = false;
+        } else if (rx_n < LINE - 1) {
+            rx_line[rx_n++] = b[i];
         } else {
-            long_line = true;
+            rx_long = true;
         }
     }
     return len;
@@ -329,6 +330,8 @@ static void on_connected(struct bt_conn *conn, uint8_t err) {
     if (advertising && !s.computer) { /* ours: only the window advertises now */
         advertising = false;          /* a connection ends connectable advertising */
         s.computer = bt_conn_ref(conn);
+        rx_n = 0; /* not the end of a line the last one never finished */
+        rx_long = false;
         k_work_cancel_delayable(&window_work);
         k_work_reschedule(&idle_work, IDLE);
         /* Slow and steady: the dongle's 7.5 ms link comes first. */
