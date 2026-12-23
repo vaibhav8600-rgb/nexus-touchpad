@@ -2048,6 +2048,7 @@ static void music_btn_row(int y, int w, uint16_t *out, const void *ctx) {
 static void draw_music(void);
 static void mu_update(void);
 static void music_release(void);
+static void mw_load(uint8_t style);
 static void draw_dash(void);
 static void dash_update(void);
 static void dash_status(void);
@@ -3809,6 +3810,9 @@ static int ui_settings_set(const char *name, size_t len, settings_read_cb read_c
     } else if (settings_name_steq(name, "theme", NULL) && len == sizeof(v) &&
                read_cb(cb_arg, &v, sizeof(v)) == sizeof(v)) {
         dash_theme = v & 1;
+    } else if (settings_name_steq(name, "wave", NULL) && len == sizeof(v) &&
+               read_cb(cb_arg, &v, sizeof(v)) == sizeof(v)) {
+        mw_load(v);
     } else if (settings_name_steq(name, "smooth", NULL) && len == sizeof(v) &&
                read_cb(cb_arg, &v, sizeof(v)) == sizeof(v)) {
         nexus_smooth_motion = v != 0;
@@ -4622,6 +4626,8 @@ static void deck_touch(enum ui_touch phase, int16_t x, int16_t y) {
             mu_from = deck_page;
             deck_page = dash ? DASH_PAGE : MUSIC_PAGE;
             draw_deck();
+        } else if (pt.target == T_PAGE && still() && !dim_touch && mu_on_cover(pt.x0, pt.y0)) {
+            mw_next();
         }
         break;
     }

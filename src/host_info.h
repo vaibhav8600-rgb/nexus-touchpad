@@ -31,6 +31,10 @@
  *                        network's traffic in tenths of a KB/s, 24 bits (all
  *                        ones: unknown), and how full its disk is, 0-100
  *                        (255: unknown).
+ *     position 0x26:     how loud the song is right now, 0-255: low, middle
+ *                        and high, in the first three bytes. Not a part of
+ *                        the whole: by itself, some twenty times a second
+ *                        after HOST_WAVE.
  *     position 0x20:     what came before is whole. First byte: bit 0 a
  *                        companion is talking, bit 1 playing (0: paused).
  *                        Second byte: the page, from 1, or 0 for none.
@@ -58,6 +62,8 @@
 /* The ask, to the dongle: an input event of type INPUT_EV_MSC and this code,
  * its value the cover's number << 16 | the first block missing. */
 #define HOST_ASK 0x4e58
+/* And this code: 1, send how loud the song is, 0, stop. */
+#define HOST_WAVE 0x4e59
 
 #define HOST_CLOCK_NONE 0x1FFFF
 #define HOST_VOLUME_NONE 255
@@ -335,6 +341,10 @@ const struct host_cover *host_info_cover(void);
 /* The touchpad has just asked for this: so until the computer says. */
 void host_info_play(bool playing);
 void host_info_volume(uint8_t volume);
+/* How loud the song is, as message 0x26 has it, or 0: nobody says. Wanted
+ * only while it is drawn. */
+uint32_t host_info_wave(void);
+void host_info_wave_on(bool on);
 #else
 static inline struct host_info host_info_get(void) {
     return (struct host_info)HOST_NOTHING;
@@ -354,5 +364,11 @@ static inline void host_info_play(bool playing) {
 }
 static inline void host_info_volume(uint8_t volume) {
     (void)volume;
+}
+static inline uint32_t host_info_wave(void) {
+    return 0;
+}
+static inline void host_info_wave_on(bool on) {
+    (void)on;
 }
 #endif

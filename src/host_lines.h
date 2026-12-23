@@ -170,6 +170,13 @@ static inline bool host_line_cover(struct host_cover *c, const char *s) {
     return news;
 }
 
+/* "Z <low, middle, high, 2 hex digits each>" as message 0x26 has them, or -1. */
+static inline int32_t host_line_wave(const char *s) {
+    int32_t v = strlen(s) == 8 && s[1] == ' ' ? host_hex(s + 2, 6) : -1;
+
+    return v < 0 ? v : v >> 16 | (v & 0xFF00) | (v & 0xFF) << 16;
+}
+
 enum host_heard {
     HEARD_NOTHING, /* no line of ours */
     HEARD,

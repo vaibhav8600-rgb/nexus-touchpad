@@ -93,6 +93,11 @@ static void lines(void) {
     CHECK(host_clock(&pc, 11000, &day) == 58815 && day == 20709);
     CHECK(say("T 58820\n", 12000) == HEARD && pc.pos == 94 && pc.at == 12000);
 
+    /* How loud: the low byte first. Not whole: no levels. */
+    CHECK(host_line_wave("Z 0180FF") == 0xFF8001 && host_line_wave("Z 000000") == 0);
+    CHECK(host_line_wave("Z") < 0 && host_line_wave("Z 0180F") < 0);
+    CHECK(host_line_wave("Z 0180FF0") < 0 && host_line_wave("Z 0180fG") < 0);
+
     /* Not whole, not numbers, too long: nothing, and the next one counts. */
     say("O 5 232\nO 1 2 3 4\nT 99999\nW 12\nY 31 33\nI 12AB A37F\nI 12ab A37F 69D6\n", 12000);
     CHECK(pc.pos == 94 && pc.page == 4 && pc.temp == HOST_TEMP_NONE && !pc.cover);

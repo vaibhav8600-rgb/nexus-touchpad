@@ -491,11 +491,24 @@ were drawn for it.)
   pointer is moving.
 - The volume follows the finger from where it was, 2% a step, as Windows
   steps; touching the bar alone never jumps it.
+- **Tap the cover** for what moves with the song: a flowing wave behind the
+  keys, a ring round play, or neither. The touchpad remembers it.
 - The time, top left, opens the [dashboard](#dashboard).
 - Down the side: the trackpad, this page, the shortcut page you came from,
   and Settings.
 - The line under the title shows the place in the song and can't be dragged:
   a keyboard has no key for that.
+
+![The wave and the ring, moving with a beat](docs/screens/music_wave.gif)
+
+The wave and the ring follow what you hear: the companion listens to what the
+PC plays and says some twenty times a second how loud its low, middle and high
+notes are. Only those three numbers leave it, never the sound. The low notes
+move the slow curve and the top of the ring, the high ones the quick curve and
+the bottom. Paused, or without the companion, it lies calm. It runs only while
+this page is lit, and through the dongle it stops while a pointer moves.
+Bluetooth headphones play a little late, so there the wave can be a moment
+ahead.
 
 The song, its cover and the volume need the NEXUS companion on a Windows PC,
 the one the touchpad's input goes to: through the dongle, by USB or by
@@ -716,7 +729,8 @@ goes there through the dongle, by USB or by Bluetooth:
   network, the song and the weather.
 - The [music screen](#music) shows the song's cover, its place and the PC's
   volume. The cover is made small on the PC and goes to the dongle and the
-  touchpad, nowhere else.
+  touchpad, nowhere else. Its wave needs the companion, the dongle and the
+  touchpad all from this version or later.
 - Without the dongle the companion finds the touchpad itself
   (`src/host_lines.h`): by USB in HID reports, so the shortcut editor keeps the
   serial port; by Bluetooth in a service of its own. Only the computer the input
@@ -803,6 +817,7 @@ src/ip_usb_gate.c                    stops the touchpad's events to the dongle
 src/host_info.h, src/host_info.c     from the PC: the song, the time, the weather, the app's page (tested)
 src/host_lines.h                     the companion's lines, without the dongle (tested)
 src/ui_music.c, src/music.h          the music screen (in ui.c), its keys (keys.c sends them)
+src/ui_wave.c                        its wave and ring (in ui_music.c)
 src/ui_dash.c                        the dashboard (in ui.c)
 src/dash_aa.h                        its landscapes and icons, from tools/gen_dash.py
 src/dial.h                           the jog dial's keys and angle maths
