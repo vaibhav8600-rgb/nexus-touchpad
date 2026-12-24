@@ -76,6 +76,50 @@ static inline int ft6336_same(uint8_t n, const struct ft_point *a, uint8_t m,
 }
 
 /*
+ * A touch nobody made. With no hand near, this panel now and then reports one
+ * point for a single scan (13 ms), at the same few places: recorded 14 times
+ * round (416,149) and (117,156) on its side, mostly half a minute or more
+ * apart. They opened the music screen from the dashboard, and can click. A light tap
+ * can be as short, so only one out of the blue is dropped: a touch with none
+ * in the last 1.5 s before it waits for its second scan. A tap lost to this
+ * works the second time.
+ */
+#define FT6336_LONE_MS 1500
+#define FT6336_TWO_SCANS_MS 20
+
+struct ft_lone {
+    struct ft_point at;
+    uint32_t down_t, seen_t; /* when it landed; when a finger was last down */
+    uint8_t held;            /* waiting for its second scan */
+};
+
+/* A frame with n fingers: true to leave it out for now. */
+static inline int ft6336_lone(struct ft_lone *l, uint8_t n, const struct ft_point *pts,
+                              uint32_t now) {
+    if (n == 0) {
+        if (l->held) {
+            l->held = 0; /* gone after one scan: never was */
+            l->seen_t = now;
+        }
+        return 0;
+    }
+    if (now - l->seen_t >= FT6336_LONE_MS) {
+        if (!l->held) {
+            l->held = 1;
+            l->at = pts[0];
+            l->down_t = now;
+            return 1;
+        }
+        if (now - l->down_t < FT6336_TWO_SCANS_MS && ft6336_same(n, pts, 1, &l->at)) {
+            return 1; /* the same scan, read again */
+        }
+    }
+    l->held = 0;
+    l->seen_t = now;
+    return 0;
+}
+
+/*
  * Finger tracking. With two fingers down, the FT6336U reports both in only
  * about one report in four (measured on this panel): the rest report one
  * finger, and which one alternates. Its own IDs can also swap. So the

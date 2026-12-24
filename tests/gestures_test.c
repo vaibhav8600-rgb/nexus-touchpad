@@ -651,6 +651,21 @@ int main(void) {
     CHECK("ghost same point", ft6336_ghost(2, gh2));
     CHECK("not a ghost", !ft6336_ghost(2, real) && !ft6336_ghost(1, gh2));
 
+    /* A touch out of the blue counts from its second scan; near another, at once. */
+    struct ft_lone ln = {0};
+    struct ft_point at = {416, 149, 0, 0, 0}, on = {420, 150, 0, 0, 0};
+
+    CHECK("lone waits", ft6336_lone(&ln, 1, &at, 9000));
+    CHECK("lone same scan", ft6336_lone(&ln, 1, &at, 9010));
+    CHECK("lone gone", !ft6336_lone(&ln, 0, &at, 9013) && !ln.held);
+    CHECK("tap again counts", !ft6336_lone(&ln, 1, &at, 9900));
+    CHECK("then the next", !ft6336_lone(&ln, 0, &at, 9913) && !ft6336_lone(&ln, 1, &at, 11300));
+    CHECK("finger resting", ft6336_lone(&ln, 1, &at, 20000) &&
+                                !ft6336_lone(&ln, 1, &at, 20020) &&
+                                !ft6336_lone(&ln, 1, &at, 21000));
+    CHECK("finger moving", ft6336_lone(&ln, 1, &at, 30000) &&
+                               !ft6336_lone(&ln, 1, &on, 30013));
+
     /* Pointer shaping (pointer.h). A steady stroke passes untouched. */
     struct pointer_shape ps = {0};
     int16_t px, py;

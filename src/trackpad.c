@@ -102,6 +102,7 @@ struct tp_data {
     uint8_t last_n;
     uint16_t flips;        /* finger count changes */
     struct ft_track trk;   /* stable finger IDs, by position */
+    struct ft_lone lone;   /* a touch that may be nobody's */
     struct ft_point prev[2]; /* last frame used, to skip repeats */
     uint8_t prev_n;
     uint8_t errors;        /* failed reads in a row */
@@ -511,7 +512,7 @@ static void tp_work(struct k_work *work) {
         /* One failed read is not a lift: a fake lift would click or drop a
          * drag. Retry; only a chip that stays silent counts as nothing down
          * (which also lets go of a held tap). */
-        if (data->last_n && ++data->errors < MAX_ERRORS) {
+        if ((data->last_n || data->lone.held) && ++data->errors < MAX_ERRORS) {
             k_work_reschedule(dwork, K_MSEC(CONFIG_NEXUS_TRACKPAD_POLL_MS));
             return;
         }
@@ -536,6 +537,16 @@ static void tp_work(struct k_work *work) {
     ft6336_track(&data->trk, n, raw);
     n = drop_palms(data, n, raw);
 
+    uint32_t now = k_uptime_get_32();
+
+    if (!n && data->lone.held) {
+        LOG_INF("one scan only, ignored: x=%d y=%d", data->lone.at.x, data->lone.at.y);
+    }
+    if (ft6336_lone(&data->lone, n, raw, now)) {
+        k_work_reschedule(dwork, K_MSEC(CONFIG_NEXUS_TRACKPAD_POLL_MS));
+        return;
+    }
+
     /* The poll and the interrupt can both read before the chip has a new
      * report. Feeding that repeat in would be a zero step followed by a
      * double one, and acceleration would make the pointer lurch. */
@@ -551,7 +562,6 @@ static void tp_work(struct k_work *work) {
 
     /* Time since the last new frame, for acceleration: bounded, so a first
      * frame or two reports close together can't fling the pointer. */
-    uint32_t now = k_uptime_get_32();
     uint32_t dt = CLAMP(now - data->last_t, 5, 30);
 
     data->last_t = now;
