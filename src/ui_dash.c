@@ -1405,6 +1405,9 @@ static int dash_hit(int x, int y) {
         if (x >= from && y >= top && (UI_LANDSCAPE || y < end)) {
             return dash_key_at(x);
         }
+        if (x >= DS->line.x && y >= DS->line.y - 6) {
+            return DH_NONE; /* the line and its times: not the song */
+        }
         return x >= from - 10 && y >= top - 8 ? DH_NONE : DH_SONG;
     }
     return in_box(x, y, &DA[DA_HERO]) ? DH_THEME : in_box(x, y, &DA[DA_FOOT]) ? DH_FOOT : DH_NONE;

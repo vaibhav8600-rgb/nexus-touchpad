@@ -234,6 +234,12 @@ on the trackpad node in the overlay, and turn the screen to match with
   their rows and columns, and the chip now and then reports one: two points
   sharing an exact x or y. Real fingers practically never do (5 of 1266
   recorded two-point reports, all ghosts), so such a report is dropped.
+- **A touch nobody made is dropped.** With no hand near, the chip now and
+  then reports one point for a single scan (13 ms), at the same few places:
+  recorded and filmed opening the music screen from the dashboard by itself.
+  A touch with none in the 1.5 s before it waits for its second scan
+  (`ft6336_lone`). A tap that light does nothing the first time and works the
+  second. The probe log says `one scan only, ignored: x=... y=...`.
 - **Deciding what two fingers are doing**, tuned on recorded touches: they
   scroll when they move together, even if one starts ~50 ms late; a pinch
   needs the gap to change clearly more than they move together; a finger is
